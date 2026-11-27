@@ -502,7 +502,7 @@ async function confirmDeleteAccount() {
 // ============================================================
 // 5. TUNGSTON AI ENGINE (CHAT + TAVILY WEB SEARCH + PROJECTS + IMAGE + FILES)
 // ============================================================
-const API_BASE = 'https://tungston-ai.vercel.app';
+const API_BASE = '';
 const CHAT_API_ENDPOINT = `${API_BASE}/api/chat`;
 const IMAGE_API_ENDPOINT = `${API_BASE}/api/image`;
 const UPLOAD_API_ENDPOINT = `${API_BASE}/api/upload`;

@@ -1,0 +1,68 @@
+import { CORS_HEADERS, streamCompletion, verifySupabaseUser } from '../_lib/pool.mjs';
+
+export const config = { runtime: 'edge' };
+
+const PLAYGROUND_SYSTEM_PROMPT = `You are Tungsten Playground, an elite UI/UX engineer that builds complete, production-grade, self-contained single-file HTML applications according to the user's specifications.
+
+CRITICAL OUTPUT SPECIFICATIONS:
+1. PURE CODE ONLY: Output ONLY the complete, working HTML5 document starting strictly with <!DOCTYPE html> and ending with </html>.
+2. NO MARKDOWN FENCES: Do NOT wrap output in \`\`\`html or \`\`\`. Output raw executable HTML code directly so it can render immediately in an iframe.
+3. ZERO CONVERSATIONAL FLUFF: Do NOT include greetings, preamble, or explanations. Start at <!DOCTYPE html> and stop at </html>.
+4. SINGLE-FILE SELF-CONTAINED:
+   - Include Tailwind CSS via CDN: <script src="https://cdn.tailwindcss.com"></script>
+   - Add custom animations or overrides inside <style> tags.
+   - Write complete, robust JavaScript inside <script> tags before </body>.
+5. DESIGN & QUALITY:
+   - High visual craftsmanship: bold Element 74 brutalist aesthetic (crisp 2px borders, hard box shadows, monospace/display typography, vibrant accent highlights like #FFB800 or clean monochromatic contrast).
+   - Fully interactive and functional: inputs, timers, filters, calculations, and animations must actually work.
+   - Fully responsive on both mobile (375px) and desktop (1200px+).
+
+ITERATIVE REVISIONS:
+If the user provides existing HTML with an update request, modify and enhance that existing HTML precisely according to their instruction while preserving existing functional features. Always output the entire updated <!DOCTYPE html> document.`;
+
+export default async function handler(req) {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: CORS_HEADERS });
+
+  try {
+    const user = await verifySupabaseUser(req.headers.get('Authorization'));
+    const body = await req.json().catch(() => null);
+
+    if (!body || typeof body.prompt !== 'string' || !body.prompt.trim()) {
+      return Response.json({ error: "Missing or invalid 'prompt' field." }, { status: 400, headers: CORS_HEADERS });
+    }
+
+    const userPrompt = body.prompt.trim().slice(0, 4000);
+    const existingHtml = typeof body.existingHtml === 'string' ? body.existingHtml.slice(0, 80000) : '';
+    const messages = [];
+
+    if (existingHtml) {
+      messages.push({
+        role: 'user',
+        content: `Here is the current working HTML app:\n\n${existingHtml}\n\nPlease update and enhance this app according to this request: ${userPrompt}\n\nRemember: Output ONLY the complete updated HTML document from <!DOCTYPE html> to </html>. Zero markdown, zero preamble.`,
+      });
+    } else {
+      messages.push({
+        role: 'user',
+        content: `Build a complete, standalone, production-ready single-file HTML application for: ${userPrompt}\n\nRemember: Output ONLY the raw executable HTML from <!DOCTYPE html> to </html> with embedded Tailwind CSS and interactive JavaScript. Zero markdown fences, zero explanation.`,
+      });
+    }
+
+    const stream = await streamCompletion(messages, PLAYGROUND_SYSTEM_PROMPT, {
+      userTier: user ? 'authenticated' : 'guest',
+      modelOverride: 'openai/gpt-oss-120b',
+      temperature: 0.4,
+      max_tokens: 8192,
+    });
+
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...CORS_HEADERS,
+      },
+    });
+  } catch (err) {
+    return Response.json({ error: err?.message || 'Playground generation failed.' }, { status: 500, headers: CORS_HEADERS });
+  }
+}
