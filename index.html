@@ -3,69 +3,75 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>TUNGSTON — Unified Heavy-Duty AI Foundry</title>
-  <meta name="description" content="Tungston Foundry unites conversational intelligence (Tungston AI) and autonomous single-file web app synthesis (HTML Playground) directly into one high-torque brutalist workstation.">
+  <title>TUNGSTON — Heavy-Duty AI Foundry</title>
+  <meta name="description" content="Tungston Foundry unites conversational intelligence with live Tavily web search, project knowledge ingestion, and autonomous single-file HTML app synthesis inside one brutalist workstation.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    // Apply saved theme immediately before paint to eliminate FOUC
+    try {
+      if (localStorage.getItem('tungston:theme') === 'dark') {
+        document.documentElement.classList.add('dark');
+      }
+    } catch (_) {}
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
-<body class="antialiased selection:bg-[#FFB800] selection:text-[#111111]">
+<body class="antialiased">
 
-  <!-- Ambient Brutalist Grain -->
-  <div class="grain"></div>
+  <!-- Subtle Industrial Grain -->
+  <div class="grain" aria-hidden="true"></div>
 
-  <!-- Mechanical Matrix Shutter Overlay for High-Torque Tool Switching Animations -->
+  <!-- Mechanical Matrix Shutter Overlay -->
   <div id="matrix-shutter" class="matrix-shutter" aria-hidden="true">
     <div class="shutter-door shutter-top"></div>
     <div class="shutter-banner">
       <span class="shutter-tag">ELEMENT 74 // FOUNDRY MATRIX</span>
-      <span id="shutter-text" class="shutter-title">SWITCHING TOOL...</span>
+      <span id="shutter-text" class="shutter-title">MOUNTING ENGINE...</span>
       <div class="shutter-hazard"></div>
     </div>
     <div class="shutter-door shutter-bottom"></div>
   </div>
 
-  <!-- Global Sticky Topbar -->
+  <!-- GLOBAL PERSISTENT TOPBAR (Single Primary Navigation Rail) -->
   <header class="topbar">
     <div class="topbar-left">
-      <button type="button" class="elemtag" onclick="switchView('dashboard')" title="Return to Foundry Dashboard">
+      <button type="button" class="elemtag" onclick="switchView('dashboard')" title="Tungston Home">
         <span class="elemtag__sym">W</span>
         <span class="elemtag__num">74</span>
         <span class="elemtag__name">TUNGSTON</span>
       </button>
     </div>
 
-    <!-- Center: Global View Switcher -->
-    <nav class="view-switcher" aria-label="Tool views">
-      <button type="button" id="tab-dashboard" class="switcher-btn active" onclick="switchView('dashboard')" title="Foundry Dashboard">
-        <span>🏠</span>
-        <span class="hidden xs:inline">FOUNDRY</span>
+    <nav class="view-switcher" aria-label="Primary destinations">
+      <button type="button" id="tab-dashboard" class="switcher-btn active" onclick="switchView('dashboard')">
+        <span>FOUNDRY</span>
       </button>
-      <button type="button" id="tab-ai" class="switcher-btn" onclick="switchView('ai')" title="Flagship Conversational Chatbot">
-        <span>💬</span>
-        <span class="hidden sm:inline">TUNGSTON </span><span>AI</span>
-        <span class="btn-chip">CORE-00</span>
+      <button type="button" id="tab-ai" class="switcher-btn" onclick="switchView('ai')">
+        <span class="hidden sm:inline">AI CHAT</span><span class="sm:hidden">CHAT</span>
       </button>
-      <button type="button" id="tab-playground" class="switcher-btn" onclick="switchView('playground')" title="Autonomous HTML App Playground">
-        <span>⚡</span>
-        <span class="hidden sm:inline">APP </span><span>PLAYGROUND</span>
-        <span class="btn-chip">BUILDER</span>
+      <button type="button" id="tab-playground" class="switcher-btn" onclick="switchView('playground')">
+        <span class="hidden sm:inline">PLAYGROUND</span><span class="sm:hidden">STUDIO</span>
       </button>
     </nav>
 
-    <!-- Right: Auth & Systems Status & Clock -->
     <div class="topbar-right">
-      <button type="button" id="topbar-auth-btn" class="auth-btn" onclick="openAuthModal()" title="Account & Supabase Authentication">
+      <button type="button" id="topbar-auth-btn" class="auth-btn" onclick="openAuthModal()" title="Account & Identity">
         <span id="auth-status-dot" class="auth-dot guest"></span>
-        <span id="auth-status-text">GUEST PASS</span>
+        <span id="auth-status-text">GUEST</span>
       </button>
-      <div class="status" id="status">
+
+      <button type="button" id="theme-toggle-btn" class="icon-btn-sm" onclick="toggleTheme()" title="Toggle Concrete / Carbon Theme" aria-label="Toggle theme">
+        <svg id="theme-toggle-icon" class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+
+      <div class="status hidden lg:flex" id="status">
         <span class="status__dot"></span>
-        <span class="status__text"><span class="status-label">SYSTEMS ONLINE —</span> <span id="clock">00:00:00</span></span>
+        <span class="status__text"><span id="clock">00:00:00</span></span>
       </div>
     </div>
   </header>
@@ -74,239 +80,228 @@
        VIEW 1: FOUNDRY MAIN DASHBOARD
        ============================================================ -->
   <section id="view-dashboard" class="app-view active">
-    <main>
+    <main class="foundry-main">
       <section class="hero">
+        <div class="hero__kicker">ELEMENT 74 // UNIFIED INDUSTRIAL AI WORKSTATION</div>
         <h1 class="wordmark">
           TUNGSTON
           <span class="wordmark__glow" aria-hidden="true">TUNGSTON</span>
         </h1>
-        <p class="tagline">heavy-duty ai tooling. no fluff, no filler, drawn out straight and hard like wire.</p>
-        <p class="subtagline">two core engines baked right into one foundry. conversational intelligence &amp; autonomous html synthesis.</p>
+        <p class="tagline">Heavy-duty AI tooling. Zero bloat, zero filler — drawn straight and hard like tungsten wire.</p>
       </section>
 
-      <!-- Launch Station 01: Flagship Chatbot -->
-      <section class="featured" aria-label="Tungston AI">
-        <div class="feat" onclick="switchView('ai')" role="button" tabindex="0" onkeydown="if(event.key==='Enter') switchView('ai')">
-          <div class="feat__glow" aria-hidden="true"></div>
-          <div class="feat__top">
-            <span class="feat__code">CORE-00 — FLAGSHIP CHATBOT</span>
-            <span class="feat__live"><span class="feat__dot"></span>LIVE &amp; BAKED IN</span>
+      <!-- Asymmetric 2-Station Bento Launchpad -->
+      <section class="foundry-grid" aria-label="Core Foundry Engines">
+        <!-- Station 01: Flagship Chatbot (Primary Anchor) -->
+        <article class="station station--ai" onclick="switchView('ai')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('ai');}">
+          <div class="station__top">
+            <span class="station__code">CORE-00 // CONVERSATIONAL ENGINE</span>
+            <span class="station__live"><span class="station__dot"></span>LIVE</span>
           </div>
-          <h2 class="feat__title">TUNGSTON<br>AI</h2>
-          <p class="feat__desc">High-speed multi-turn reasoning powered by Groq LPU cluster (Qwen 2.5 72B &amp; GPT-120B). Features instant streaming responses, markdown tables, copyable syntax-highlighted code blocks, and model switching.</p>
-          <div class="feat__cta">
-            <span>LAUNCH CHATBOT</span>
-            <span class="feat__arrow">↗</span>
+          <div>
+            <h2 class="station__title">TUNGSTON<br>AI</h2>
+            <p class="station__desc">High-velocity reasoning over Groq LPU clusters (GPT-OSS 120B, Qwen 3.8 27B, 20B) integrated with 16-key Tavily live web search, file uploads, project knowledge ingestion, and schematic image synthesis.</p>
           </div>
-        </div>
+          <div class="station__bottom">
+            <div class="station__tags">
+              <span>WEB SEARCH</span>
+              <span>PROJECTS</span>
+              <span>BYOK</span>
+            </div>
+            <span class="station__cta">LAUNCH CHAT ↗</span>
+          </div>
+        </article>
+
+        <!-- Station 02: Autonomous HTML App Playground -->
+        <article class="station station--play" onclick="switchView('playground')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('playground');}">
+          <div class="station__top">
+            <span class="station__code">BUILDER-01 // SANDBOX ENGINE</span>
+            <span class="station__arrow">→</span>
+          </div>
+          <div>
+            <h2 class="station__title">HTML APP<br>PLAYGROUND</h2>
+            <p class="station__desc">Prompt any dashboard, tool, calculator, or utility and synthesize an interactive single-file HTML5 app live in a split sandbox with instant code view and 1-click export.</p>
+          </div>
+          <div class="station__bottom">
+            <div class="station__tags">
+              <span>GPT-OSS 120B</span>
+              <span>REVISIONS</span>
+            </div>
+            <span class="station__cta station__cta--dark">OPEN STUDIO →</span>
+          </div>
+        </article>
       </section>
 
-      <!-- Launch Station 02: Autonomous HTML App Playground -->
-      <p class="grid__label">AUTONOMOUS BUILDER</p>
-      <section class="grid" aria-label="Tungston tools">
-        <div class="card card--playground" onclick="switchView('playground')" role="button" tabindex="0" onkeydown="if(event.key==='Enter') switchView('playground')">
-          <div class="card__top">
-            <span class="card__code">BUILDER-01 — 120B ENGINE</span>
-            <span class="card__arrow">→</span>
-          </div>
-          <h2 class="card__title">HTML APP<br>PLAYGROUND</h2>
-          <p class="card__desc">Autonomous single-file web app generator. Describe any tool, dashboard, calculator, or game and test it live in a browser sandbox with real-time streaming, revise mode, split-view slider, and 1-click HTML export.</p>
-          <div class="card__bar"></div>
-        </div>
-      </section>
-
-      <!-- Material Specifications -->
-      <section class="specsheet" aria-label="Material specification">
+      <!-- Concise System Telemetry Sheet -->
+      <section class="specsheet" aria-label="Foundry specification">
         <div class="specsheet__row">
-          <span>MATERIAL</span><span>PURE, UNPOLISHED AI TOOLING</span>
+          <span>INFERENCE POOL</span><span>GROQ LPU CLUSTER (GPT-OSS 120B / QWEN 3.8 27B / 20B FAST)</span>
         </div>
         <div class="specsheet__row">
-          <span>ARCHITECTURE</span><span>ALL ENGINES BAKED INTO MAIN DASHBOARD</span>
+          <span>LIVE GROUNDING</span><span>TAVILY MULTI-KEY WEB SEARCH + INLINE CITATIONS</span>
         </div>
         <div class="specsheet__row">
-          <span>LATENCY</span><span>SUB-MILLISECOND IN-MEMORY VIEW SWITCHING</span>
+          <span>CONTEXT CAPACITY</span><span>128,000 TOKENS + PERSISTENT PROJECT FILES</span>
         </div>
         <div class="specsheet__row">
-          <span>MELTING POINT</span><span>DOES NOT MELT UNDER LOAD</span>
+          <span>IDENTITY &amp; ACCESS</span><span>SUPABASE MEMBER TIER OR INSTANT GUEST PASS</span>
         </div>
       </section>
     </main>
 
     <footer class="footer">
-      <span>TUNGSTON — built raw, shipped straight.</span>
-      <span class="footer__year" id="year"></span>
+      <span>W-74 // TUNGSTON — built raw, shipped straight.</span>
+      <span class="footer__year" id="year">2026</span>
     </footer>
   </section>
 
   <!-- ============================================================
-       VIEW 2: BAKED-IN TUNGSTON AI CHAT ENGINE
+       VIEW 2: TUNGSTON AI CHAT ENGINE
        ============================================================ -->
   <section id="view-ai" class="app-view">
     <div class="chat-view">
-      <!-- Sub-control Bar with Expanded Ecosystem Tools -->
-      <div class="chat-subbar overflow-x-auto flex-nowrap scrollbar-none">
-        <div class="chat-subbar-left shrink-0">
-          <button type="button" class="subbar-btn shrink-0" id="btn-toggle-sidebar" onclick="toggleChatSidebar()" title="Toggle Session History">
+      <!-- Slim Contextual Strip (Only chat-specific controls, zero duplicate nav) -->
+      <div class="chat-subbar">
+        <div class="chat-subbar-left">
+          <button type="button" class="subbar-btn" id="btn-toggle-sidebar" onclick="toggleChatSidebar()" title="Toggle Conversation History">
             <span>☰</span>
             <span class="hidden sm:inline">CHATS</span>
-            <span id="sidebar-thread-badge" class="bg-[#111111] text-[#FFB800] px-1 py-0.2 text-[9px] font-black font-mono">1</span>
-          </button>
-          <button type="button" class="subbar-btn shrink-0" onclick="switchView('dashboard')" title="Return to Dashboard">
-            <span>←</span>
-            <span>FOUNDRY</span>
-          </button>
-          <button type="button" class="subbar-btn shrink-0" onclick="switchView('playground')" title="Switch to HTML App Playground">
-            <span>⚡</span>
-            <span>PLAYGROUND</span>
+            <span id="sidebar-thread-badge" class="badge-counter">1</span>
           </button>
 
-          <!-- Model Switcher -->
-          <div class="model-selector shrink-0" role="group" aria-label="Model Selector">
-            <button type="button" class="model-opt active" data-model="qwen-2.5-72b" onclick="setChatModel('qwen-2.5-72b')">QWEN 72B</button>
-            <button type="button" class="model-opt" data-model="llama-3.3-70b" onclick="setChatModel('llama-3.3-70b')">LLAMA 70B</button>
-            <button type="button" class="model-opt" data-model="openai/gpt-oss-120b" onclick="setChatModel('openai/gpt-oss-120b')">GPT 120B</button>
-          </div>
-
-          <!-- Context Capacity Gauge -->
-          <div class="context-gauge shrink-0" title="Token Context Window Capacity">
-            <div class="gauge-track">
-              <div id="context-gauge-fill" class="gauge-fill" style="width: 1%;"></div>
-            </div>
-            <span id="context-gauge-label">0 / 128K</span>
+          <div class="model-selector" role="group" aria-label="Model Selector">
+            <button type="button" class="model-opt" data-model="openai/gpt-oss-20b" onclick="setChatModel('openai/gpt-oss-20b')" title="Ultra-fast 20B MoE">20B</button>
+            <button type="button" class="model-opt active" data-model="qwen/qwen3.8-27b" onclick="setChatModel('qwen/qwen3.8-27b')" title="Precision Qwen 3.8 27B">QWEN 27B</button>
+            <button type="button" class="model-opt" data-model="openai/gpt-oss-120b" onclick="setChatModel('openai/gpt-oss-120b')" title="Flagship 120B Reasoning">120B</button>
           </div>
         </div>
 
-        <div class="chat-subbar-right shrink-0">
-          <!-- Active Project Knowledge Badge & Button -->
-          <button type="button" class="subbar-btn shrink-0" onclick="openProjectsModal()" title="Manage Project Knowledge & Context Injection">
-            <span>📁</span>
-            <span id="active-project-label">PROJECTS</span>
+        <div class="chat-subbar-right">
+          <div class="context-gauge hidden md:inline-flex" title="Active Session Context Budget">
+            <div class="gauge-track"><div id="context-gauge-fill" class="gauge-fill" style="width: 1%;"></div></div>
+            <span id="context-gauge-label">0 / 128K</span>
+          </div>
+
+          <button type="button" class="subbar-btn" onclick="openProjectsModal()" title="Project Knowledge Context">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span id="active-project-label" class="hidden sm:inline">PROJECT</span>
           </button>
 
-          <!-- Image Generation Trigger Button -->
-          <button type="button" class="subbar-btn shrink-0" onclick="openImageModal()" title="Generate Images with Edge AI">
-            <span>🎨</span>
-            <span>IMAGE</span>
+          <button type="button" class="subbar-btn" onclick="newChat()" title="Start New Chat">
+            <span>+ NEW</span>
           </button>
 
-          <!-- BYOK Key Trigger -->
-          <button type="button" class="subbar-btn shrink-0" onclick="openByokModal()" title="Bring Your Own API Key">
-            <span>⚙</span>
-            <span id="byok-status-label">BYOK</span>
-          </button>
-
-          <button type="button" class="subbar-btn shrink-0" onclick="newChat()" title="Start New Session">
-            <span>+</span>
-            <span>NEW</span>
-          </button>
-          <button type="button" class="subbar-btn shrink-0" onclick="exportChat()" title="Export Active Markdown File">
-            <span>⬇</span>
-            <span>EXPORT</span>
+          <button type="button" class="subbar-btn" id="btn-open-settings" onclick="openSettingsModal()" title="BYOK Keys, Export & Utilities">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span id="byok-status-badge" class="hidden sm:inline">TOOLS</span>
           </button>
         </div>
       </div>
 
-      <!-- Split Layout: Collapsible Sidebar + Main Chat Window -->
+      <!-- Optional Unverified Email Banner -->
+      <div id="unverified-banner" class="notice-banner notice-banner--warn" style="display:none;">
+        <span>⚠ Email unverified (<strong id="unverified-email-text"></strong>) — verify to secure your Member account.</span>
+        <button type="button" id="btn-resend-verify" onclick="handleResendVerification()" class="notice-banner__btn">RESEND LINK ✉</button>
+      </div>
+
+      <!-- Optional Rate Limit Banner -->
+      <div id="rate-limit-banner" class="notice-banner notice-banner--danger" style="display:none;">
+        <span id="rate-limit-text">Rate limit reached.</span>
+        <button type="button" onclick="dismissRateLimitBanner()" class="notice-banner__btn">DISMISS ✕</button>
+      </div>
+
+      <!-- Split Workspace: Sidebar + Chat Stream -->
       <div class="chat-container-split">
-        <!-- Collapsible Multi-Conversation Sessions Sidebar -->
-        <aside id="chat-sidebar" class="chat-sidebar closed">
+        <aside id="chat-sidebar" class="chat-sidebar closed" aria-label="Chat history">
           <div class="chat-sidebar-head">
             <div class="flex items-center justify-between">
-              <span class="font-black text-xs uppercase tracking-wider text-[#111111]">CHAT SESSIONS</span>
-              <button type="button" onclick="toggleChatSidebar()" class="text-xs font-bold md:hidden text-[#111111] hover:text-[#FF3B30]">✕</button>
+              <span class="sidebar-label">SESSIONS</span>
+              <button type="button" onclick="toggleChatSidebar()" class="sidebar-close-mobile md:hidden" aria-label="Close sidebar">✕</button>
             </div>
-            <button
-              type="button"
-              onclick="newChat()"
-              class="w-full border-2 border-[#111111] bg-[#FFB800] py-1.5 px-3 text-xs font-black uppercase text-[#111111] shadow-hard-sm hover:bg-[#FFA000] active:translate-x-[1px] active:translate-y-[1px] flex items-center justify-center gap-1.5 font-mono"
-            >
-              <span>+</span><span>NEW CHAT</span>
-            </button>
-            <input
-              id="chat-search"
-              type="text"
-              placeholder="Search sessions..."
-              oninput="filterChatThreads(this.value)"
-              class="chat-search-input font-mono"
-            />
+            <button type="button" onclick="newChat()" class="btn-primary-full">+ NEW SESSION</button>
+            <input id="chat-search" type="text" placeholder="Filter sessions..." oninput="filterChatThreads(this.value)" class="chat-search-input" />
           </div>
 
-          <!-- List of Threads -->
           <div id="chat-threads-container" class="chat-threads-list"></div>
 
-          <!-- Bottom Utilities -->
-          <div class="p-2 border-t-2 border-[#111111] bg-[#EEEEE6] flex items-center justify-between text-[10px] text-[#6B6B63] font-bold">
-            <button type="button" onclick="exportAllChats()" class="hover:text-[#111111]">⬇ EXPORT ALL</button>
-            <button type="button" onclick="clearAllChats()" class="hover:text-[#FF3B30]">🗑️ CLEAR ALL</button>
+          <div class="chat-sidebar-foot">
+            <button type="button" onclick="exportAllChats()" class="foot-link">⬇ EXPORT ALL</button>
+            <button type="button" id="btn-clear-all-chats" onclick="handleClearAllClick()" class="foot-link foot-link--danger">🗑 CLEAR ALL</button>
           </div>
         </aside>
 
-        <!-- Mobile Sidebar Backdrop Overlay -->
         <div id="sidebar-backdrop" class="sidebar-backdrop" onclick="toggleChatSidebar()"></div>
 
-        <!-- Chat Stream & Composer Window -->
-        <div class="flex-1 flex flex-col h-full overflow-hidden bg-[#EEEEE6]">
-          <!-- Messages Scroll Area -->
+        <!-- Main Chat Stream & Composer -->
+        <div class="chat-pane">
           <div class="chat-scroll" id="chat-scroll">
-            <!-- Welcome Hero (shown when no messages) -->
+            <!-- Welcome Card -->
             <div class="chat-welcome" id="chat-welcome">
-              <div class="chat-welcome__badge">CORE-00 // CONVERSATIONAL INTELLIGENCE</div>
+              <div class="chat-welcome__badge">W-74 // GROQ LPU + TAVILY WEB SEARCH</div>
               <h2 class="chat-welcome__title">TUNGSTON AI</h2>
-              <p class="chat-welcome__desc">Industrial-grade precision intelligence backed by a 4-key Groq LPU cluster. Ask any engineering problem, architecture critique, algorithm design, or system refactoring.</p>
-              
+              <p class="chat-welcome__desc" id="chat-welcome-status">
+                Precision technical intelligence with automatic live web search, project file ingestion, and markdown formatting.
+              </p>
+
               <div class="prompt-suggestions">
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Design a zero-latency edge caching and pre-warming architecture for heavy API loads.')">
-                  <span class="prompt-chip__cat">System Architecture</span>
-                  <span>Design zero-latency edge caching architecture</span>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('/search Latest breakthroughs in Groq LPU inference speed and open-weights AI models')">
+                  <span class="prompt-chip__cat">LIVE WEB SEARCH</span>
+                  <span>Latest breakthroughs in Groq LPU &amp; open-weights AI</span>
                 </button>
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Analyze and eliminate mobile browser viewport wobble and layout shifts in modern web apps.')">
-                  <span class="prompt-chip__cat">Frontend Optimization</span>
-                  <span>Eliminate mobile viewport wobble &amp; layout shifts</span>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Design a zero-latency edge caching and rate-limiting architecture with Redis sliding windows.')">
+                  <span class="prompt-chip__cat">ARCHITECTURE</span>
+                  <span>Zero-latency edge caching with Redis sliding windows</span>
                 </button>
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Explain the core design principles of Element 74 brutalist engineering and functional UI.')">
-                  <span class="prompt-chip__cat">Design Philosophy</span>
-                  <span>Element 74 brutalist engineering principles</span>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Write an idiomatic TypeScript async semaphore with timeout support and zero dependencies.')">
+                  <span class="prompt-chip__cat">CODE CRAFT</span>
+                  <span>TypeScript async semaphore with timeout support</span>
                 </button>
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Write a high-concurrency Go worker pool pattern with graceful shutdown and backpressure.')">
-                  <span class="prompt-chip__cat">Code Synthesis</span>
-                  <span>High-concurrency Go worker pool with backpressure</span>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('/image Isometric brutalist tungsten reactor blueprint diagram')">
+                  <span class="prompt-chip__cat">SCHEMATIC FORGE</span>
+                  <span>Generate brutalist tungsten reactor schematic</span>
                 </button>
               </div>
             </div>
 
-            <!-- Rendered Message Bubbles -->
-            <div id="chat-message-list" class="space-y-4"></div>
+            <div id="chat-message-list" class="msg-list"></div>
           </div>
 
-          <!-- Fixed Composer Dock with Quick Commands -->
+          <!-- Unified Clean Composer Dock -->
           <div class="chat-composer-bar">
-            <!-- Quick Chips Bar -->
-            <div class="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1 text-[10px]">
-              <button type="button" onclick="insertComposerText('/image ')" class="border border-[#111111] bg-white px-2 py-0.5 hover:bg-[#FFB800] shrink-0 font-bold shadow-hard-sm">🎨 /image</button>
-              <button type="button" onclick="openProjectsModal()" class="border border-[#111111] bg-white px-2 py-0.5 hover:bg-[#FFB800] shrink-0 font-bold shadow-hard-sm">📁 + Context</button>
-              <button type="button" onclick="insertComposerText('Explain step-by-step with code: ')" class="border border-[#111111] bg-white px-2 py-0.5 hover:bg-[#FFB800] shrink-0 shadow-hard-sm">💡 Code explain</button>
-              <button type="button" onclick="insertComposerText('Provide an architectural critique of: ')" class="border border-[#111111] bg-white px-2 py-0.5 hover:bg-[#FFB800] shrink-0 shadow-hard-sm">📐 Architecture</button>
-            </div>
+            <div id="staged-attachments-bar" class="staged-bar" style="display:none;"></div>
 
             <form class="composer-box" onsubmit="handleChatSubmit(event)">
+              <input id="chat-file-input" type="file" multiple accept=".txt,.md,.json,.csv,.js,.ts,.tsx,.py,.html,.css,image/*" class="hidden" onchange="handleComposerFileAttach(this)" />
+
+              <div class="composer-tools">
+                <button type="button" id="btn-attach-file" class="tool-toggle" onclick="document.getElementById('chat-file-input').click()" title="Attach context files or images">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                </button>
+                <button type="button" id="btn-web-search" class="tool-toggle active" onclick="cycleWebSearchMode()" title="Tavily Live Web Search Mode (AUTO / ON / OFF)">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                  <span id="web-search-label" class="tool-toggle__text">AUTO</span>
+                </button>
+                <button type="button" id="btn-image-mode" class="tool-toggle" onclick="toggleImageComposerMode()" title="Toggle Schematic / Image Generation Mode">
+                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                </button>
+              </div>
+
               <textarea
                 id="chat-input"
                 class="composer-textarea"
                 rows="1"
-                placeholder="Message Tungsten AI or type /image <prompt>... (Enter to send, Shift+Enter for newline)"
+                placeholder="Ask Tungston AI..."
               ></textarea>
+
               <div class="composer-actions">
-                <button type="button" id="chat-btn-stop" class="btn-stop" style="display:none;" onclick="stopChatGeneration()">
-                  ■ STOP
-                </button>
-                <button type="submit" id="chat-btn-send" class="btn-send">
-                  SEND ↵
-                </button>
+                <button type="button" id="chat-btn-stop" class="btn-stop" style="display:none;" onclick="stopChatGeneration()">■ STOP</button>
+                <button type="submit" id="chat-btn-send" class="btn-send">SEND ↵</button>
               </div>
             </form>
+
             <div class="composer-footer">
-              <span id="composer-status-meta">GROQ LPU CLUSTER • 4-KEY AUTO-ROTATING POOL • FREE TEST PASS</span>
-              <span>SHIFT + ENTER FOR NEWLINE</span>
+              <span id="composer-status-meta">GROQ POOL + TAVILY WEB SEARCH READY</span>
+              <span class="hidden sm:inline">/search · /image · SHIFT+ENTER FOR NEWLINE</span>
             </div>
           </div>
         </div>
@@ -315,157 +310,53 @@
   </section>
 
   <!-- ============================================================
-       VIEW 3: BAKED-IN AUTONOMOUS HTML APP PLAYGROUND
+       VIEW 3: HTML APP PLAYGROUND STUDIO
        ============================================================ -->
   <section id="view-playground" class="app-view">
     <div class="playground-view">
-      <!-- Sub-control Bar -->
-      <div class="playground-subbar overflow-x-auto flex-nowrap scrollbar-none">
-        <!-- Left: Quick Navigation & Proportion Slider -->
-        <div class="flex items-center gap-2 sm:gap-3 flex-nowrap shrink-0">
-          <button type="button" class="subbar-btn shrink-0" onclick="switchView('dashboard')" title="Return to Dashboard">
-            <span>←</span>
-            <span>FOUNDRY</span>
-          </button>
-          <button type="button" class="subbar-btn shrink-0" onclick="switchView('ai')" title="Switch to Tungsten AI Chat">
-            <span>💬</span>
-            <span>TUNGSTON AI</span>
-          </button>
-
-          <!-- Proportion Slider & Presets (Desktop) -->
-          <div class="hidden lg:flex items-center gap-2 border-2 border-[#111111] bg-[#EEEEE6] px-2 py-1 shadow-hard-sm shrink-0">
-            <span class="font-bold text-[10px] text-[#6B6B63] uppercase">SPLIT:</span>
-            <div class="flex items-center gap-1">
-              <button onclick="setPaneRatio(25)" class="px-1.5 py-0.5 text-[10px] font-bold border border-[#111111] bg-white hover:bg-[#FFB800]">25%</button>
-              <button onclick="setPaneRatio(34)" class="px-1.5 py-0.5 text-[10px] font-bold border border-[#111111] bg-white hover:bg-[#FFB800]">34%</button>
-              <button onclick="setPaneRatio(50)" class="px-1.5 py-0.5 text-[10px] font-bold border border-[#111111] bg-white hover:bg-[#FFB800]">50%</button>
-              <button onclick="setPaneRatio(65)" class="px-1.5 py-0.5 text-[10px] font-bold border border-[#111111] bg-white hover:bg-[#FFB800]">65%</button>
-            </div>
-            <input
-              id="workspace-ratio-slider"
-              type="range"
-              min="20"
-              max="75"
-              value="34"
-              class="w-20 cursor-ew-resize ml-1"
-              oninput="handleSliderInput(this.value)"
-              title="Adjust workspace split proportions"
-            />
-            <span id="ratio-display" class="font-mono text-[10px] font-bold min-w-[55px] text-right">34% / 66%</span>
+      <!-- Slim Studio Bar (Zero duplicate nav or redundant split sliders) -->
+      <div class="playground-subbar">
+        <div class="pg-bar-group">
+          <div class="seg-group" role="group" aria-label="Build mode">
+            <button id="mode-btn-refine" type="button" onclick="setPlaygroundMode('refine')" class="seg-btn active" title="Modify the active generated app">↺ ITERATE</button>
+            <button id="mode-btn-fresh" type="button" onclick="setPlaygroundMode('fresh')" class="seg-btn" title="Start from a blank canvas">✨ FRESH</button>
           </div>
         </div>
 
-        <!-- Center: Desktop View Mode Toggles -->
-        <div class="hidden lg:flex items-center gap-1 border-2 border-[#111111] bg-[#EEEEE6] p-0.5 shadow-hard-sm shrink-0">
-          <button id="btn-tab-preview" onclick="setDeskTab('preview')" class="px-2.5 py-1 text-xs font-bold uppercase transition-colors bg-[#FFB800] text-[#111111]">
-            👁️ <span>LIVE APP</span>
-          </button>
-          <button id="btn-tab-split" onclick="setDeskTab('split')" class="px-2.5 py-1 text-xs font-bold uppercase transition-colors hover:bg-[#FFB800]/50">
-            🪟 <span>SPLIT VIEW</span>
-          </button>
-          <button id="btn-tab-code" onclick="setDeskTab('code')" class="px-2.5 py-1 text-xs font-bold uppercase transition-colors hover:bg-[#FFB800]/50">
-            💻 <span>HTML CODE</span>
-          </button>
+        <div class="pg-bar-group hidden lg:flex">
+          <div class="seg-group" role="group" aria-label="Workspace view mode">
+            <button id="btn-tab-studio" type="button" onclick="setDeskTab('studio')" class="seg-btn active">STUDIO</button>
+            <button id="btn-tab-preview" type="button" onclick="setDeskTab('preview')" class="seg-btn">PREVIEW</button>
+            <button id="btn-tab-code" type="button" onclick="setDeskTab('code')" class="seg-btn">CODE</button>
+          </div>
         </div>
 
-        <!-- Split Ratios for Split View -->
-        <div id="split-ratio-controls" class="hidden items-center gap-1 border-2 border-[#111111] bg-[#EEEEE6] p-0.5 text-[10px] font-bold shrink-0">
-          <button id="split-btn-50-50" onclick="applySplitRatio('50-50')" class="px-1.5 py-0.5 border border-[#111111] bg-[#FFB800] text-[#111111]">50/50</button>
-          <button id="split-btn-70-30" onclick="applySplitRatio('70-30')" class="px-1.5 py-0.5 border border-[#111111] bg-white hover:bg-[#FFB800]">70/30</button>
-          <button id="split-btn-30-70" onclick="applySplitRatio('30-70')" class="px-1.5 py-0.5 border border-[#111111] bg-white hover:bg-[#FFB800]">30/70</button>
-        </div>
-
-        <!-- Right: Actions & Focus Mode -->
-        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            id="focus-mode-btn"
-            type="button"
-            onclick="toggleFocusMode()"
-            class="border-2 border-[#111111] bg-[#EEEEE6] px-2 sm:px-2.5 py-1 text-xs font-bold hover:bg-[#FFB800] shadow-hard-sm flex items-center gap-1 shrink-0"
-            title="Toggle full canvas focus mode"
-          >
-            <span>⛶</span>
-            <span class="hidden sm:inline">FOCUS</span>
-          </button>
-          <button
-            id="copy-html-btn"
-            type="button"
-            onclick="copyPlaygroundHtml()"
-            class="border-2 border-[#111111] bg-[#EEEEE6] px-2 sm:px-2.5 py-1 text-xs font-bold hover:bg-[#FFB800] shadow-hard-sm flex items-center gap-1 shrink-0"
-            title="Copy executable HTML to clipboard"
-          >
-            <span>📋</span>
-            <span class="hidden sm:inline">COPY</span>
-          </button>
-          <button
-            type="button"
-            onclick="exportPlaygroundHtml()"
-            class="border-2 border-[#111111] bg-[#FFB800] text-[#111111] px-2.5 sm:px-3 py-1 text-xs font-black uppercase hover:bg-[#FFB800]/90 shadow-hard-sm flex items-center gap-1 shrink-0"
-            title="Download complete standalone HTML file"
-          >
-            <span>💾</span>
-            <span class="hidden sm:inline">EXPORT</span>
-          </button>
+        <div class="pg-bar-group">
+          <button id="copy-html-btn" type="button" onclick="copyPlaygroundHtml()" class="subbar-btn" title="Copy Standalone HTML5">COPY</button>
+          <button type="button" onclick="exportPlaygroundHtml()" class="subbar-btn subbar-btn--accent" title="Download Standalone .html">↓ EXPORT</button>
+          <button id="focus-mode-btn" type="button" onclick="toggleFocusMode()" class="subbar-btn hidden sm:inline-flex" title="Fullscreen Canvas Focus">⛶ FOCUS</button>
         </div>
       </div>
 
-      <!-- Mobile Workspace Tab Switcher (Visible on < lg screens) -->
-      <div class="flex lg:hidden items-center justify-between border-b-2 border-[#111111] bg-[#E4E4DC] p-1.5 shrink-0 z-20">
-        <div class="flex items-center gap-1 w-full">
-          <button id="mob-tab-builder" onclick="setMobilePlaygroundTab('builder')" class="flex-1 py-1.5 text-xs font-black uppercase text-center border-2 border-[#111111] bg-[#FFB800] text-[#111111] shadow-hard-sm">
-            📝 BUILDER
-          </button>
-          <button id="mob-tab-preview" onclick="setMobilePlaygroundTab('preview')" class="flex-1 py-1.5 text-xs font-bold uppercase text-center border-2 border-[#111111] bg-[#EEEEE6] text-[#111111] shadow-hard-sm">
-            👁️ LIVE APP
-          </button>
-          <button id="mob-tab-code" onclick="setMobilePlaygroundTab('code')" class="flex-1 py-1.5 text-xs font-bold uppercase text-center border-2 border-[#111111] bg-[#EEEEE6] text-[#111111] shadow-hard-sm">
-            💻 CODE
-          </button>
-        </div>
+      <!-- Mobile Tabs (<1024px) -->
+      <div class="pg-mobile-tabs flex lg:hidden">
+        <button id="mob-tab-builder" type="button" onclick="setMobilePlaygroundTab('builder')" class="mob-pg-tab active">BUILDER</button>
+        <button id="mob-tab-preview" type="button" onclick="setMobilePlaygroundTab('preview')" class="mob-pg-tab">PREVIEW</button>
+        <button id="mob-tab-code" type="button" onclick="setMobilePlaygroundTab('code')" class="mob-pg-tab">CODE</button>
       </div>
 
-      <!-- Main Resizable Workspace -->
-      <div id="workspace-container" class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
-        <!-- LEFT PANE: Builder, Prompts, Blueprints, Revisions -->
-        <div
-          id="left-pane"
-          class="w-full lg:w-[34%] flex flex-col border-b-2 lg:border-b-0 lg:border-r-0 border-[#111111] bg-[#E4E4DC] overflow-y-auto shrink-0 z-10"
-        >
-          <div class="p-3 sm:p-4 space-y-3 sm:space-y-4">
-            <!-- Mode Selector -->
-            <div class="border-2 border-[#111111] bg-[#EEEEE6] p-1.5 shadow-hard-sm space-y-1.5">
-              <div class="flex items-center justify-between text-[11px] font-bold">
-                <span id="mode-status-label" class="text-[#111111]">MODE: ITERATING ON ACTIVE APP</span>
-                <span class="text-[9px] bg-[#111111] text-[#FFB800] px-1.5 py-0.2 font-black">GROQ 120B</span>
-              </div>
-              <div class="grid grid-cols-2 gap-1">
-                <button
-                  id="mode-btn-refine"
-                  type="button"
-                  onclick="setPlaygroundMode('refine')"
-                  class="border-2 border-[#111111] bg-[#FFB800] text-[#111111] py-1 text-[11px] font-black uppercase tracking-tight shadow-hard-sm"
-                >
-                  ↺ ITERATE / EDIT
-                </button>
-                <button
-                  id="mode-btn-fresh"
-                  type="button"
-                  onclick="setPlaygroundMode('fresh')"
-                  class="border-2 border-[#111111] bg-[#EEEEE6] text-[#111111] py-1 text-[11px] font-bold uppercase tracking-tight hover:bg-white"
-                >
-                  ✨ FRESH CANVAS
-                </button>
-              </div>
-            </div>
-
-            <!-- Prompt Box -->
-            <div class="border-2 border-[#111111] bg-[#EEEEE6] p-3 shadow-hard space-y-2">
-              <div class="flex items-center justify-between">
-                <label for="prompt-input" class="text-xs font-black uppercase tracking-wider text-[#111111] flex items-center gap-1.5">
-                  <span class="h-2 w-2 bg-[#FFB800] border border-[#111111]"></span>
-                  PROMPT DIRECTIVE
+      <!-- Resizable Workspace -->
+      <div id="workspace-container" class="pg-workspace">
+        <!-- Left Builder Pane -->
+        <div id="left-pane" class="pg-left-pane">
+          <div class="pg-left-inner">
+            <div class="pg-card">
+              <div class="pg-card__head">
+                <label for="prompt-input" class="pg-card__title">
+                  <span class="dot-amber"></span>
+                  APP DIRECTIVE
                 </label>
-                <span id="char-count" class="text-[10px] font-mono text-[#6B6B63]">0/4000</span>
+                <span id="char-count" class="pg-char-count">0 / 4000</span>
               </div>
 
               <textarea
@@ -473,162 +364,57 @@
                 rows="4"
                 maxlength="4000"
                 oninput="updatePromptUIState()"
-                placeholder="Describe your web application or changes to make... (e.g. 'Build an audio frequency visualizer with Web Audio API and retro meters' or 'Add dark mode toggle and export buttons')"
-                class="w-full border-2 border-[#111111] bg-white p-2.5 text-xs font-mono text-[#111111] placeholder:text-[#888880] focus:outline-none focus:border-[#FFB800] resize-y"
+                placeholder="Describe any app to build or changes to make... (e.g. 'Build a retro brutalist metronome with Web Audio click & BPM tapper')"
+                class="pg-textarea"
               ></textarea>
 
-              <!-- Quick Modifier Chips -->
-              <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
-                <span class="text-[10px] font-bold text-[#6B6B63]">QUICK:</span>
-                <button type="button" onclick="insertModifier('+ Dark Mode')" class="border border-[#111111] bg-white px-1.5 py-0.5 text-[10px] hover:bg-[#FFB800]">+ Dark Mode</button>
-                <button type="button" onclick="insertModifier('+ Chunky Buttons')" class="border border-[#111111] bg-white px-1.5 py-0.5 text-[10px] hover:bg-[#FFB800]">+ Chunky</button>
-                <button type="button" onclick="insertModifier('+ Sound Effects')" class="border border-[#111111] bg-white px-1.5 py-0.5 text-[10px] hover:bg-[#FFB800]">+ Sound</button>
-                <button type="button" onclick="insertModifier('+ Export CSV/JSON')" class="border border-[#111111] bg-white px-1.5 py-0.5 text-[10px] hover:bg-[#FFB800]">+ Export</button>
-              </div>
-
-              <!-- Primary Generate Button -->
-              <button
-                id="generate-btn"
-                type="button"
-                onclick="handlePlaygroundGenerate()"
-                class="w-full border-2 border-[#111111] bg-[#FFB800] py-2 sm:py-2.5 text-xs sm:text-sm font-black uppercase text-[#111111] shadow-hard hover:bg-[#FFB800]/90 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none flex items-center justify-center gap-2 font-mono"
-              >
-                <span>⚡</span>
-                <span>GENERATE APP</span>
+              <button id="generate-btn" type="button" onclick="handlePlaygroundGenerate()" class="btn-primary-full">
+                ⚡ BUILD APP
               </button>
             </div>
 
-            <!-- Tab Switcher: Blueprints vs Revision History -->
-            <div class="border-2 border-[#111111] bg-[#EEEEE6] shadow-hard-sm">
-              <div class="flex items-center border-b-2 border-[#111111] bg-[#E4E4DC]">
-                <button
-                  id="left-tab-blueprints"
-                  onclick="switchLeftTab('blueprints')"
-                  class="flex-1 py-1.5 text-xs font-black uppercase text-center border-b-2 border-[#FFB800] text-[#111111] transition-colors"
-                >
-                  💡 BLUEPRINTS (6)
-                </button>
-                <button
-                  id="left-tab-revisions"
-                  onclick="switchLeftTab('revisions')"
-                  class="flex-1 py-1.5 text-xs font-bold uppercase text-center text-[#6B6B63] hover:text-[#111111] transition-colors"
-                >
-                  📜 REVISIONS <span id="revision-count-badge">(0)</span>
-                </button>
+            <!-- Templates vs Revision History -->
+            <div class="pg-drawer">
+              <div class="pg-drawer__tabs">
+                <button id="left-tab-blueprints" type="button" onclick="switchLeftTab('blueprints')" class="pg-drawer__tab active">BLUEPRINTS (6)</button>
+                <button id="left-tab-revisions" type="button" onclick="switchLeftTab('revisions')" class="pg-drawer__tab">HISTORY <span id="revision-count-badge">(0)</span></button>
               </div>
-
-              <!-- Blueprints Tab Pane -->
-              <div id="blueprints-pane" class="p-2.5 space-y-2">
-                <p class="text-[11px] text-[#6B6B63] leading-tight">Instant production starters with live preview and code inspection:</p>
-                <div id="blueprints-container" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2"></div>
+              <div id="blueprints-pane" class="pg-drawer__body">
+                <div id="blueprints-container" class="pg-blueprints-list"></div>
               </div>
-
-              <!-- Revisions Tab Pane -->
-              <div id="revisions-pane" class="hidden p-2.5 space-y-2">
-                <p class="text-[11px] text-[#6B6B63] leading-tight">Prompt iteration log with 1-click snapshot restore:</p>
-                <div id="revisions-container" class="space-y-2 max-h-[360px] overflow-y-auto">
-                  <div class="text-[11px] text-[#6B6B63] italic p-3 text-center border-2 border-dashed border-[#111111]">
-                    No revisions generated yet.
-                  </div>
+              <div id="revisions-pane" class="pg-drawer__body hidden">
+                <div id="revisions-container" class="pg-revisions-list">
+                  <div class="empty-box">No builds generated yet.</div>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- DRAGGABLE DIVIDER SPLITTER -->
-        <div
-          id="drag-splitter"
-          class="hidden lg:flex w-2 bg-[#EEEEE6] border-x-2 border-[#111111] cursor-col-resize hover:bg-[#FFB800] transition-colors items-center justify-center shrink-0 z-20 select-none group"
-          title="Drag to resize workspace split"
-        >
-          <div class="flex flex-col gap-1 items-center">
-            <span class="w-1 h-1 bg-[#111111] group-hover:bg-white rounded-full"></span>
-            <span class="w-1 h-1 bg-[#111111] group-hover:bg-white rounded-full"></span>
-            <span class="w-1 h-1 bg-[#111111] group-hover:bg-white rounded-full"></span>
-          </div>
+        <!-- Draggable Splitter (Desktop) -->
+        <div id="drag-splitter" class="pg-splitter hidden lg:flex" title="Drag to resize Studio split">
+          <div class="pg-splitter__grip"></div>
         </div>
 
-        <!-- RIGHT PANE: Live Preview Sandbox, Split View & Code Viewer -->
-        <div id="right-pane" class="flex-1 flex flex-col overflow-hidden bg-[#24272B] relative min-h-[380px]">
-          <!-- Live Preview Sandbox Container -->
-          <div id="preview-wrapper" class="w-full h-full flex flex-col relative">
+        <!-- Right Unobstructed Preview & Code Pane -->
+        <div id="right-pane" class="pg-right-pane">
+          <div id="preview-wrapper" class="pg-preview-wrap">
             <iframe
               id="preview-iframe"
-              class="w-full h-full border-none bg-white"
+              class="pg-iframe"
               sandbox="allow-scripts allow-modals allow-downloads allow-forms allow-same-origin"
               title="Live App Output"
             ></iframe>
-
-            <!-- In-Canvas Floating Revision Prompt Dock -->
-            <div
-              id="live-prompt-dock"
-              class="absolute bottom-3 left-3 right-3 sm:left-auto sm:right-5 sm:w-[460px] max-w-[94vw] z-30 border-2 border-[#111111] bg-[#EEEEE6] p-2.5 shadow-hard font-mono"
-            >
-              <div class="flex items-center justify-between pb-1.5 mb-1.5 border-b border-[#D8D8CF]">
-                <div class="flex items-center gap-1.5 text-[10px] font-black uppercase text-[#111111]">
-                  <span class="h-2 w-2 bg-[#FFB800] border border-[#111111] animate-pulse"></span>
-                  <span>LIVE REVISION DOCK</span>
-                </div>
-                <div class="flex items-center gap-1">
-                  <span class="text-[9px] text-[#6B6B63] hidden sm:inline">PRESS ESC TO CLOSE</span>
-                  <button
-                    type="button"
-                    onclick="setLiveDockState('minimized')"
-                    class="border border-[#111111] bg-white px-1.5 text-[10px] font-bold hover:bg-[#FFB800]"
-                    title="Minimize revision dock"
-                  >
-                    _
-                  </button>
-                </div>
-              </div>
-
-              <form onsubmit="handleLiveDockSubmit(event)" class="space-y-2">
-                <input
-                  id="live-prompt-input"
-                  type="text"
-                  placeholder="Ask a change directly... (e.g. 'Make buttons larger and add sound effects')"
-                  class="w-full border-2 border-[#111111] bg-white px-2.5 py-1.5 text-xs font-mono text-[#111111] placeholder:text-[#888880] focus:outline-none focus:border-[#FFB800]"
-                />
-                <div class="flex items-center justify-between gap-1.5">
-                  <div class="flex items-center gap-1 overflow-x-auto text-[9px]">
-                    <button type="button" onclick="document.getElementById('live-prompt-input').value += ' + Dark Mode'" class="border border-[#111111] bg-white px-1 py-0.5 hover:bg-[#FFB800] shrink-0">+Dark</button>
-                    <button type="button" onclick="document.getElementById('live-prompt-input').value += ' + Vibrant Colors'" class="border border-[#111111] bg-white px-1 py-0.5 hover:bg-[#FFB800] shrink-0">+Colors</button>
-                    <button type="button" onclick="document.getElementById('live-prompt-input').value += ' + Add Sound'" class="border border-[#111111] bg-white px-1 py-0.5 hover:bg-[#FFB800] shrink-0">+Audio</button>
-                  </div>
-                  <button
-                    id="live-dock-submit-btn"
-                    type="submit"
-                    class="border-2 border-[#111111] bg-[#FFB800] px-3 sm:px-4 py-1.5 text-xs font-black uppercase text-[#111111] shadow-hard-sm hover:bg-[#FFB800]/90 active:translate-x-[1px] active:translate-y-[1px] shrink-0 font-mono"
-                  >
-                    UPDATE ↵
-                  </button>
-                </div>
-              </form>
-            </div>
-
-            <!-- Minimized Floating Pill -->
-            <div id="live-dock-minimized-pill" class="hidden absolute bottom-3 right-3 sm:right-5 z-30">
-              <button
-                type="button"
-                onclick="setLiveDockState('expanded')"
-                class="border-2 border-[#111111] bg-[#FFB800] text-[#111111] px-3 py-1.5 text-xs font-black uppercase shadow-hard flex items-center gap-1.5 hover:bg-[#FFB800]/90 active:translate-x-[1px] active:translate-y-[1px]"
-                title="Open quick revision prompt box (Shortcut: /)"
-              >
-                <span>⚡</span>
-                <span>EDIT PROMPT</span>
-                <kbd class="border border-[#111111] bg-white/70 px-1 text-[9px] hidden sm:inline">/</kbd>
-              </button>
-            </div>
+            <!-- Subtle exit focus button shown ONLY when in focus mode -->
+            <button type="button" class="focus-exit-fab" onclick="toggleFocusMode()">✕ EXIT FOCUS</button>
           </div>
 
-          <!-- Standalone HTML Code Wrapper (Shown in Code or Split mode) -->
-          <div id="code-wrapper" class="hidden w-full h-full border-2 border-[#111111] bg-[#111111] p-3 sm:p-4 text-xs font-mono text-[#EEEEE6] overflow-auto min-h-[300px]">
-            <div class="flex items-center justify-between border-b border-[#333333] pb-2 mb-2 text-[10px] text-[#A0A096]">
-              <span>EXECUTABLE SOURCE CODE (STANDALONE HTML5)</span>
+          <div id="code-wrapper" class="pg-code-wrap hidden">
+            <div class="pg-code-head">
+              <span>STANDALONE HTML5 EXECUTABLE</span>
               <span id="code-length-display">0 bytes</span>
             </div>
-            <pre id="code-display" class="whitespace-pre-wrap leading-relaxed select-all font-mono"></pre>
+            <pre id="code-display" class="pg-code-pre"></pre>
           </div>
         </div>
       </div>
@@ -636,271 +422,229 @@
   </section>
 
   <!-- ============================================================
-       MODALS: PROJECTS, BYOK, IMAGE GENERATOR, TOASTS
+       MODALS (Clean Zero-Native-Alert Brutalist Dialogs)
        ============================================================ -->
 
-  <!-- 1. Projects & Context Knowledge Modal -->
-  <div id="projects-modal" class="brutalist-modal-overlay">
-    <div class="brutalist-modal">
-      <div class="modal-header">
-        <span class="modal-title">📁 PROJECT KNOWLEDGE &amp; CONTEXT</span>
-        <button type="button" class="modal-close" onclick="closeProjectsModal()">✕</button>
-      </div>
-      <div class="modal-content space-y-4">
-        <p class="text-xs text-[#6B6B63] leading-relaxed">
-          Attach project files (.md, .txt) or design specifications. Tungsten AI will persistently inject active project knowledge directly into the Groq API reasoning context.
-        </p>
-
-        <!-- Active Project Status -->
-        <div class="border-2 border-[#111111] bg-[#E4E4DC] p-2.5 flex items-center justify-between shadow-hard-sm">
-          <div>
-            <span class="text-[10px] text-[#6B6B63] font-bold uppercase block">ACTIVE INGESTION CONTEXT:</span>
-            <span id="modal-active-proj-name" class="font-bold text-xs text-[#111111]">NONE (GENERAL MODE)</span>
-          </div>
-          <button
-            type="button"
-            id="btn-detach-project"
-            onclick="detachActiveProject()"
-            class="text-[10px] border border-[#111111] bg-white px-2 py-1 font-bold hover:bg-[#FF3B30] hover:text-white"
-            style="display:none;"
-          >
-            DETACH ✕
-          </button>
-        </div>
-
-        <!-- Project Creator Form -->
-        <div class="border-2 border-[#111111] bg-[#EEEEE6] p-3 shadow-hard-sm space-y-2">
-          <span class="text-xs font-black uppercase text-[#111111] block">CREATE NEW PROJECT WORKSPACE</span>
-          <div class="flex gap-2">
-            <input
-              id="new-project-name-input"
-              type="text"
-              placeholder="e.g. My Next.js SaaS, Rust Engine, API Docs"
-              class="flex-1 border-2 border-[#111111] bg-white px-2.5 py-1 text-xs font-mono text-[#111111] focus:outline-none focus:border-[#FFB800]"
-              onkeydown="if(event.key==='Enter') createProject()"
-            />
-            <button
-              type="button"
-              onclick="createProject()"
-              class="border-2 border-[#111111] bg-[#FFB800] px-3 py-1 text-xs font-black uppercase shadow-hard-sm hover:bg-[#FFA000]"
-            >
-              + ADD
-            </button>
-          </div>
-        </div>
-
-        <!-- Projects & Attached Files List -->
-        <div class="space-y-2">
-          <span class="text-xs font-black uppercase text-[#111111] block">SAVED PROJECTS (<span id="modal-proj-count">0</span>)</span>
-          <div id="projects-list-container" class="space-y-2 max-h-60 overflow-y-auto"></div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="subbar-btn" onclick="closeProjectsModal()">CLOSE</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 2. Bring Your Own Key (BYOK) Modal -->
-  <div id="byok-modal" class="brutalist-modal-overlay">
+  <!-- 1. Identity & Supabase Auth Modal -->
+  <div id="auth-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
     <div class="brutalist-modal max-w-md">
       <div class="modal-header">
-        <span class="modal-title">⚙ BYOK SETTINGS</span>
-        <button type="button" class="modal-close" onclick="closeByokModal()">✕</button>
-      </div>
-      <div class="modal-content space-y-3">
-        <p class="text-xs text-[#6B6B63] leading-relaxed">
-          By default, Tungsten runs on our 4-key auto-rotating Groq pool with the Free Test Pass. Add your personal Groq or OpenRouter API key for unlimited personal capacity.
-        </p>
-
-        <div class="space-y-1">
-          <label for="byok-provider-select" class="text-[10px] font-bold uppercase text-[#111111] block">PROVIDER</label>
-          <select id="byok-provider-select" class="w-full border-2 border-[#111111] bg-white p-2 text-xs font-mono">
-            <option value="groq">Groq (Ultra-Low Latency LPUs)</option>
-            <option value="openrouter">OpenRouter (Multi-Model Hub)</option>
-          </select>
-        </div>
-
-        <div class="space-y-1">
-          <label for="byok-key-input" class="text-[10px] font-bold uppercase text-[#111111] block">API KEY</label>
-          <input
-            id="byok-key-input"
-            type="password"
-            placeholder="gsk_... or sk-or-..."
-            class="w-full border-2 border-[#111111] bg-white p-2 text-xs font-mono text-[#111111] focus:outline-none focus:border-[#FFB800]"
-          />
-          <span class="text-[9px] text-[#6B6B63] block">Stored strictly in your local browser localStorage. Never sent to any third party.</span>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" onclick="clearByokKey()" class="text-xs border border-[#111111] bg-white px-2.5 py-1 text-[#FF3B30] font-bold hover:bg-[#FF3B30] hover:text-white">REMOVE KEY</button>
-        <button type="button" onclick="saveByokKey()" class="subbar-btn bg-[#FFB800]">SAVE KEY</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 3. AI Image Generator Modal -->
-  <div id="image-modal" class="brutalist-modal-overlay">
-    <div class="brutalist-modal max-w-lg">
-      <div class="modal-header">
-        <span class="modal-title">🎨 TUNGSTON EDGE IMAGE FOUNDRY</span>
-        <button type="button" class="modal-close" onclick="closeImageModal()">✕</button>
-      </div>
-      <div class="modal-content space-y-3">
-        <p class="text-xs text-[#6B6B63] leading-relaxed">
-          Generate high-resolution visual art and concept boards powered by our Edge image synthesis engine. Or type <code class="bg-[#E4E4DC] px-1 py-0.5 border">/image &lt;prompt&gt;</code> in chat anytime.
-        </p>
-
-        <div class="space-y-1">
-          <textarea
-            id="image-prompt-input"
-            rows="3"
-            placeholder="Describe your visual concept... (e.g. 'Brutalist industrial tungsten reactor core with glowing filament wires, 8k octane render')"
-            class="w-full border-2 border-[#111111] bg-white p-2.5 text-xs font-mono text-[#111111] focus:outline-none focus:border-[#FFB800]"
-          ></textarea>
-        </div>
-
-        <button
-          id="btn-generate-image-modal"
-          type="button"
-          onclick="handleImageModalSubmit()"
-          class="w-full border-2 border-[#111111] bg-[#FFB800] py-2 text-xs font-black uppercase text-[#111111] shadow-hard-sm hover:bg-[#FFA000] flex items-center justify-center gap-1.5"
-        >
-          <span>🎨</span><span>GENERATE IMAGE</span>
-        </button>
-
-        <!-- Image Result Box -->
-        <div id="image-modal-result" class="border-2 border-[#111111] bg-[#111111] p-3 text-center min-h-[140px] flex items-center justify-center text-xs text-[#A0A096]">
-          No image rendered yet. Enter prompt above.
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="subbar-btn" onclick="closeImageModal()">CLOSE</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 4. Supabase Authentication Modal -->
-  <div id="auth-modal" class="brutalist-modal-overlay">
-    <div class="brutalist-modal max-w-md">
-      <div class="modal-header">
-        <span class="modal-title">🔑 IDENTITY // SUPABASE</span>
-        <button type="button" class="modal-close" onclick="closeAuthModal()">✕</button>
+        <span id="auth-modal-title" class="modal-title">🔑 IDENTITY // SUPABASE</span>
+        <button type="button" class="modal-close" onclick="closeAuthModal()" aria-label="Close">✕</button>
       </div>
 
-      <!-- Authenticated View (shown when user is logged in) -->
+      <!-- Member Profile View -->
       <div id="auth-modal-logged-in" class="modal-content space-y-4" style="display:none;">
-        <div class="border-2 border-[#111111] bg-[#E4E4DC] p-3 shadow-hard-sm">
-          <div class="flex items-center gap-2 mb-1">
-            <span class="auth-dot member"></span>
-            <span class="text-xs font-black uppercase text-[#111111]">MEMBER SESSION ACTIVE</span>
+        <div class="member-card">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-black uppercase flex items-center gap-2"><span class="auth-dot member"></span> MEMBER ACTIVE</span>
+            <span id="auth-verified-chip" class="text-[10px] font-bold px-1.5 py-0.5 border border-current">VERIFIED</span>
           </div>
-          <div class="text-xs font-mono font-bold text-[#111111] break-all" id="auth-user-email-display">user@example.com</div>
-          <div class="text-[10px] text-[#6B6B63] mt-1 font-mono">TIER: AUTHENTICATED (ELEVATED LPU RATE LIMITS)</div>
+          <div class="text-xs font-bold break-all" id="auth-user-email-display"></div>
+          <div class="text-[10px] opacity-75 mt-1">TIER: AUTHENTICATED (100 msgs/hr priority pool)</div>
         </div>
 
-        <p class="text-xs text-[#6B6B63] leading-relaxed">
-          Your credentials are authenticated directly with Supabase. You have unlocked elevated hourly rate limits and priority multi-turn reasoning.
-        </p>
-
-        <button
-          type="button"
-          onclick="handleSignOut()"
-          class="w-full border-2 border-[#111111] bg-white py-2 text-xs font-black uppercase text-[#FF3B30] shadow-hard-sm hover:bg-[#FF3B30] hover:text-white"
-        >
-          SIGN OUT
+        <button id="auth-resend-modal-btn" type="button" onclick="handleResendVerification()" class="btn-secondary-full" style="display:none;">
+          ✉ RESEND VERIFICATION EMAIL
         </button>
+
+        <div class="flex gap-2">
+          <button type="button" onclick="handleSignOut()" class="btn-secondary-full flex-1">SIGN OUT</button>
+          <button type="button" onclick="openDeleteAccountSection()" class="btn-danger-outline px-3">PURGE ACCOUNT</button>
+        </div>
+
+        <!-- Inline Account Purge Confirmation (zero confirm()) -->
+        <div id="delete-account-box" class="danger-panel" style="display:none;">
+          <p class="text-[11px] font-bold text-[#FF3B30] mb-2">⚠ PERMANENT DELETION: Type DELETE below to confirm wiping your account &amp; local data.</p>
+          <div class="flex gap-2">
+            <input id="delete-confirm-input" type="text" placeholder="Type DELETE" class="field-input flex-1 uppercase" />
+            <button type="button" id="btn-confirm-delete-acct" onclick="confirmDeleteAccount()" class="btn-danger-solid">CONFIRM</button>
+          </div>
+          <div id="delete-acct-error" class="form-error mt-2" style="display:none;"></div>
+        </div>
       </div>
 
-      <!-- Guest / Login Form View (shown when guest or logged out) -->
-      <div id="auth-modal-logged-out" class="modal-content space-y-4">
-        <!-- Auth Tabs: Sign In vs Sign Up -->
-        <div class="flex border-2 border-[#111111] bg-white p-0.5">
-          <button
-            type="button"
-            id="tab-btn-signin"
-            onclick="setAuthModalTab('signin')"
-            class="flex-1 py-1.5 text-xs font-black uppercase transition-colors bg-[#FFB800] text-[#111111]"
-          >
-            SIGN IN
-          </button>
-          <button
-            type="button"
-            id="tab-btn-signup"
-            onclick="setAuthModalTab('signup')"
-            class="flex-1 py-1.5 text-xs font-black uppercase transition-colors text-[#6B6B63] hover:text-[#111111]"
-          >
-            CREATE ACCOUNT
-          </button>
+      <!-- Guest / Auth Form View -->
+      <div id="auth-modal-logged-out" class="modal-content space-y-3">
+        <div class="tab-strip">
+          <button type="button" id="tab-btn-signin" onclick="setAuthModalTab('signin')" class="tab-btn active">SIGN IN</button>
+          <button type="button" id="tab-btn-signup" onclick="setAuthModalTab('signup')" class="tab-btn">SIGN UP</button>
+          <button type="button" id="tab-btn-reset" onclick="setAuthModalTab('reset')" class="tab-btn">RESET</button>
         </div>
 
-        <!-- Auth Form -->
         <form id="auth-form" onsubmit="handleAuthSubmit(event)" class="space-y-3">
-          <div class="space-y-1">
-            <label for="auth-email" class="text-[10px] font-bold uppercase text-[#111111] block">EMAIL ADDRESS</label>
-            <input
-              id="auth-email"
-              type="email"
-              required
-              placeholder="engineer@domain.com"
-              class="w-full border-2 border-[#111111] bg-white p-2 text-xs font-mono text-[#111111] focus:outline-none focus:border-[#FFB800]"
-            />
+          <div id="auth-email-group" class="field-group">
+            <label for="auth-email" class="field-label">EMAIL ADDRESS</label>
+            <input id="auth-email" type="email" placeholder="engineer@domain.com" class="field-input" />
           </div>
 
-          <div class="space-y-1">
-            <label for="auth-password" class="text-[10px] font-bold uppercase text-[#111111] block">PASSWORD</label>
-            <input
-              id="auth-password"
-              type="password"
-              required
-              minlength="6"
-              placeholder="••••••••"
-              class="w-full border-2 border-[#111111] bg-white p-2 text-xs font-mono text-[#111111] focus:outline-none focus:border-[#FFB800]"
-            />
+          <div id="auth-pass-group" class="field-group">
+            <label for="auth-password" class="field-label">PASSWORD</label>
+            <input id="auth-password" type="password" placeholder="Minimum 8 chars for signup" class="field-input" />
           </div>
 
-          <div id="auth-error-msg" class="border border-[#FF3B30] bg-[#FFECEC] p-2 text-[11px] text-[#FF3B30] font-mono font-bold" style="display:none;"></div>
+          <div id="auth-confirm-group" class="field-group" style="display:none;">
+            <label for="auth-confirm-password" class="field-label">CONFIRM PASSWORD</label>
+            <input id="auth-confirm-password" type="password" placeholder="Re-enter password" class="field-input" />
+          </div>
 
-          <button
-            id="auth-submit-btn"
-            type="submit"
-            class="w-full border-2 border-[#111111] bg-[#FFB800] py-2 text-xs font-black uppercase text-[#111111] shadow-hard-sm hover:bg-[#FFA000] active:translate-x-[1px] active:translate-y-[1px] flex items-center justify-center gap-1.5"
-          >
+          <div id="auth-info-msg" class="form-info" style="display:none;"></div>
+          <div id="auth-error-msg" class="form-error" style="display:none;"></div>
+
+          <button id="auth-submit-btn" type="submit" class="btn-primary-full">
             <span id="auth-submit-label">SIGN IN TO FOUNDRY</span>
           </button>
         </form>
 
-        <!-- Frictionless Free Test Pass Divider -->
-        <div class="relative flex py-1 items-center">
-          <div class="flex-grow border-t border-[#111111]"></div>
-          <span class="flex-shrink mx-2 text-[10px] font-mono font-bold uppercase text-[#6B6B63]">OR INSTANT TESTING</span>
-          <div class="flex-grow border-t border-[#111111]"></div>
-        </div>
+        <div class="divider-row"><span>OR NO SIGNUP</span></div>
 
-        <button
-          type="button"
-          onclick="activateGuestPass()"
-          class="w-full border-2 border-[#111111] bg-[#E4E4DC] py-2 text-xs font-bold uppercase text-[#111111] shadow-hard-sm hover:bg-[#D4D4CC] flex items-center justify-center gap-1.5 font-mono"
-        >
-          <span>⚡</span>
-          <span>CONTINUE AS GUEST (FREE TEST PASS)</span>
+        <button type="button" onclick="activateGuestPass()" class="btn-secondary-full">
+          ⚡ CONTINUE WITH FREE GUEST PASS
         </button>
-
-        <p class="text-[10px] text-[#6B6B63] text-center font-mono">
-          No sign-up required. Free Test Pass gives immediate full access to Tungsten AI, Chat Sessions, and HTML App Playground.
-        </p>
-      </div>
-
-      <div class="modal-footer">
-        <button type="button" class="subbar-btn" onclick="closeAuthModal()">CLOSE</button>
       </div>
     </div>
   </div>
 
-  <!-- 5. Global Toast Notification Layer -->
-  <div id="toast-container" class="toast-container"></div>
+  <!-- 2. Projects & Knowledge Context Modal -->
+  <div id="projects-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="projects-modal-title">
+    <div class="brutalist-modal">
+      <div class="modal-header">
+        <span id="projects-modal-title" class="modal-title">📁 PROJECT KNOWLEDGE</span>
+        <button type="button" class="modal-close" onclick="closeProjectsModal()" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-content space-y-3">
+        <div class="context-banner">
+          <div>
+            <span class="field-label block">ACTIVE CONTEXT</span>
+            <span id="modal-active-proj-name" class="text-xs font-bold">NONE (GENERAL MODE)</span>
+          </div>
+          <button type="button" id="btn-detach-project" onclick="detachActiveProject()" class="btn-danger-outline text-[10px] px-2 py-1" style="display:none;">DETACH ✕</button>
+        </div>
 
-  <!-- Application Script -->
+        <div class="flex gap-2">
+          <input id="new-project-name-input" type="text" placeholder="New workspace name (e.g. API Architecture)" class="field-input flex-1" onkeydown="if(event.key==='Enter') createProject()" />
+          <button type="button" onclick="createProject()" class="btn-primary-inline">+ CREATE</button>
+        </div>
+
+        <!-- Inline Text Snippet Composer (Replaces native prompt()) -->
+        <div id="inline-snippet-box" class="snippet-editor" style="display:none;">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="field-label">PASTE CONTEXT SNIPPET INTO: <strong id="snippet-target-proj-name"></strong></span>
+            <button type="button" onclick="closeInlineSnippet()" class="text-xs font-bold hover:text-[#FF3B30]">✕</button>
+          </div>
+          <input id="snippet-title-input" type="text" placeholder="Document title (e.g. spec.md)" class="field-input mb-2" />
+          <textarea id="snippet-content-input" rows="4" placeholder="Paste markdown specs, code snippets, or documentation..." class="field-input resize-y mb-2"></textarea>
+          <button type="button" onclick="saveInlineSnippet()" class="btn-primary-full">ATTACH SNIPPET TO PROJECT</button>
+        </div>
+
+        <div class="space-y-2">
+          <span class="field-label block">SAVED WORKSPACES (<span id="modal-proj-count">0</span>)</span>
+          <div id="projects-list-container" class="space-y-2 max-h-64 overflow-y-auto"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Unified Settings & Tools Modal (BYOK + Context Telemetry + Export + Cheatsheet) -->
+  <div id="settings-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="brutalist-modal max-w-lg">
+      <div class="modal-header">
+        <span id="settings-modal-title" class="modal-title">⚙ TOOLS &amp; API KEYS</span>
+        <button type="button" class="modal-close" onclick="closeSettingsModal()" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-content space-y-4">
+        <div class="tab-strip">
+          <button type="button" id="set-tab-keys" onclick="setSettingsTab('keys')" class="tab-btn active">🔑 API KEYS (BYOK)</button>
+          <button type="button" id="set-tab-session" onclick="setSettingsTab('session')" class="tab-btn">📦 SESSION &amp; EXPORT</button>
+          <button type="button" id="set-tab-guide" onclick="setSettingsTab('guide')" class="tab-btn">⌨ COMMANDS</button>
+        </div>
+
+        <!-- Tab 1: BYOK API Keys -->
+        <div id="settings-pane-keys" class="space-y-3">
+          <p class="text-xs opacity-80 leading-relaxed">
+            Tungston includes a shared Groq LPU &amp; 16-key Tavily Web Search pool. Optionally override them with your own keys stored strictly in your browser <code class="inline-code">localStorage</code>.
+          </p>
+
+          <div class="field-group">
+            <label for="byok-provider-select" class="field-label">INFERENCE PROVIDER</label>
+            <select id="byok-provider-select" class="field-input">
+              <option value="groq">Groq (Ultra-Low Latency LPUs)</option>
+              <option value="openrouter">OpenRouter (Multi-Model Hub)</option>
+              <option value="cerebras">Cerebras (Fast Inference)</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="byok-key-input" class="field-label">PERSONAL LLM API KEY</label>
+            <input id="byok-key-input" type="password" placeholder="gsk_... or sk-or-..." class="field-input" />
+          </div>
+
+          <div class="field-group">
+            <label for="byok-tavily-input" class="field-label">PERSONAL TAVILY SEARCH KEY (OPTIONAL)</label>
+            <input id="byok-tavily-input" type="password" placeholder="tvly-dev-..." class="field-input" />
+          </div>
+
+          <div class="flex gap-2 pt-1">
+            <button type="button" onclick="clearByokKeys()" class="btn-danger-outline px-3">RESET TO DEFAULT</button>
+            <button type="button" onclick="saveByokKeys()" class="btn-primary-full flex-1">SAVE KEYS LOCALLY</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: Session, Context Gauge & Exports -->
+        <div id="settings-pane-session" class="space-y-3 hidden">
+          <div class="context-banner block space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="field-label">ACTIVE CONVERSATION BUDGET</span>
+              <span id="settings-gauge-label" class="text-xs font-bold">0 / 128K TOKENS</span>
+            </div>
+            <div class="gauge-track w-full h-2.5">
+              <div id="settings-gauge-fill" class="gauge-fill" style="width: 1%;"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" onclick="exportChat()" class="btn-secondary-full">⬇ EXPORT ACTIVE (.MD)</button>
+            <button type="button" onclick="exportAllChats()" class="btn-secondary-full">⬇ EXPORT ALL ARCHIVE</button>
+          </div>
+
+          <button type="button" id="btn-settings-clear" onclick="handleClearAllFromSettings()" class="btn-danger-outline w-full py-2">
+            🗑 PURGE ALL CONVERSATION SESSIONS
+          </button>
+        </div>
+
+        <!-- Tab 3: Command Reference -->
+        <div id="settings-pane-guide" class="space-y-2 text-xs">
+          <div class="cmd-row"><code class="inline-code">/search &lt;query&gt;</code><span>Force live Tavily web search + Groq citation synthesis</span></div>
+          <div class="cmd-row"><code class="inline-code">/image &lt;prompt&gt;</code><span>Synthesize Element 74 SVG concept plate / diagram</span></div>
+          <div class="cmd-row"><code class="inline-code">🌐 AUTO / ON / OFF</code><span>Toggle live Tavily web grounding right in composer</span></div>
+          <div class="cmd-row"><code class="inline-code">📎 ATTACH</code><span>Stage Markdown, code, CSV, JSON, or image files per prompt</span></div>
+          <div class="cmd-row"><code class="inline-code">Enter / Shift+Enter</code><span>Send prompt or insert newline cleanly</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Lightbox Viewer for Generated Images -->
+  <div id="image-lightbox-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true">
+    <div class="brutalist-modal max-w-2xl">
+      <div class="modal-header">
+        <span class="modal-title">🎨 RENDER INSPECTION</span>
+        <button type="button" class="modal-close" onclick="closeImageLightbox()" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-content text-center bg-[#0B0C0D]">
+        <img id="lightbox-img" src="" alt="Rendered visual" class="max-h-[70vh] mx-auto border border-[#3A3F45]" />
+      </div>
+      <div class="modal-footer">
+        <a id="lightbox-download" href="#" download="tungston-render.svg" class="subbar-btn subbar-btn--accent">⬇ DOWNLOAD</a>
+        <button type="button" class="subbar-btn" onclick="closeImageLightbox()">CLOSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Global Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
   <script src="script.js"></script>
 </body>
 </html>

@@ -1,133 +1,153 @@
 /**
- * TUNGSTON — Unified Foundry Engine
- * Integrates Main Dashboard, Flagship AI Chatbot, and Autonomous HTML Playground
- * with high-torque brutalist mechanical transitions and zero page reload latency.
+ * TUNGSTON — Unified Element 74 Workstation Engine
+ * Architecture: Single Foundry combining Dashboard, AI Chat (Groq + Tavily Search + Projects + BYOK + Image Forge),
+ * Supabase Authentication, and HTML App Playground.
  */
 
 // ============================================================
-// 1. PROCEDURAL AUDIO SYNTHESIZER (Web Audio API)
+// 1. PROCEDURAL AUDIO + CLOCK + THEME POLARITY
 // ============================================================
 let audioCtx = null;
 
-function getAudioContext() {
-  if (!audioCtx) {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (AudioContextClass) {
-      audioCtx = new AudioContextClass();
-    }
-  }
-  if (audioCtx && audioCtx.state === 'suspended') {
-    audioCtx.resume();
-  }
-  return audioCtx;
-}
-
-function playMechanicalClick(pitch = 700) {
+function playMechanicalClick(pitch = 680) {
   try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!audioCtx) audioCtx = new AudioCtx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
 
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(pitch, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(120, ctx.currentTime + 0.04);
-
-    gain.gain.setValueAtTime(0.04, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.04);
-
+    osc.frequency.setValueAtTime(pitch, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(120, audioCtx.currentTime + 0.035);
+    gain.gain.setValueAtTime(0.03, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.035);
     osc.connect(gain);
-    gain.connect(ctx.destination);
-
+    gain.connect(audioCtx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + 0.05);
-  } catch (e) {
-    // Audio optional, fail silently
-  }
+    osc.stop(audioCtx.currentTime + 0.04);
+  } catch (_) {}
 }
 
-// ============================================================
-// 2. LIVE CLOCK & FOOTER
-// ============================================================
-function tick() {
+function tickClock() {
   const el = document.getElementById('clock');
   if (!el) return;
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   el.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 }
-tick();
-setInterval(tick, 1000);
+tickClock();
+setInterval(tickClock, 1000);
 
-const yearEl = document.getElementById('year');
-if (yearEl) yearEl.textContent = new Date().getFullYear();
+function toggleTheme() {
+  playMechanicalClick(740);
+  const isDark = document.documentElement.classList.toggle('dark');
+  try {
+    localStorage.setItem('tungston:theme', isDark ? 'dark' : 'light');
+  } catch (_) {}
+  updateThemeIcon();
+}
+
+function updateThemeIcon() {
+  const icon = document.getElementById('theme-toggle-icon');
+  if (!icon) return;
+  const isDark = document.documentElement.classList.contains('dark');
+  icon.innerHTML = isDark
+    ? '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>'
+    : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+}
 
 // ============================================================
-// 3. UNIFIED VIEW ROUTER & SHUTTER TRANSITION ENGINE
+// 2. TOAST & INLINE BANNERS (ZERO NATIVE ALERT/CONFIRM/PROMPT)
+// ============================================================
+function showToast(msg) {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const toast = document.createElement('div');
+  toast.className = 'toast-item';
+  toast.textContent = msg;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transition = 'opacity 0.18s';
+    setTimeout(() => toast.remove(), 200);
+  }, 2800);
+}
+
+function showRateLimitBanner(msg) {
+  const box = document.getElementById('rate-limit-banner');
+  const txt = document.getElementById('rate-limit-text');
+  if (txt) txt.textContent = msg;
+  if (box) box.style.display = 'flex';
+}
+
+function dismissRateLimitBanner() {
+  const box = document.getElementById('rate-limit-banner');
+  if (box) box.style.display = 'none';
+}
+
+// ============================================================
+// 3. VIEW NAVIGATION & SHUTTER ANIMATION
 // ============================================================
 let currentView = 'dashboard';
 let isTransitioning = false;
 
-const VIEW_TITLES = {
-  dashboard: 'FOUNDRY // DASHBOARD',
-  ai: 'CORE-00 // TUNGSTON AI',
-  playground: 'BUILDER-01 // APP PLAYGROUND'
-};
-
-function switchView(viewId, skipAnimation = false) {
-  if (isTransitioning) return;
+function switchView(viewId, skipShutter = false) {
+  if (currentView === viewId || isTransitioning) return;
   if (!['dashboard', 'ai', 'playground'].includes(viewId)) viewId = 'dashboard';
 
-  playMechanicalClick(viewId === 'dashboard' ? 520 : 880);
+  if (skipShutter) {
+    applyViewChange(viewId);
+    return;
+  }
 
   const shutter = document.getElementById('matrix-shutter');
   const shutterText = document.getElementById('shutter-text');
+  const labels = {
+    dashboard: 'MOUNTING FOUNDRY HOME...',
+    ai: 'MOUNTING TUNGSTON AI...',
+    playground: 'MOUNTING APP STUDIO...'
+  };
 
-  if (skipAnimation || !shutter) {
+  if (!shutter) {
     applyViewChange(viewId);
     return;
   }
 
   isTransitioning = true;
-  if (shutterText) shutterText.textContent = VIEW_TITLES[viewId] || 'ENGAGING TOOL...';
+  if (shutterText) shutterText.textContent = labels[viewId] || 'SWITCHING...';
+  playMechanicalClick(520);
   shutter.classList.add('shutter-active');
 
-  // Halfway through mechanical sweep: switch DOM views
   setTimeout(() => {
     applyViewChange(viewId);
-
-    // Open shutter back up
+    playMechanicalClick(780);
     setTimeout(() => {
       shutter.classList.remove('shutter-active');
       isTransitioning = false;
-    }, 130);
-  }, 130);
+    }, 110);
+  }, 110);
 }
 
 function applyViewChange(viewId) {
   currentView = viewId;
 
-  // Toggle view containers
-  document.querySelectorAll('.app-view').forEach((el) => {
-    el.classList.remove('active');
-  });
-  const targetView = document.getElementById(`view-${viewId}`);
-  if (targetView) targetView.classList.add('active');
+  document.querySelectorAll('.app-view').forEach((el) => el.classList.remove('active'));
+  const target = document.getElementById(`view-${viewId}`);
+  if (target) target.classList.add('active');
 
-  // Toggle active tab buttons
-  document.querySelectorAll('.switcher-btn').forEach((btn) => {
-    btn.classList.remove('active');
-  });
-  const activeTab = document.getElementById(`tab-${viewId}`);
-  if (activeTab) activeTab.classList.add('active');
+  document.querySelectorAll('.switcher-btn').forEach((btn) => btn.classList.remove('active'));
+  const tab = document.getElementById(`tab-${viewId}`);
+  if (tab) tab.classList.add('active');
 
-  // Update URL hash / history cleanly
   const hash = `#${viewId}`;
   if (window.location.hash !== hash) {
-    history.replaceState({ view: viewId }, '', hash);
+    try {
+      history.replaceState({ view: viewId }, '', hash);
+    } catch (_) {}
   }
 
-  // View-specific initializations
   if (viewId === 'ai') {
     scrollChatBottom();
     const input = document.getElementById('chat-input');
@@ -135,35 +155,25 @@ function applyViewChange(viewId) {
   } else if (viewId === 'playground') {
     if (!currentHtml) currentHtml = DEFAULT_APP_HTML;
     renderIframe(currentHtml);
+    if (window.innerWidth >= 1024) setDeskTab(playgroundDeskTab);
+    else setMobilePlaygroundTab(playgroundMobileTab);
   }
 }
 
-// Deep linking and Popstate routing
-window.addEventListener('popstate', (e) => {
-  const hash = window.location.hash.replace('#', '');
-  if (hash) {
-    switchView(hash, false);
-  } else {
-    switchView('dashboard', false);
-  }
-});
-
-// Check initial route
 function initInitialRoute() {
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase().replace('#', '');
-
   if (hash === 'playground' || path.includes('playground') || path.includes('builder')) {
-    switchView('playground', true);
-  } else if (hash === 'ai' || hash === 'chat' || path.includes('ai') || path.includes('chat')) {
-    switchView('ai', true);
+    applyViewChange('playground');
+  } else if (hash === 'ai' || hash === 'chat' || path.includes('/ai') || path.includes('/chat')) {
+    applyViewChange('ai');
   } else {
-    switchView('dashboard', true);
+    applyViewChange('dashboard');
   }
 }
 
 // ============================================================
-// 3.5. SUPABASE AUTHENTICATION & ACCESS TIER ENGINE
+// 4. SUPABASE AUTHENTICATION (FULL MEMBER + GUEST PASS FLOW)
 // ============================================================
 const SUPABASE_URL = 'https://vhubdozlyjqpvpqcacdv.supabase.co';
 const SUPABASE_ANON_KEY =
@@ -172,49 +182,41 @@ const SUPABASE_ANON_KEY =
 let supabaseClient = null;
 let currentAuthSession = null;
 let currentAuthUser = null;
-let authModalTab = 'signin'; // 'signin' | 'signup'
+let authModalTab = 'signin'; // 'signin' | 'signup' | 'reset' | 'update-password'
 
 function initSupabaseAuth() {
   try {
     if (window.supabase && typeof window.supabase.createClient === 'function') {
       supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-      // Restore active session
       supabaseClient.auth.getSession().then(({ data, error }) => {
-        if (!error && data && data.session) {
+        if (!error && data?.session) {
           currentAuthSession = data.session;
           currentAuthUser = data.session.user;
-        } else {
-          currentAuthSession = null;
-          currentAuthUser = null;
         }
         updateAuthUI();
-      }).catch((err) => {
-        console.warn('Supabase getSession fallback:', err);
-        currentAuthSession = null;
-        currentAuthUser = null;
-        updateAuthUI();
-      });
+      }).catch(() => updateAuthUI());
 
-      // Listen for session changes
       supabaseClient.auth.onAuthStateChange((event, session) => {
-        currentAuthSession = session;
+        currentAuthSession = session || null;
         currentAuthUser = session ? session.user : null;
         updateAuthUI();
-        if (event === 'SIGNED_IN') {
-          showToast(`Welcome back, ${session.user.email}!`, 'success');
+
+        if (event === 'PASSWORD_RECOVERY') {
+          authModalTab = 'update-password';
+          openAuthModal();
+          setAuthInfo('Recovery active — enter your new password below.');
+        } else if (event === 'SIGNED_IN') {
+          showToast(`Signed in: ${session?.user?.email || 'Member'}`);
           closeAuthModal();
         } else if (event === 'SIGNED_OUT') {
-          showToast('Signed out. Free Test Pass active.', 'info');
-          closeAuthModal();
+          showToast('Signed out. Free Guest Pass active.');
         }
       });
     } else {
-      console.warn('Supabase CDN not available. Free Test Pass active.');
       updateAuthUI();
     }
-  } catch (err) {
-    console.warn('Supabase initialization error (falling back to Free Test Pass):', err);
+  } catch (_) {
     updateAuthUI();
   }
 }
@@ -225,109 +227,143 @@ function updateAuthUI() {
   const loggedInView = document.getElementById('auth-modal-logged-in');
   const loggedOutView = document.getElementById('auth-modal-logged-out');
   const userEmailDisplay = document.getElementById('auth-user-email-display');
+  const verifiedChip = document.getElementById('auth-verified-chip');
+  const resendModalBtn = document.getElementById('auth-resend-modal-btn');
+  const unverifiedBanner = document.getElementById('unverified-banner');
+  const unverifiedEmail = document.getElementById('unverified-email-text');
+  const welcomeStatus = document.getElementById('chat-welcome-status');
 
   if (currentAuthUser && currentAuthUser.email) {
     if (dotEl) dotEl.className = 'auth-dot member';
-    if (textEl) {
-      const prefix = currentAuthUser.email.split('@')[0];
-      textEl.textContent = `MEMBER [${prefix.slice(0, 8)}]`;
-    }
+    if (textEl) textEl.textContent = currentAuthUser.email.split('@')[0].slice(0, 10).toUpperCase();
     if (loggedInView) loggedInView.style.display = 'block';
     if (loggedOutView) loggedOutView.style.display = 'none';
     if (userEmailDisplay) userEmailDisplay.textContent = currentAuthUser.email;
+
+    const isVerified = Boolean(currentAuthUser.email_confirmed_at);
+    if (verifiedChip) verifiedChip.textContent = isVerified ? 'VERIFIED ✓' : 'UNVERIFIED';
+    if (resendModalBtn) resendModalBtn.style.display = isVerified ? 'none' : 'block';
+    if (unverifiedBanner) unverifiedBanner.style.display = isVerified ? 'none' : 'flex';
+    if (unverifiedEmail) unverifiedEmail.textContent = currentAuthUser.email;
+    if (welcomeStatus) {
+      welcomeStatus.textContent = `Member authenticated (${currentAuthUser.email}). Groq LPU cluster + Tavily live web search active.`;
+    }
   } else {
     if (dotEl) dotEl.className = 'auth-dot guest';
-    if (textEl) textEl.textContent = 'GUEST PASS';
+    if (textEl) textEl.textContent = 'GUEST';
     if (loggedInView) loggedInView.style.display = 'none';
     if (loggedOutView) loggedOutView.style.display = 'block';
+    if (unverifiedBanner) unverifiedBanner.style.display = 'none';
+    if (welcomeStatus) {
+      welcomeStatus.textContent = 'Free Guest Pass active. Groq LPU reasoning + Tavily live web search ready — no signup needed.';
+    }
   }
 }
 
 function openAuthModal() {
-  playMechanicalClick(600);
+  playMechanicalClick(620);
   const modal = document.getElementById('auth-modal');
   if (modal) {
     modal.classList.add('open');
+    clearAuthMessages();
+    const delBox = document.getElementById('delete-account-box');
+    if (delBox) delBox.style.display = 'none';
     updateAuthUI();
-    clearAuthError();
   }
 }
 
 function closeAuthModal() {
-  playMechanicalClick(500);
   const modal = document.getElementById('auth-modal');
   if (modal) modal.classList.remove('open');
 }
 
 function setAuthModalTab(tab) {
-  playMechanicalClick(700);
+  playMechanicalClick(680);
   authModalTab = tab;
-  clearAuthError();
-  const btnSignin = document.getElementById('tab-btn-signin');
-  const btnSignup = document.getElementById('tab-btn-signup');
+  clearAuthMessages();
+
+  ['signin', 'signup', 'reset'].forEach((t) => {
+    const b = document.getElementById(`tab-btn-${t}`);
+    if (b) b.classList.toggle('active', t === tab);
+  });
+
+  const emailGrp = document.getElementById('auth-email-group');
+  const passGrp = document.getElementById('auth-pass-group');
+  const confirmGrp = document.getElementById('auth-confirm-group');
   const submitLabel = document.getElementById('auth-submit-label');
 
   if (tab === 'signin') {
-    if (btnSignin) {
-      btnSignin.className = 'flex-1 py-1.5 text-xs font-black uppercase transition-colors bg-[#FFB800] text-[#111111]';
-    }
-    if (btnSignup) {
-      btnSignup.className = 'flex-1 py-1.5 text-xs font-black uppercase transition-colors text-[#6B6B63] hover:text-[#111111]';
-    }
+    if (emailGrp) emailGrp.style.display = 'flex';
+    if (passGrp) passGrp.style.display = 'flex';
+    if (confirmGrp) confirmGrp.style.display = 'none';
     if (submitLabel) submitLabel.textContent = 'SIGN IN TO FOUNDRY';
-  } else {
-    if (btnSignin) {
-      btnSignin.className = 'flex-1 py-1.5 text-xs font-black uppercase transition-colors text-[#6B6B63] hover:text-[#111111]';
-    }
-    if (btnSignup) {
-      btnSignup.className = 'flex-1 py-1.5 text-xs font-black uppercase transition-colors bg-[#FFB800] text-[#111111]';
-    }
+  } else if (tab === 'signup') {
+    if (emailGrp) emailGrp.style.display = 'flex';
+    if (passGrp) passGrp.style.display = 'flex';
+    if (confirmGrp) confirmGrp.style.display = 'flex';
     if (submitLabel) submitLabel.textContent = 'CREATE MEMBER ACCOUNT';
+  } else if (tab === 'reset') {
+    if (emailGrp) emailGrp.style.display = 'flex';
+    if (passGrp) passGrp.style.display = 'none';
+    if (confirmGrp) confirmGrp.style.display = 'none';
+    if (submitLabel) submitLabel.textContent = 'SEND RECOVERY LINK';
+  } else if (tab === 'update-password') {
+    if (emailGrp) emailGrp.style.display = 'none';
+    if (passGrp) passGrp.style.display = 'flex';
+    if (confirmGrp) confirmGrp.style.display = 'flex';
+    if (submitLabel) submitLabel.textContent = 'UPDATE PASSWORD';
   }
 }
 
-function showAuthError(msg) {
-  const errBox = document.getElementById('auth-error-msg');
-  if (errBox) {
-    errBox.textContent = `[AUTH ERROR]: ${msg}`;
-    errBox.style.display = 'block';
+function setAuthError(msg) {
+  const err = document.getElementById('auth-error-msg');
+  if (err) {
+    err.textContent = msg;
+    err.style.display = 'block';
   }
 }
 
-function clearAuthError() {
-  const errBox = document.getElementById('auth-error-msg');
-  if (errBox) {
-    errBox.textContent = '';
-    errBox.style.display = 'none';
+function setAuthInfo(msg) {
+  const info = document.getElementById('auth-info-msg');
+  if (info) {
+    info.textContent = msg;
+    info.style.display = 'block';
   }
+}
+
+function clearAuthMessages() {
+  const err = document.getElementById('auth-error-msg');
+  const info = document.getElementById('auth-info-msg');
+  if (err) { err.textContent = ''; err.style.display = 'none'; }
+  if (info) { info.textContent = ''; info.style.display = 'none'; }
 }
 
 async function handleAuthSubmit(e) {
-  if (e) e.preventDefault();
-  clearAuthError();
+  e.preventDefault();
+  clearAuthMessages();
 
-  const emailEl = document.getElementById('auth-email');
-  const passEl = document.getElementById('auth-password');
-  const submitBtn = document.getElementById('auth-submit-btn');
+  const email = (document.getElementById('auth-email')?.value || '').trim();
+  const password = document.getElementById('auth-password')?.value || '';
+  const confirmPass = document.getElementById('auth-confirm-password')?.value || '';
+  const btn = document.getElementById('auth-submit-btn');
 
-  if (!emailEl || !passEl) return;
-  const email = emailEl.value.trim();
-  const password = passEl.value;
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  if (authModalTab !== 'update-password' && !emailValid) {
+    return setAuthError('Enter a valid email address.');
+  }
 
-  if (!email || !password) {
-    showAuthError('Email and password are required.');
-    return;
+  if (authModalTab === 'signup' || authModalTab === 'update-password') {
+    if (password.length < 8) return setAuthError('Password must be at least 8 characters.');
+    if (password !== confirmPass) return setAuthError('Passwords do not match.');
+  } else if (authModalTab === 'signin' && password.length < 6) {
+    return setAuthError('Password must be at least 6 characters.');
   }
 
   if (!supabaseClient) {
-    showAuthError('Supabase connection unavailable. Click "CONTINUE AS GUEST" to test immediately.');
-    return;
+    return setAuthError('Auth service unavailable. Click Continue with Free Guest Pass.');
   }
 
-  if (submitBtn) {
-    submitBtn.disabled = true;
-    submitBtn.style.opacity = '0.7';
-  }
+  if (btn) { btn.disabled = true; btn.style.opacity = '0.7'; }
 
   try {
     if (authModalTab === 'signin') {
@@ -337,46 +373,68 @@ async function handleAuthSubmit(e) {
       currentAuthUser = data.user;
       updateAuthUI();
       closeAuthModal();
-      showToast(`Welcome back, ${email}`, 'success');
-      playMechanicalClick(880);
-    } else {
-      const { data, error } = await supabaseClient.auth.signUp({ email, password });
+      showToast(`Signed in: ${email}`);
+    } else if (authModalTab === 'signup') {
+      const { data, error } = await supabaseClient.auth.signUp({
+        email,
+        password,
+        options: { emailRedirectTo: window.location.origin }
+      });
       if (error) throw error;
       if (data.session) {
         currentAuthSession = data.session;
         currentAuthUser = data.user;
         updateAuthUI();
         closeAuthModal();
-        showToast('Account created & logged in!', 'success');
+        showToast('Member account created & active!');
       } else {
-        showToast('Registration submitted! Sign-in or continue as Guest.', 'info');
-        setAuthModalTab('signin');
+        setAuthInfo('Account created! Check your email for verification link or continue as Guest.');
       }
-      playMechanicalClick(880);
+    } else if (authModalTab === 'reset') {
+      const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin
+      });
+      if (error) throw error;
+      setAuthInfo(`Recovery link dispatched to ${email}.`);
+    } else if (authModalTab === 'update-password') {
+      const { error } = await supabaseClient.auth.updateUser({ password });
+      if (error) throw error;
+      setAuthInfo('Password updated! You can now sign in.');
+      setAuthModalTab('signin');
     }
   } catch (err) {
-    console.error('Auth error:', err);
-    showAuthError(err.message || 'Authentication failed. Please verify credentials or continue as Guest.');
-  } finally {
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.style.opacity = '1';
+    const rawMsg = err?.message || 'Authentication failed.';
+    if (/fetch|network|resolve host/i.test(rawMsg)) {
+      setAuthError('Auth server unreachable (Supabase project may be sleeping). Use Free Guest Pass to continue immediately.');
+    } else {
+      setAuthError(rawMsg);
     }
+  } finally {
+    if (btn) { btn.disabled = false; btn.style.opacity = '1'; }
+  }
+}
+
+async function handleResendVerification() {
+  if (!supabaseClient || !currentAuthUser?.email) return;
+  try {
+    const { error } = await supabaseClient.auth.resend({ type: 'signup', email: currentAuthUser.email });
+    if (error) throw error;
+    showToast(`Verification email sent to ${currentAuthUser.email}`);
+  } catch (err) {
+    showToast(err?.message || 'Failed to resend verification email');
   }
 }
 
 async function handleSignOut() {
-  playMechanicalClick(450);
+  playMechanicalClick(460);
   if (supabaseClient) {
-    try {
-      await supabaseClient.auth.signOut();
-    } catch (_) {}
+    try { await supabaseClient.auth.signOut(); } catch (_) {}
   }
   currentAuthSession = null;
   currentAuthUser = null;
   updateAuthUI();
   closeAuthModal();
-  showToast('Signed out. Active Free Test Pass enabled.', 'info');
+  showToast('Signed out. Guest Pass enabled.');
 }
 
 function activateGuestPass() {
@@ -385,77 +443,123 @@ function activateGuestPass() {
   currentAuthUser = null;
   updateAuthUI();
   closeAuthModal();
-  showToast('Free Test Pass Active. Direct access to all tools enabled.', 'success');
+  showToast('Guest Pass active — full access enabled');
 }
 
-// Close modals when clicking backdrop
-window.addEventListener('click', (e) => {
-  const authModal = document.getElementById('auth-modal');
-  if (authModal && e.target === authModal) {
+function openDeleteAccountSection() {
+  const box = document.getElementById('delete-account-box');
+  if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+}
+
+async function confirmDeleteAccount() {
+  const inp = document.getElementById('delete-confirm-input');
+  const errEl = document.getElementById('delete-acct-error');
+  if (!inp || inp.value.trim().toUpperCase() !== 'DELETE') {
+    if (errEl) {
+      errEl.textContent = 'Type DELETE in uppercase to confirm.';
+      errEl.style.display = 'block';
+    }
+    return;
+  }
+
+  try {
+    if (currentAuthSession?.access_token) {
+      const res = await fetch(`${API_BASE}/api/account/delete`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${currentAuthSession.access_token}` }
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Account purge failed.');
+    }
+
+    localStorage.removeItem(CONVERSATIONS_KEY);
+    localStorage.removeItem(PROJECTS_KEY);
+    localStorage.removeItem(ACTIVE_PROJ_KEY);
+    localStorage.removeItem(BYOK_KEY);
+    localStorage.removeItem(BYOK_TAVILY_KEY);
+    if (supabaseClient) await supabaseClient.auth.signOut().catch(() => {});
+
+    currentAuthSession = null;
+    currentAuthUser = null;
+    conversations = [createEmptySession('Initial Session')];
+    activeConversationId = conversations[0].id;
+    projects = [];
+    activeProjectId = null;
+
+    renderThreadsList();
+    renderChatUI();
+    updateAuthUI();
     closeAuthModal();
+    showToast('Account & local state purged');
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err?.message || 'Delete failed';
+      errEl.style.display = 'block';
+    }
   }
-  const byokModal = document.getElementById('byok-modal');
-  if (byokModal && e.target === byokModal) {
-    closeByokModal();
-  }
-  const imageModal = document.getElementById('image-modal');
-  if (imageModal && e.target === imageModal) {
-    closeImageModal();
-  }
-  const projModal = document.getElementById('projects-modal');
-  if (projModal && e.target === projModal) {
-    closeProjectsModal();
-  }
-});
+}
 
 // ============================================================
-// 4. TUNGSTON AI — EXPANDED FLAGSHIP ENGINE
-// Multi-threaded sessions, Project Knowledge Ingestion, Context Gauge, BYOK, & Image Generation
+// 5. TUNGSTON AI ENGINE (CHAT + TAVILY WEB SEARCH + PROJECTS + IMAGE + FILES)
 // ============================================================
-const CHAT_API_ENDPOINT = 'https://tungston-ai.vercel.app/api/chat';
-const IMAGE_API_ENDPOINT = 'https://tungston-ai.vercel.app/api/image';
+const API_BASE = 'https://tungston-ai.vercel.app';
+const CHAT_API_ENDPOINT = `${API_BASE}/api/chat`;
+const IMAGE_API_ENDPOINT = `${API_BASE}/api/image`;
+const UPLOAD_API_ENDPOINT = `${API_BASE}/api/upload`;
 
 const CONVERSATIONS_KEY = 'tungsten_ai_conversations_v2';
 const PROJECTS_KEY = 'tungston:projects';
 const ACTIVE_PROJ_KEY = 'tungston:active_project';
 const BYOK_KEY = 'tungsten_byok_key';
 const BYOK_PROVIDER_KEY = 'tungsten_byok_provider';
+const BYOK_TAVILY_KEY = 'tungston_byok_tavily_key';
+const MODEL_KEY = 'tungsten_selected_model';
+const WEB_SEARCH_KEY = 'tungston:web_search';
 
 let conversations = [];
 let activeConversationId = null;
 let isChatStreaming = false;
 let chatAbortController = null;
-let currentChatModel = 'qwen-2.5-72b';
+let currentChatModel = 'qwen/qwen3.8-27b';
+let webSearchMode = 'auto'; // 'auto' | 'on' | 'off'
+let imageComposerMode = false;
+let stagedAttachments = [];
+let clearConfirmTimer = null;
+let settingsClearTimer = null;
 
-// Projects State
 let projects = [];
 let activeProjectId = null;
+let snippetTargetProjectId = null;
 
-// Initialize State from localStorage
-try {
-  const savedConvos = localStorage.getItem(CONVERSATIONS_KEY);
-  if (savedConvos) conversations = JSON.parse(savedConvos);
-} catch (e) { conversations = []; }
-
-try {
-  const savedProjects = localStorage.getItem(PROJECTS_KEY);
-  if (savedProjects) projects = JSON.parse(savedProjects);
-  activeProjectId = localStorage.getItem(ACTIVE_PROJ_KEY) || null;
-} catch (e) { projects = []; activeProjectId = null; }
-
-if (conversations.length === 0) {
-  const initialId = 'convo-' + Date.now();
-  conversations.push({
-    id: initialId,
-    title: 'Initial Session',
+function createEmptySession(title = 'New Session') {
+  return {
+    id: 'convo-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    title,
     createdAt: Date.now(),
     updatedAt: Date.now(),
     messages: []
-  });
-  activeConversationId = initialId;
-} else {
-  activeConversationId = conversations[0].id;
+  };
 }
+
+// Hydrate Persistent State
+try {
+  const savedConvos = JSON.parse(localStorage.getItem(CONVERSATIONS_KEY) || '[]');
+  if (Array.isArray(savedConvos) && savedConvos.length) conversations = savedConvos;
+} catch (_) {}
+if (!conversations.length) conversations = [createEmptySession('Initial Session')];
+activeConversationId = conversations[0].id;
+
+try {
+  const savedProjects = JSON.parse(localStorage.getItem(PROJECTS_KEY) || '[]');
+  if (Array.isArray(savedProjects)) projects = savedProjects;
+  activeProjectId = localStorage.getItem(ACTIVE_PROJ_KEY) || null;
+  const savedModel = localStorage.getItem(MODEL_KEY);
+  if (savedModel && ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'].includes(savedModel)) {
+    currentChatModel = savedModel;
+  }
+  const savedWs = localStorage.getItem(WEB_SEARCH_KEY);
+  if (savedWs && ['auto', 'on', 'off'].includes(savedWs)) webSearchMode = savedWs;
+} catch (_) {}
 
 function getActiveConversation() {
   return conversations.find((c) => c.id === activeConversationId) || conversations[0];
@@ -465,38 +569,61 @@ function saveConversations() {
   try {
     localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(conversations.slice(0, 30)));
   } catch (_) {}
-  renderThreadsList();
   updateSidebarBadge();
+  renderThreadsList(document.getElementById('chat-search')?.value || '');
 }
 
-function saveProjects() {
-  try {
-    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
-    if (activeProjectId) localStorage.setItem(ACTIVE_PROJ_KEY, activeProjectId);
-    else localStorage.removeItem(ACTIVE_PROJ_KEY);
-  } catch (_) {}
-  updateActiveProjectBadge();
-  renderProjectsModal();
-  updateContextGauge();
-}
-
-// Model Switching
-function setChatModel(modelKey) {
-  currentChatModel = modelKey;
+function setChatModel(modelId) {
+  currentChatModel = modelId;
+  playMechanicalClick(720);
+  try { localStorage.setItem(MODEL_KEY, modelId); } catch (_) {}
   document.querySelectorAll('.model-opt').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.model === modelKey);
+    btn.classList.toggle('active', btn.dataset.model === modelId);
   });
-  playMechanicalClick(650);
-  showToast(`Active Model: ${modelKey.toUpperCase()}`);
 }
 
-// Sidebar Toggle
+function cycleWebSearchMode() {
+  const order = ['auto', 'on', 'off'];
+  webSearchMode = order[(order.indexOf(webSearchMode) + 1) % order.length];
+  playMechanicalClick(webSearchMode === 'off' ? 460 : 780);
+  try { localStorage.setItem(WEB_SEARCH_KEY, webSearchMode); } catch (_) {}
+  updateWebSearchUI();
+  const labels = {
+    auto: 'Web Search: AUTO (smart detection)',
+    on: 'Web Search: ALWAYS ON (Tavily + Groq)',
+    off: 'Web Search: OFF'
+  };
+  showToast(labels[webSearchMode]);
+}
+
+function updateWebSearchUI() {
+  const btn = document.getElementById('btn-web-search');
+  const lbl = document.getElementById('web-search-label');
+  if (btn) btn.classList.toggle('active', webSearchMode !== 'off');
+  if (lbl) lbl.textContent = webSearchMode.toUpperCase();
+}
+
+function toggleImageComposerMode() {
+  imageComposerMode = !imageComposerMode;
+  playMechanicalClick(imageComposerMode ? 800 : 520);
+  const btn = document.getElementById('btn-image-mode');
+  const inp = document.getElementById('chat-input');
+  if (btn) btn.classList.toggle('active', imageComposerMode);
+  if (inp) {
+    inp.placeholder = imageComposerMode
+      ? 'Describe visual diagram to forge...'
+      : 'Ask Tungston AI...';
+    inp.focus();
+  }
+}
+
+// Sidebar Controls
 function toggleChatSidebar() {
+  playMechanicalClick(520);
   const sidebar = document.getElementById('chat-sidebar');
   const backdrop = document.getElementById('sidebar-backdrop');
   if (!sidebar) return;
 
-  playMechanicalClick(520);
   if (window.innerWidth < 768) {
     sidebar.classList.toggle('open');
     if (backdrop) backdrop.classList.toggle('active', sidebar.classList.contains('open'));
@@ -505,9 +632,16 @@ function toggleChatSidebar() {
   }
 }
 
+function closeMobileSidebar() {
+  if (window.innerWidth < 768) {
+    document.getElementById('chat-sidebar')?.classList.remove('open');
+    document.getElementById('sidebar-backdrop')?.classList.remove('active');
+  }
+}
+
 function updateSidebarBadge() {
   const badge = document.getElementById('sidebar-thread-badge');
-  if (badge) badge.innerText = conversations.length;
+  if (badge) badge.textContent = String(conversations.length);
 }
 
 function renderThreadsList(filterQuery = '') {
@@ -515,30 +649,21 @@ function renderThreadsList(filterQuery = '') {
   if (!container) return;
 
   const q = filterQuery.toLowerCase().trim();
-  const list = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
+  const list = q ? conversations.filter((c) => (c.title || '').toLowerCase().includes(q)) : conversations;
 
   container.innerHTML = '';
-  if (list.length === 0) {
-    container.innerHTML = '<div class="text-[10px] text-[#6B6B63] italic p-3 text-center">No matching sessions.</div>';
+  if (!list.length) {
+    container.innerHTML = '<div class="empty-box">No matching sessions.</div>';
     return;
   }
 
   list.forEach((convo) => {
     const item = document.createElement('div');
-    const isActive = convo.id === activeConversationId;
-    item.className = `thread-item ${isActive ? 'active' : ''}`;
+    item.className = `thread-item ${convo.id === activeConversationId ? 'active' : ''}`;
     item.onclick = () => switchConversation(convo.id);
-
     item.innerHTML = `
-      <span class="thread-title font-mono">${escapeHtml(convo.title || 'Untitled Session')}</span>
-      <button
-        type="button"
-        class="thread-del-btn"
-        title="Delete session"
-        onclick="event.stopPropagation(); deleteConversation('${convo.id}')"
-      >
-        ×
-      </button>
+      <span class="thread-title">${escapeHtml(convo.title || 'New Session')}</span>
+      <button type="button" class="thread-del-btn" title="Delete" onclick="event.stopPropagation(); deleteConversation('${convo.id}')">×</button>
     `;
     container.appendChild(item);
   });
@@ -555,641 +680,142 @@ function switchConversation(id) {
   renderThreadsList();
   renderChatUI();
   updateContextGauge();
-
-  // Close mobile sidebar on select
-  if (window.innerWidth < 768) {
-    const sidebar = document.getElementById('chat-sidebar');
-    const backdrop = document.getElementById('sidebar-backdrop');
-    if (sidebar) sidebar.classList.remove('open');
-    if (backdrop) backdrop.classList.remove('active');
-  }
+  closeMobileSidebar();
 }
 
 function newChat() {
   if (isChatStreaming) stopChatGeneration();
-
-  const newId = 'convo-' + Date.now();
-  const newConvo = {
-    id: newId,
-    title: 'New Session ' + (conversations.length + 1),
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-    messages: []
-  };
-
-  conversations.unshift(newConvo);
-  activeConversationId = newId;
+  const fresh = createEmptySession(`Session ${conversations.length + 1}`);
+  conversations.unshift(fresh);
+  activeConversationId = fresh.id;
   saveConversations();
   renderChatUI();
   updateContextGauge();
-  playMechanicalClick(440);
-  showToast('New chat session started');
-
-  if (window.innerWidth < 768) {
-    const sidebar = document.getElementById('chat-sidebar');
-    const backdrop = document.getElementById('sidebar-backdrop');
-    if (sidebar) sidebar.classList.remove('open');
-    if (backdrop) backdrop.classList.remove('active');
-  }
-
-  const input = document.getElementById('chat-input');
-  if (input) input.focus();
+  closeMobileSidebar();
+  playMechanicalClick(480);
+  document.getElementById('chat-input')?.focus();
 }
 
 function deleteConversation(id) {
   if (conversations.length <= 1) {
-    // Reset to one blank session
     conversations[0].messages = [];
     conversations[0].title = 'Initial Session';
-    saveConversations();
-    renderChatUI();
-    updateContextGauge();
-    return;
-  }
-
-  conversations = conversations.filter((c) => c.id !== id);
-  if (activeConversationId === id) {
-    activeConversationId = conversations[0].id;
+  } else {
+    conversations = conversations.filter((c) => c.id !== id);
+    if (activeConversationId === id) activeConversationId = conversations[0].id;
   }
   saveConversations();
   renderChatUI();
   updateContextGauge();
-  playMechanicalClick(300);
+  playMechanicalClick(350);
 }
 
-function clearAllChats() {
-  if (!confirm('Are you sure you want to clear all chat sessions?')) return;
-  conversations = [{
-    id: 'convo-' + Date.now(),
-    title: 'Initial Session',
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-    messages: []
-  }];
+function handleClearAllClick() {
+  const btn = document.getElementById('btn-clear-all-chats');
+  if (!btn) return;
+  if (btn.dataset.armed !== 'true') {
+    btn.dataset.armed = 'true';
+    btn.textContent = '⚠ TAP AGAIN';
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = setTimeout(() => {
+      btn.dataset.armed = 'false';
+      btn.textContent = '🗑 CLEAR ALL';
+    }, 3000);
+    return;
+  }
+  clearTimeout(clearConfirmTimer);
+  btn.dataset.armed = 'false';
+  btn.textContent = '🗑 CLEAR ALL';
+  purgeAllChats();
+}
+
+function purgeAllChats() {
+  conversations = [createEmptySession('Initial Session')];
   activeConversationId = conversations[0].id;
   saveConversations();
   renderChatUI();
   updateContextGauge();
-  showToast('All chat sessions cleared');
-}
-
-function exportAllChats() {
-  let md = '# TUNGSTON AI — COMPLETE ARCHIVE EXPORT\n\n';
-  md += `Exported: ${new Date().toISOString()}\nTotal Sessions: ${conversations.length}\n\n---\n\n`;
-
-  conversations.forEach((c) => {
-    md += `## SESSION: ${c.title} (${new Date(c.createdAt).toLocaleString()})\n\n`;
-    c.messages.forEach((m) => {
-      md += `### ${m.role === 'user' ? 'USER' : 'TUNGSTON AI'}\n\n${m.content}\n\n`;
-    });
-    md += `---\n\n`;
-  });
-
-  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `tungsten-archive-${Date.now()}.md`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-// Render Messages for Active Conversation
-function renderChatUI() {
-  const welcomeHero = document.getElementById('chat-welcome');
-  const messageList = document.getElementById('chat-message-list');
-  if (!messageList) return;
-
-  const convo = getActiveConversation();
-  const msgs = convo.messages || [];
-
-  if (msgs.length === 0) {
-    if (welcomeHero) welcomeHero.style.display = 'block';
-    messageList.innerHTML = '';
-    return;
-  }
-
-  if (welcomeHero) welcomeHero.style.display = 'none';
-  messageList.innerHTML = '';
-
-  msgs.forEach((msg, idx) => {
-    const isUser = msg.role === 'user';
-    const row = document.createElement('div');
-    row.className = `msg-item ${isUser ? 'msg-item--user' : 'msg-item--assistant'}`;
-
-    if (isUser) {
-      row.innerHTML = `
-        <div class="msg-bubble-user">
-          <div class="msg-header">
-            <span>YOU</span>
-            <span>${msg.time || ''}</span>
-          </div>
-          <div class="msg-body whitespace-pre-wrap">${escapeHtml(msg.content)}</div>
-        </div>
-      `;
-    } else if (msg.isImage) {
-      row.innerHTML = `
-        <div class="msg-bubble-assistant">
-          <div class="msg-header">
-            <span class="msg-tag-assistant"><span class="dot"></span>W-74 // EDGE IMAGE SYNTHESIS</span>
-            <span>FLUX / SDXL</span>
-          </div>
-          <div class="msg-body">
-            <div class="image-result-card">
-              <img src="${msg.imageUrl}" alt="${escapeHtml(msg.prompt || 'Generated Image')}" class="image-result-img" onclick="openImageLightbox('${msg.imageUrl}')" />
-              <div class="image-result-meta">
-                <span class="truncate mr-2 font-mono">${escapeHtml(msg.prompt || 'Visual Render')}</span>
-                <a href="${msg.imageUrl}" download="tungsten-render-${Date.now()}.png" target="_blank" class="border border-[#FFB800] px-2 py-0.5 text-[#111] bg-[#FFB800] text-[10px] font-black">⬇ SAVE</a>
-              </div>
-            </div>
-          </div>
-        </div>
-      `;
-    } else {
-      const parsedHtml = renderMarkdown(msg.content);
-      row.innerHTML = `
-        <div class="msg-bubble-assistant">
-          <div class="msg-header">
-            <span class="msg-tag-assistant"><span class="dot"></span>W-74 // TUNGSTON AI</span>
-            <span>${msg.model || 'GROQ 72B'}</span>
-          </div>
-          <div class="msg-body" id="msg-body-${idx}">${parsedHtml}</div>
-        </div>
-      `;
-    }
-    messageList.appendChild(row);
-  });
-
-  decorateCodeBlocks(messageList);
-  scrollChatBottom();
-}
-
-// Live Context Gauge Calculation
-function updateContextGauge() {
-  const convo = getActiveConversation();
-  const msgs = convo.messages || [];
-
-  let totalChars = 1200; // base system prompt
-  msgs.forEach((m) => {
-    totalChars += (m.content || '').length;
-  });
-
-  // Add active project files size if active
-  const activeProj = projects.find((p) => p.id === activeProjectId);
-  if (activeProj) {
-    activeProj.files.forEach((f) => {
-      totalChars += (f.content || '').length;
-    });
-  }
-
-  const estimatedTokens = Math.round(totalChars / 3.8);
-  const maxTokens = 128000;
-  const pct = Math.min(100, Math.max(1, Math.round((estimatedTokens / maxTokens) * 100)));
-
-  const fillEl = document.getElementById('context-gauge-fill');
-  const labelEl = document.getElementById('context-gauge-label');
-
-  if (fillEl) fillEl.style.width = pct + '%';
-  if (labelEl) {
-    const formattedTokens = estimatedTokens >= 1000 ? `${(estimatedTokens / 1000).toFixed(1)}K` : estimatedTokens;
-    labelEl.innerText = `${formattedTokens} / 128K`;
-  }
-}
-
-// Toast System
-function showToast(msg, type = 'info') {
-  const container = document.getElementById('toast-container');
-  if (!container) return;
-
-  const toast = document.createElement('div');
-  toast.className = 'toast-item';
-  toast.innerText = msg;
-  container.appendChild(toast);
-
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transition = 'opacity 0.2s';
-    setTimeout(() => toast.remove(), 250);
-  }, 2800);
-}
-
-function insertComposerText(snippet) {
-  const input = document.getElementById('chat-input');
-  if (!input) return;
-  input.value = input.value ? `${input.value} ${snippet}` : snippet;
-  input.focus();
-  playMechanicalClick(600);
+  showToast('All chat history cleared');
 }
 
 // ============================================================
-// PROJECTS & KNOWLEDGE CONTEXT MANAGEMENT
+// 6. ATTACHMENTS IN COMPOSER (Files & Images)
 // ============================================================
-function openProjectsModal() {
-  playMechanicalClick(600);
-  const modal = document.getElementById('projects-modal');
-  if (modal) modal.classList.add('open');
-  renderProjectsModal();
-}
-
-function closeProjectsModal() {
-  const modal = document.getElementById('projects-modal');
-  if (modal) modal.classList.remove('open');
-}
-
-function updateActiveProjectBadge() {
-  const label = document.getElementById('active-project-label');
-  const activeProj = projects.find((p) => p.id === activeProjectId);
-
-  if (label) {
-    if (activeProj) {
-      label.innerText = `CONTEXT: ${activeProj.name.toUpperCase().slice(0, 10)}`;
-      label.classList.add('text-[#FFB800]');
-    } else {
-      label.innerText = 'PROJECTS';
-      label.classList.remove('text-[#FFB800]');
-    }
-  }
-}
-
-function renderProjectsModal() {
-  const countEl = document.getElementById('modal-proj-count');
-  const activeNameEl = document.getElementById('modal-active-proj-name');
-  const detachBtn = document.getElementById('btn-detach-project');
-  const listContainer = document.getElementById('projects-list-container');
-
-  if (countEl) countEl.innerText = projects.length;
-
-  const activeProj = projects.find((p) => p.id === activeProjectId);
-  if (activeNameEl) {
-    activeNameEl.innerText = activeProj ? `${activeProj.name.toUpperCase()} (${activeProj.files.length} FILES)` : 'NONE (GENERAL MODE)';
-  }
-  if (detachBtn) {
-    detachBtn.style.display = activeProj ? 'inline-block' : 'none';
-  }
-
-  if (!listContainer) return;
-  if (projects.length === 0) {
-    listContainer.innerHTML = '<div class="text-[11px] text-[#6B6B63] italic p-3 text-center border-2 border-dashed border-[#111111]">No projects created yet. Add one above.</div>';
-    return;
-  }
-
-  listContainer.innerHTML = '';
-  projects.forEach((proj) => {
-    const isCurrentActive = proj.id === activeProjectId;
-    const card = document.createElement('div');
-    card.className = `border-2 border-[#111111] p-2.5 bg-[#EEEEE6] shadow-hard-sm space-y-2 ${isCurrentActive ? 'border-l-4 border-l-[#FFB800]' : ''}`;
-
-    let filesHtml = '';
-    if (proj.files.length === 0) {
-      filesHtml = '<span class="text-[10px] text-[#6B6B63] italic">No files attached yet.</span>';
-    } else {
-      filesHtml = proj.files.map((f, fIdx) => `
-        <div class="flex items-center justify-between bg-white border border-[#111111] px-2 py-1 text-[10px] font-mono">
-          <span class="truncate mr-2 font-bold">${escapeHtml(f.name)} (${(f.sizeBytes / 1024).toFixed(1)} KB)</span>
-          <button type="button" onclick="removeProjectFile('${proj.id}', ${fIdx})" class="text-[#FF3B30] font-bold hover:text-[#111]">✕</button>
-        </div>
-      `).join('');
-    }
-
-    card.innerHTML = `
-      <div class="flex items-center justify-between border-b border-[#D8D8CF] pb-1">
-        <div class="flex items-center gap-1.5">
-          <span class="font-black text-xs text-[#111111]">${escapeHtml(proj.name)}</span>
-          ${isCurrentActive ? '<span class="bg-[#111111] text-[#FFB800] text-[9px] font-bold px-1 py-0.2">ACTIVE</span>' : ''}
-        </div>
-        <div class="flex items-center gap-1">
-          <button
-            type="button"
-            onclick="selectProject('${proj.id}')"
-            class="text-[10px] border border-[#111111] px-2 py-0.5 font-bold ${isCurrentActive ? 'bg-[#FFB800] text-[#111]' : 'bg-white hover:bg-[#FFB800]'}"
-          >
-            ${isCurrentActive ? '✓ ENGAGED' : 'ENGAGE CONTEXT'}
-          </button>
-          <button
-            type="button"
-            onclick="deleteProject('${proj.id}')"
-            class="text-[10px] border border-[#111111] bg-white text-[#FF3B30] px-1.5 py-0.5 font-bold hover:bg-[#FF3B30] hover:text-white"
-          >
-            🗑️
-          </button>
-        </div>
-      </div>
-
-      <div class="space-y-1">
-        <div class="text-[10px] font-bold text-[#6B6B63] uppercase">Attached Knowledge Files:</div>
-        <div class="space-y-1">${filesHtml}</div>
-      </div>
-
-      <div class="pt-1 flex gap-1">
-        <input
-          type="file"
-          id="file-upload-${proj.id}"
-          accept=".md,.txt"
-          multiple
-          class="hidden"
-          onchange="handleProjectFileUpload('${proj.id}', this)"
-        />
-        <button
-          type="button"
-          onclick="document.getElementById('file-upload-${proj.id}').click()"
-          class="text-[10px] border border-[#111111] bg-white px-2 py-0.5 font-bold hover:bg-[#FFB800] flex items-center gap-1"
-        >
-          <span>+ UPLOAD FILE (.md, .txt)</span>
-        </button>
-        <button
-          type="button"
-          onclick="promptAddProjectText('${proj.id}')"
-          class="text-[10px] border border-[#111111] bg-white px-2 py-0.5 font-bold hover:bg-[#FFB800] flex items-center gap-1"
-        >
-          <span>+ PASTE TEXT</span>
-        </button>
-      </div>
-    `;
-    listContainer.appendChild(card);
-  });
-}
-
-function createProject() {
-  const inp = document.getElementById('new-project-name-input');
-  if (!inp) return;
-  const name = inp.value.trim();
-  if (!name) return;
-
-  const newProj = {
-    id: 'proj-' + Date.now(),
-    name: name,
-    files: [],
-    createdAt: Date.now()
-  };
-
-  projects.unshift(newProj);
-  inp.value = '';
-  saveProjects();
-  showToast(`Project created: ${name}`);
-  playMechanicalClick(650);
-}
-
-function deleteProject(id) {
-  if (!confirm('Are you sure you want to delete this project?')) return;
-  projects = projects.filter((p) => p.id !== id);
-  if (activeProjectId === id) activeProjectId = null;
-  saveProjects();
-  showToast('Project deleted');
-  playMechanicalClick(300);
-}
-
-function selectProject(id) {
-  activeProjectId = id;
-  saveProjects();
-  const p = projects.find((proj) => proj.id === id);
-  showToast(`Context engaged: ${p ? p.name : 'None'}`);
-  playMechanicalClick(750);
-}
-
-function detachActiveProject() {
-  activeProjectId = null;
-  saveProjects();
-  showToast('Project context detached');
-  playMechanicalClick(400);
-}
-
-function handleProjectFileUpload(projId, inputEl) {
+async function handleComposerFileAttach(inputEl) {
   const files = inputEl.files;
   if (!files || !files.length) return;
 
-  const proj = projects.find((p) => p.id === projId);
-  if (!proj) return;
-
-  Array.from(files).forEach((file) => {
-    if (file.size > 50 * 1024) {
-      alert(`File "${file.name}" exceeds the 50KB safety limit.`);
-      return;
+  for (const file of Array.from(files).slice(0, 5)) {
+    const isText = file.type.startsWith('text/') || /\.(md|txt|json|csv|js|ts|tsx|py|html|css)$/i.test(file.name);
+    if (isText) {
+      if (file.size > 48 * 1024) {
+        showToast(`Skipped ${file.name} (exceeds 48KB text cap)`);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        stagedAttachments.push({
+          id: 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          name: file.name,
+          mimeType: file.type || 'text/plain',
+          textContent: String(e.target?.result || ''),
+          sizeBytes: file.size
+        });
+        renderStagedAttachments();
+        showToast(`Attached: ${file.name}`);
+      };
+      reader.readAsText(file);
+    } else if (file.type.startsWith('image/')) {
+      if (file.size > 5 * 1024 * 1024) {
+        showToast(`Skipped ${file.name} (max 5MB image)`);
+        continue;
+      }
+      try {
+        const form = new FormData();
+        form.append('files', file);
+        const res = await fetch(UPLOAD_API_ENDPOINT, { method: 'POST', body: form });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Upload failed');
+        if (json.attachments?.length) {
+          stagedAttachments.push(...json.attachments);
+          renderStagedAttachments();
+          showToast(`Attached: ${file.name}`);
+        }
+      } catch (err) {
+        showToast(err?.message || 'File upload failed');
+      }
+    } else {
+      showToast(`Unsupported file type: ${file.name}`);
     }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      proj.files.push({
-        name: file.name,
-        content: e.target.result,
-        sizeBytes: file.size
-      });
-      saveProjects();
-      showToast(`Uploaded: ${file.name}`);
-    };
-    reader.readAsText(file);
-  });
+  }
   inputEl.value = '';
 }
 
-function promptAddProjectText(projId) {
-  const title = prompt('Enter document title (e.g. "Architecture Spec"):');
-  if (!title) return;
-  const content = prompt('Paste your document text/markdown content:');
-  if (!content) return;
-
-  const proj = projects.find((p) => p.id === projId);
-  if (!proj) return;
-
-  proj.files.push({
-    name: title.endsWith('.md') ? title : `${title}.md`,
-    content: content,
-    sizeBytes: new TextEncoder().encode(content).length
-  });
-  saveProjects();
-  showToast(`Attached snippet: ${title}`);
+function removeStagedAttachment(id) {
+  stagedAttachments = stagedAttachments.filter((a) => a.id !== id);
+  renderStagedAttachments();
 }
 
-function removeProjectFile(projId, fileIdx) {
-  const proj = projects.find((p) => p.id === projId);
-  if (!proj) return;
-  proj.files.splice(fileIdx, 1);
-  saveProjects();
-  showToast('File removed');
-}
-
-// ============================================================
-// BRING YOUR OWN KEY (BYOK)
-// ============================================================
-function openByokModal() {
-  playMechanicalClick(600);
-  const modal = document.getElementById('byok-modal');
-  const keyInput = document.getElementById('byok-key-input');
-  const providerSelect = document.getElementById('byok-provider-select');
-
-  const savedKey = localStorage.getItem(BYOK_KEY) || '';
-  const savedProvider = localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq';
-
-  if (keyInput) keyInput.value = savedKey;
-  if (providerSelect) providerSelect.value = savedProvider;
-  if (modal) modal.classList.add('open');
-}
-
-function closeByokModal() {
-  const modal = document.getElementById('byok-modal');
-  if (modal) modal.classList.remove('open');
-}
-
-function saveByokKey() {
-  const keyInput = document.getElementById('byok-key-input');
-  const providerSelect = document.getElementById('byok-provider-select');
-  const key = keyInput ? keyInput.value.trim() : '';
-  const provider = providerSelect ? providerSelect.value : 'groq';
-
-  if (!key) {
-    clearByokKey();
+function renderStagedAttachments() {
+  const bar = document.getElementById('staged-attachments-bar');
+  if (!bar) return;
+  if (!stagedAttachments.length) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
     return;
   }
-
-  localStorage.setItem(BYOK_KEY, key);
-  localStorage.setItem(BYOK_PROVIDER_KEY, provider);
-  closeByokModal();
-  updateByokStatusBadge();
-  showToast('BYOK API Key saved securely');
-  playMechanicalClick(750);
-}
-
-function clearByokKey() {
-  localStorage.removeItem(BYOK_KEY);
-  localStorage.removeItem(BYOK_PROVIDER_KEY);
-  closeByokModal();
-  updateByokStatusBadge();
-  showToast('BYOK Key removed. Reverted to Free Test Pass.');
-  playMechanicalClick(400);
-}
-
-function updateByokStatusBadge() {
-  const label = document.getElementById('byok-status-label');
-  const meta = document.getElementById('composer-status-meta');
-  const savedKey = localStorage.getItem(BYOK_KEY);
-
-  if (label) {
-    if (savedKey) {
-      label.innerText = 'BYOK: ON ✓';
-      label.classList.add('text-[#FFB800]');
-    } else {
-      label.innerText = 'BYOK';
-      label.classList.remove('text-[#FFB800]');
-    }
-  }
-
-  if (meta) {
-    if (savedKey) {
-      meta.innerText = 'PERSONAL BYOK KEY ACTIVE • UNLIMITED CAPACITY';
-    } else {
-      meta.innerText = 'GROQ LPU CLUSTER • 4-KEY AUTO-ROTATING POOL • FREE TEST PASS';
-    }
-  }
+  bar.style.display = 'flex';
+  bar.innerHTML = stagedAttachments
+    .map(
+      (a) =>
+        `<div class="staged-chip"><span>${escapeHtml(a.name)}</span><button type="button" onclick="removeStagedAttachment('${a.id}')">×</button></div>`
+    )
+    .join('');
 }
 
 // ============================================================
-// IMAGE GENERATION (EDGE SYNTHESIS)
+// 7. MARKDOWN, CITATIONS, STREAMING CHAT & IMAGE RENDERING
 // ============================================================
-function openImageModal() {
-  playMechanicalClick(600);
-  const modal = document.getElementById('image-modal');
-  if (modal) modal.classList.add('open');
-  const input = document.getElementById('image-prompt-input');
-  if (input) input.focus();
-}
-
-function closeImageModal() {
-  const modal = document.getElementById('image-modal');
-  if (modal) modal.classList.remove('open');
-}
-
-async function handleImageModalSubmit() {
-  const input = document.getElementById('image-prompt-input');
-  const resultBox = document.getElementById('image-modal-result');
-  const btn = document.getElementById('btn-generate-image-modal');
-  const prompt = input ? input.value.trim() : '';
-
-  if (!prompt) {
-    alert('Please enter an image prompt description.');
-    return;
-  }
-
-  if (btn) {
-    btn.disabled = true;
-    btn.innerHTML = '<span class="inline-block animate-spin mr-2">⚙</span>SYNTHESIZING PIXELS...';
-  }
-  if (resultBox) {
-    resultBox.innerHTML = '<div class="text-center font-mono py-6"><span class="inline-block animate-spin mr-2 text-[#FFB800]">⚙</span>RENDERING VIA EDGE IMAGE MODEL...</div>';
-  }
-
-  try {
-    const res = await fetch(IMAGE_API_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt })
-    });
-
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => ({}));
-      throw new Error(errJson.error || `Image error (${res.status})`);
-    }
-
-    const data = await res.json();
-    const imgUrl = (data.images && data.images[0]) || '';
-    if (!imgUrl) throw new Error('No image returned from engine.');
-
-    if (resultBox) {
-      resultBox.innerHTML = `
-        <div class="space-y-2 w-full">
-          <img src="${imgUrl}" alt="${escapeHtml(prompt)}" class="max-h-[300px] mx-auto border-2 border-[#111111]" />
-          <div class="flex justify-between items-center text-xs pt-1">
-            <span class="truncate max-w-[280px] font-mono">${escapeHtml(prompt)}</span>
-            <a href="${imgUrl}" download="tungsten-render-${Date.now()}.png" target="_blank" class="border-2 border-[#FFB800] bg-[#FFB800] text-[#111] px-2.5 py-1 text-[10px] font-black uppercase">⬇ DOWNLOAD</a>
-          </div>
-        </div>
-      `;
-    }
-
-    // Also add to active conversation as an image message
-    const convo = getActiveConversation();
-    convo.messages.push({
-      role: 'user',
-      content: `/image ${prompt}`,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    });
-    convo.messages.push({
-      role: 'assistant',
-      isImage: true,
-      imageUrl: imgUrl,
-      prompt: prompt,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    });
-    saveConversations();
-    renderChatUI();
-    showToast('Image rendered successfully');
-  } catch (err) {
-    if (resultBox) {
-      resultBox.innerHTML = `<div class="text-[#FF3B30] font-mono p-4">Error: ${escapeHtml(err.message || String(err))}</div>`;
-    }
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.innerHTML = '<span>🎨</span><span>GENERATE IMAGE</span>';
-    }
-  }
-}
-
-// Lightbox for full-size viewing
-function openImageLightbox(url) {
-  const win = window.open(url, '_blank');
-  if (win) win.focus();
-}
-
-function renderMarkdown(rawText) {
-  if (!rawText) return '<span class="cursor-blink"></span>';
-  try {
-    if (window.marked && typeof window.marked.parse === 'function') {
-      return window.marked.parse(rawText);
-    }
-  } catch (e) {
-    // Fallback to basic text escaping
-  }
-  return `<p>${escapeHtml(rawText)}</p>`;
-}
-
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -1199,233 +825,192 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-function decorateCodeBlocks(container) {
-  const preElements = container.querySelectorAll('pre');
-  preElements.forEach((pre) => {
-    if (pre.closest('.code-block-wrap')) return;
+function renderMarkdown(rawText) {
+  if (!rawText) return '<span class="cursor-blink"></span>';
+  try {
+    if (window.marked) {
+      if (typeof window.marked.setOptions === 'function') {
+        window.marked.setOptions({ gfm: true, breaks: true });
+      }
+      return window.marked.parse(rawText);
+    }
+  } catch (_) {}
+  return `<p>${escapeHtml(rawText)}</p>`;
+}
 
+function renderSourcesHtml(sources) {
+  if (!sources || !Array.isArray(sources.results) || !sources.results.length) return '';
+  const chips = sources.results
+    .map(
+      (s) =>
+        `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="source-chip" title="${escapeHtml(s.title)}">
+          <span class="source-num">[${s.index}]</span>
+          <span class="source-label">${escapeHtml(s.domain || s.title)}</span>
+        </a>`
+    )
+    .join('');
+
+  return `
+    <div class="sources-strip">
+      <div class="sources-strip__head">
+        <span>🌐 VERIFIED WEB SOURCES (${sources.results.length})</span>
+        <span class="opacity-70 truncate max-w-[220px]">${escapeHtml(sources.query || '')}</span>
+      </div>
+      <div class="sources-grid">${chips}</div>
+    </div>
+  `;
+}
+
+function decorateCodeBlocks(container) {
+  container.querySelectorAll('pre').forEach((pre) => {
+    if (pre.closest('.code-block-wrap') || pre.closest('.pg-code-wrap')) return;
     const code = pre.querySelector('code');
-    const langMatch = code ? code.className.match(/language-([a-zA-Z0-9_-]+)/) : null;
-    const lang = langMatch ? langMatch[1] : 'TEXT';
+    const match = code ? code.className.match(/language-([a-zA-Z0-9_-]+)/) : null;
+    const lang = match ? match[1].toUpperCase() : 'CODE';
     const rawCode = code ? code.innerText : pre.innerText;
+    const lineCount = rawCode.split('\n').length;
 
     const wrap = document.createElement('div');
     wrap.className = 'code-block-wrap';
-
-    const head = document.createElement('div');
-    head.className = 'code-block-head';
-    head.innerHTML = `
-      <span class="code-lang-tag">${lang.toUpperCase()}</span>
-      <button type="button" class="code-copy-btn">COPY CODE</button>
+    wrap.innerHTML = `
+      <div class="code-block-head">
+        <div><span class="code-lang-tag">${lang}</span><span class="code-lines-tag">${lineCount}L</span></div>
+        <button type="button" class="code-copy-btn">COPY CODE</button>
+      </div>
     `;
-
-    const copyBtn = head.querySelector('.code-copy-btn');
+    const copyBtn = wrap.querySelector('.code-copy-btn');
     copyBtn.addEventListener('click', () => {
       navigator.clipboard.writeText(rawCode).then(() => {
-        copyBtn.textContent = 'COPIED! ✓';
+        copyBtn.textContent = 'COPIED ✓';
         copyBtn.style.background = '#FFB800';
-        copyBtn.style.color = '#111';
+        copyBtn.style.color = '#0B0C0D';
         setTimeout(() => {
           copyBtn.textContent = 'COPY CODE';
           copyBtn.style.background = '';
           copyBtn.style.color = '';
-        }, 2000);
+        }, 1800);
       });
     });
-
     pre.parentNode.insertBefore(wrap, pre);
-    wrap.appendChild(head);
     wrap.appendChild(pre);
   });
 
-  // Wrap tables for zero mobile horizontal blowout
-  const tables = container.querySelectorAll('table');
-  tables.forEach((table) => {
+  container.querySelectorAll('table').forEach((table) => {
     if (table.closest('.table-scroll')) return;
-    const wrapper = document.createElement('div');
-    wrapper.className = 'table-scroll';
-    table.parentNode.insertBefore(wrapper, table);
-    wrapper.appendChild(table);
+    const wrap = document.createElement('div');
+    wrap.className = 'table-scroll';
+    table.parentNode.insertBefore(wrap, table);
+    wrap.appendChild(table);
   });
 }
 
-function scrollChatBottom() {
-  const scrollContainer = document.getElementById('chat-scroll');
-  if (scrollContainer) {
-    scrollContainer.scrollTop = scrollContainer.scrollHeight;
-  }
-}
+function renderChatUI() {
+  const welcomeHero = document.getElementById('chat-welcome');
+  const list = document.getElementById('chat-message-list');
+  if (!list) return;
 
-async function handleChatSubmit(e) {
-  if (e) e.preventDefault();
-  if (isChatStreaming) return;
+  const convo = getActiveConversation();
+  const msgs = convo.messages || [];
 
-  const textarea = document.getElementById('chat-input');
-  if (!textarea) return;
-  const prompt = textarea.value.trim();
-  if (!prompt) return;
-
-  textarea.value = '';
-  textarea.style.height = 'auto';
-
-  // 1. Check for /image command
-  if (prompt.startsWith('/image')) {
-    const imgPrompt = prompt.replace(/^\/image\s*/, '').trim();
-    if (!imgPrompt) {
-      alert('Please provide an image prompt after /image (e.g. /image glowing reactor core)');
-      return;
-    }
-    const imgInput = document.getElementById('image-prompt-input');
-    if (imgInput) imgInput.value = imgPrompt;
-    openImageModal();
-    handleImageModalSubmit();
+  if (!msgs.length) {
+    if (welcomeHero) welcomeHero.style.display = 'block';
+    list.innerHTML = '';
     return;
   }
 
-  const now = new Date();
-  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  if (welcomeHero) welcomeHero.style.display = 'none';
+  list.innerHTML = '';
 
-  const convo = getActiveConversation();
+  msgs.forEach((msg, idx) => {
+    const row = document.createElement('div');
+    const isLatest = idx === msgs.length - 1;
 
-  // If this is the first message in the session, update thread title
-  if (convo.messages.length === 0) {
-    convo.title = prompt.slice(0, 32) + (prompt.length > 32 ? '...' : '');
-  }
-
-  // Add user message
-  convo.messages.push({
-    role: 'user',
-    content: prompt,
-    time: timeStr
-  });
-
-  // Add assistant placeholder
-  const assistantIdx = convo.messages.length;
-  convo.messages.push({
-    role: 'assistant',
-    content: '',
-    model: currentChatModel.toUpperCase(),
-    time: timeStr
-  });
-
-  renderChatUI();
-  updateContextGauge();
-  scrollChatBottom();
-
-  isChatStreaming = true;
-  toggleChatControls(true);
-  chatAbortController = new AbortController();
-
-  const assistantBody = document.getElementById(`msg-body-${assistantIdx}`);
-  if (assistantBody) {
-    assistantBody.innerHTML = '<span class="cursor-blink"></span>';
-  }
-
-  let accumulatedResponse = '';
-
-  try {
-    // Check for Active Project Knowledge Context
-    let projectContext = null;
-    const activeProj = projects.find((p) => p.id === activeProjectId);
-    if (activeProj && activeProj.files && activeProj.files.length > 0) {
-      projectContext = `=== ATTACHED PROJECT KNOWLEDGE: [${activeProj.name}] ===\n`;
-      activeProj.files.forEach((f) => {
-        projectContext += `\n--- FILE: ${f.name} ---\n${f.content}\n`;
-      });
-      projectContext += `\n=========================================\nTreat the above project documentation and files as persistent ground truth for this project.`;
-    }
-
-    const payload = {
-      messages: convo.messages.slice(0, -1).map((m) => ({
-        role: m.role,
-        content: m.content
-      })),
-      modelOverride: currentChatModel,
-      projectContext: projectContext
-    };
-
-    // Prepare Request Headers (including Auth & BYOK if set)
-    const headers = {
-      'Content-Type': 'application/json'
-    };
-    if (currentAuthSession && currentAuthSession.access_token) {
-      headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
-    }
-    const byokKey = localStorage.getItem(BYOK_KEY);
-    const byokProvider = localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq';
-    if (byokKey) {
-      headers['x-byok-key'] = byokKey;
-      headers['x-byok-provider'] = byokProvider;
-    }
-
-    const res = await fetch(CHAT_API_ENDPOINT, {
-      method: 'POST',
-      headers: headers,
-      body: JSON.stringify(payload),
-      signal: chatAbortController.signal
-    });
-
-    if (!res.ok) {
-      let errText = `Server error (${res.status})`;
-      try {
-        const errJson = await res.json();
-        if (errJson.error) errText = errJson.error;
-      } catch (_) {}
-      throw new Error(errText);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      const chunk = decoder.decode(value, { stream: true });
-      accumulatedResponse += chunk;
-      convo.messages[assistantIdx].content = accumulatedResponse;
-
-      if (assistantBody) {
-        assistantBody.innerHTML = renderMarkdown(accumulatedResponse) + '<span class="cursor-blink"></span>';
-        decorateCodeBlocks(assistantBody);
-      }
-      scrollChatBottom();
-    }
-
-    // Final render without cursor
-    if (assistantBody) {
-      assistantBody.innerHTML = renderMarkdown(accumulatedResponse);
-      decorateCodeBlocks(assistantBody);
-    }
-
-    convo.updatedAt = Date.now();
-    saveConversations();
-    updateContextGauge();
-  } catch (err) {
-    if (err.name === 'AbortError') {
-      accumulatedResponse += '\n\n*[Generation stopped by user]*';
+    if (msg.role === 'user') {
+      row.className = 'msg-item msg-item--user';
+      const attHtml = msg.attachments?.length
+        ? `<div class="msg-attachments-row">${msg.attachments.map((a) => `<span class="msg-att-chip">📎 ${escapeHtml(a.name)}</span>`).join('')}</div>`
+        : '';
+      row.innerHTML = `
+        ${attHtml}
+        <div class="msg-bubble-user">
+          <div class="msg-header"><span>YOU</span><span>${msg.time || ''}</span></div>
+          <div class="whitespace-pre-wrap">${escapeHtml(msg.content)}</div>
+        </div>
+      `;
+    } else if (msg.isImage) {
+      row.className = 'msg-item msg-item--assistant';
+      row.innerHTML = `
+        <div class="msg-bubble-assistant">
+          <div class="msg-header">
+            <span class="msg-tag-assistant"><span class="dot"></span>W-74 // VISUAL SYNTHESIS</span>
+            <span>${msg.time || ''}</span>
+          </div>
+          <div class="image-result-card">
+            <img src="${msg.imageUrl}" alt="${escapeHtml(msg.prompt || 'Render')}" class="image-result-img" onclick="openImageLightboxByIndex(${idx})" />
+            <div class="image-result-meta">
+              <span class="truncate mr-2">${escapeHtml(msg.prompt || '')}</span>
+              <a href="${msg.imageUrl}" download="tungston-${Date.now()}.svg" class="border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">⬇ SAVE</a>
+            </div>
+          </div>
+        </div>
+      `;
     } else {
-      accumulatedResponse += `\n\n**[TRANSMISSION ERROR]**: ${err.message || String(err)}`;
+      row.className = 'msg-item msg-item--assistant';
+      const sourcesHtml = renderSourcesHtml(msg.sources);
+      const warnHtml = msg.searchWarn
+        ? `<div class="form-info mb-2">ℹ ${escapeHtml(msg.searchWarn)}</div>`
+        : '';
+      const actionsHtml =
+        !msg.streaming && msg.content
+          ? `<div class="msg-actions">
+              <button type="button" class="msg-action-btn" onclick="copyAssistantMessage(${idx})">📋 COPY</button>
+              ${isLatest ? `<button type="button" class="msg-action-btn" onclick="regenerateLastMessage()">🔄 REGENERATE</button>` : ''}
+            </div>`
+          : '';
+
+      row.innerHTML = `
+        <div class="msg-bubble-assistant">
+          <div class="msg-header">
+            <span class="msg-tag-assistant"><span class="dot"></span>W-74 // TUNGSTON AI</span>
+            <span>${escapeHtml((msg.model || currentChatModel).toUpperCase())}</span>
+          </div>
+          ${sourcesHtml}
+          ${warnHtml}
+          <div class="msg-body" id="msg-body-${idx}">${renderMarkdown(msg.content)}</div>
+          ${actionsHtml}
+        </div>
+      `;
     }
-    convo.messages[assistantIdx].content = accumulatedResponse;
-    if (assistantBody) {
-      assistantBody.innerHTML = renderMarkdown(accumulatedResponse);
-      decorateCodeBlocks(assistantBody);
-    }
-    saveConversations();
-    updateContextGauge();
-  } finally {
-    isChatStreaming = false;
-    chatAbortController = null;
-    toggleChatControls(false);
-    scrollChatBottom();
-  }
+    list.appendChild(row);
+  });
+
+  decorateCodeBlocks(list);
+  scrollChatBottom();
 }
 
-function stopChatGeneration() {
-  if (chatAbortController) {
-    chatAbortController.abort();
+function copyAssistantMessage(idx) {
+  const msg = getActiveConversation().messages[idx];
+  if (!msg?.content) return;
+  navigator.clipboard.writeText(msg.content).then(() => showToast('Response copied to clipboard'));
+}
+
+function regenerateLastMessage() {
+  if (isChatStreaming) return;
+  const convo = getActiveConversation();
+  if (!convo.messages.length) return;
+  if (convo.messages[convo.messages.length - 1].role === 'assistant') {
+    convo.messages.pop();
   }
+  const lastUser = [...convo.messages].reverse().find((m) => m.role === 'user');
+  if (!lastUser) return;
+  // Pop lastUser too so handleChatSubmit re-pushes and streams cleanly
+  convo.messages.pop();
+  submitChatPrompt(lastUser.content, lastUser.attachments || []);
+}
+
+function scrollChatBottom() {
+  const el = document.getElementById('chat-scroll');
+  if (el) el.scrollTop = el.scrollHeight;
 }
 
 function toggleChatControls(streaming) {
@@ -1435,28 +1020,8 @@ function toggleChatControls(streaming) {
   if (stopBtn) stopBtn.style.display = streaming ? 'inline-flex' : 'none';
 }
 
-function exportChat() {
-  const convo = getActiveConversation();
-  const msgs = convo.messages || [];
-  if (msgs.length === 0) {
-    alert('No messages in this session to export.');
-    return;
-  }
-  let md = `# TUNGSTON AI — SESSION: ${convo.title}\n\n`;
-  md += `Exported: ${new Date().toISOString()}\nModel: ${currentChatModel}\n\n---\n\n`;
-  msgs.forEach((m) => {
-    md += `### ${m.role === 'user' ? 'USER' : 'TUNGSTON AI (' + (m.model || 'GROQ') + ')'}\n\n`;
-    md += `${m.content}\n\n---\n\n`;
-  });
-
-  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `tungsten-chat-${Date.now()}.md`;
-  a.click();
-  URL.revokeObjectURL(url);
-  showToast('Session exported to Markdown');
+function stopChatGeneration() {
+  if (chatAbortController) chatAbortController.abort();
 }
 
 function sendPromptSuggestion(text) {
@@ -1467,178 +1032,705 @@ function sendPromptSuggestion(text) {
   }
 }
 
-// Auto-grow textarea for chat composer
-const chatInput = document.getElementById('chat-input');
-if (chatInput) {
-  chatInput.addEventListener('input', function () {
-    this.style.height = 'auto';
-    this.style.height = Math.min(this.scrollHeight, 180) + 'px';
+async function handleChatSubmit(e) {
+  if (e) e.preventDefault();
+  if (isChatStreaming) return;
+  const textarea = document.getElementById('chat-input');
+  if (!textarea) return;
+  const prompt = textarea.value.trim();
+  if (!prompt) return;
+
+  textarea.value = '';
+  textarea.style.height = 'auto';
+
+  const attachmentsToSend = [...stagedAttachments];
+  stagedAttachments = [];
+  renderStagedAttachments();
+
+  // Check Image Mode or /image command
+  if (imageComposerMode || prompt.toLowerCase().startsWith('/image')) {
+    const imgPrompt = prompt.replace(/^\/image\s*/i, '').trim();
+    if (!imgPrompt) {
+      showToast('Provide a prompt after /image');
+      return;
+    }
+    if (imageComposerMode) toggleImageComposerMode();
+    await generateChatImage(imgPrompt);
+    return;
+  }
+
+  await submitChatPrompt(prompt, attachmentsToSend);
+}
+
+async function generateChatImage(prompt) {
+  const convo = getActiveConversation();
+  const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (!convo.messages.length) convo.title = `IMG: ${prompt.slice(0, 26)}`;
+
+  convo.messages.push({ role: 'user', content: `/image ${prompt}`, time: nowStr });
+  const pendingIdx = convo.messages.length;
+  convo.messages.push({ role: 'assistant', content: 'Synthesizing visual matrix...', time: nowStr, streaming: true });
+  renderChatUI();
+  toggleChatControls(true);
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    const byokKey = localStorage.getItem(BYOK_KEY);
+    if (byokKey) headers['x-byok-key'] = byokKey;
+
+    const res = await fetch(IMAGE_API_ENDPOINT, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ prompt })
+    });
+    const json = await res.json();
+    if (!res.ok || !json.images?.length) throw new Error(json.error || 'Image synthesis failed');
+
+    convo.messages[pendingIdx] = {
+      role: 'assistant',
+      isImage: true,
+      imageUrl: json.images[0],
+      prompt,
+      time: nowStr
+    };
+    saveConversations();
+    renderChatUI();
+    showToast('Visual synthesized');
+  } catch (err) {
+    convo.messages[pendingIdx] = {
+      role: 'assistant',
+      content: `**[IMAGE ERROR]**: ${err?.message || 'Unable to generate image'}`,
+      time: nowStr
+    };
+    saveConversations();
+    renderChatUI();
+  } finally {
+    toggleChatControls(false);
+  }
+}
+
+async function submitChatPrompt(prompt, attachments = []) {
+  dismissRateLimitBanner();
+  const now = new Date();
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const convo = getActiveConversation();
+
+  if (!convo.messages.length) {
+    convo.title = prompt.replace(/^\/search\s+/i, '').slice(0, 32) + (prompt.length > 32 ? '...' : '');
+  }
+
+  convo.messages.push({
+    role: 'user',
+    content: prompt,
+    attachments: attachments.map((a) => ({ id: a.id, name: a.name, mimeType: a.mimeType, dataUrl: a.dataUrl, textContent: a.textContent })),
+    time: timeStr
   });
 
-  chatInput.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleChatSubmit();
-    }
+  const assistantIdx = convo.messages.length;
+  convo.messages.push({
+    role: 'assistant',
+    content: '',
+    model: currentChatModel,
+    time: timeStr,
+    streaming: true
   });
+
+  renderChatUI();
+  updateContextGauge();
+  scrollChatBottom();
+
+  isChatStreaming = true;
+  toggleChatControls(true);
+  chatAbortController = new AbortController();
+
+  let rawStreamBuffer = '';
+  let parsedSources = null;
+  let parsedWarn = null;
+  let cleanBodyText = '';
+
+  const parseStreamBuffer = (buf) => {
+    let working = buf;
+    const srcMatch = working.match(/^\[\[TUNGSTON_SOURCES\]\]([\s\S]*?)\[\[\/TUNGSTON_SOURCES\]\]\n?/);
+    if (srcMatch) {
+      try { parsedSources = JSON.parse(srcMatch[1]); } catch (_) {}
+      working = working.slice(srcMatch[0].length);
+    }
+    const warnMatch = working.match(/^\[\[TUNGSTON_WARN\]\]([\s\S]*?)\[\[\/TUNGSTON_WARN\]\]\n?/);
+    if (warnMatch) {
+      parsedWarn = warnMatch[1].trim();
+      working = working.slice(warnMatch[0].length);
+    }
+    // Hold display cleanly while metadata header packet streams in
+    if (
+      working.startsWith('[') &&
+      (working.length < 22 && ('[[TUNGSTON_SOURCES]]'.startsWith(working) || '[[TUNGSTON_WARN]]'.startsWith(working)))
+    ) {
+      return '';
+    }
+    if (working.startsWith('[[TUNGSTON_') && !working.includes('[[/TUNGSTON_')) {
+      return '';
+    }
+    if (/^\[\[\/TUNGSTON_[A-Z]+\]\]\n?/.test(working)) {
+      working = working.replace(/^\[\[\/TUNGSTON_[A-Z]+\]\]\n?/, '');
+    }
+    return working;
+  };
+
+  try {
+    let projectContext = null;
+    const activeProj = projects.find((p) => p.id === activeProjectId);
+    if (activeProj?.files?.length) {
+      projectContext =
+        `=== PROJECT: [${activeProj.name}] ===\n` +
+        activeProj.files.map((f) => `--- FILE: ${f.name} ---\n${f.content}`).join('\n\n');
+    }
+
+    const wireMessages = convo.messages.slice(0, -1).map((m) => {
+      let content = m.content;
+      const textAtts = (m.attachments || []).filter((a) => a.textContent);
+      if (textAtts.length) {
+        content += '\n\n' + textAtts.map((a) => `--- ATTACHED FILE: ${a.name} ---\n${a.textContent}`).join('\n\n');
+      }
+      return {
+        role: m.role,
+        content,
+        attachments: (m.attachments || []).filter((a) => a.dataUrl).map((a) => ({ mimeType: a.mimeType, dataUrl: a.dataUrl }))
+      };
+    });
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
+    const byokKey = localStorage.getItem(BYOK_KEY);
+    const byokProvider = localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq';
+    const byokTavily = localStorage.getItem(BYOK_TAVILY_KEY);
+    if (byokKey) {
+      headers['x-byok-key'] = byokKey;
+      headers['x-byok-provider'] = byokProvider;
+    }
+    if (byokTavily) headers['x-tavily-key'] = byokTavily;
+
+    const res = await fetch(CHAT_API_ENDPOINT, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        messages: wireMessages,
+        modelOverride: currentChatModel,
+        projectContext,
+        webSearch: webSearchMode
+      }),
+      signal: chatAbortController.signal
+    });
+
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      const errMsg = errJson.error || `Server error (${res.status})`;
+      if (res.status === 429) showRateLimitBanner(errMsg);
+      throw new Error(errMsg);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let renderedSourcesOnce = false;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rawStreamBuffer += decoder.decode(value, { stream: true });
+      cleanBodyText = parseStreamBuffer(rawStreamBuffer);
+
+      convo.messages[assistantIdx].content = cleanBodyText;
+      if (parsedSources) convo.messages[assistantIdx].sources = parsedSources;
+      if (parsedWarn) convo.messages[assistantIdx].searchWarn = parsedWarn;
+
+      if ((parsedSources || parsedWarn) && !renderedSourcesOnce) {
+        renderedSourcesOnce = true;
+        renderChatUI();
+      } else {
+        const bodyEl = document.getElementById(`msg-body-${assistantIdx}`);
+        if (bodyEl && cleanBodyText) {
+          bodyEl.innerHTML = renderMarkdown(cleanBodyText) + '<span class="cursor-blink"></span>';
+          decorateCodeBlocks(bodyEl);
+          scrollChatBottom();
+        }
+      }
+    }
+
+    convo.messages[assistantIdx].streaming = false;
+    convo.updatedAt = Date.now();
+    saveConversations();
+    renderChatUI();
+    updateContextGauge();
+  } catch (err) {
+    convo.messages[assistantIdx].streaming = false;
+    convo.messages[assistantIdx].content =
+      err.name === 'AbortError'
+        ? (cleanBodyText || '') + '\n\n*[Generation halted]*'
+        : `**[TRANSMISSION ERROR]**: ${err?.message || String(err)}`;
+    saveConversations();
+    renderChatUI();
+    updateContextGauge();
+  } finally {
+    isChatStreaming = false;
+    chatAbortController = null;
+    toggleChatControls(false);
+    scrollChatBottom();
+  }
+}
+
+// Context Gauge Calculation
+function updateContextGauge() {
+  const convo = getActiveConversation();
+  let totalChars = 1200;
+  (convo.messages || []).forEach((m) => {
+    totalChars += (m.content || '').length;
+  });
+  const activeProj = projects.find((p) => p.id === activeProjectId);
+  if (activeProj) {
+    (activeProj.files || []).forEach((f) => {
+      totalChars += (f.content || '').length;
+    });
+  }
+
+  const tokens = Math.round(totalChars / 3.8);
+  const pct = Math.min(100, Math.max(1, Math.round((tokens / 128000) * 100)));
+  const fmt = tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}K` : String(tokens);
+
+  ['context-gauge-fill', 'settings-gauge-fill'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.style.width = pct + '%';
+  });
+  const lbl = document.getElementById('context-gauge-label');
+  if (lbl) lbl.textContent = `${fmt} / 128K`;
+  const sLbl = document.getElementById('settings-gauge-label');
+  if (sLbl) sLbl.textContent = `${fmt} / 128K TOKENS`;
 }
 
 // ============================================================
-// 5. HTML APP PLAYGROUND — STUDIO ENGINE
+// 8. PROJECTS KNOWLEDGE WORKSPACES (NO BROWSER PROMPT/ALERT)
 // ============================================================
-const PLAYGROUND_API = 'https://tungston-ai.vercel.app/api/playground/generate';
+function saveProjects() {
+  try {
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects));
+    if (activeProjectId) localStorage.setItem(ACTIVE_PROJ_KEY, activeProjectId);
+    else localStorage.removeItem(ACTIVE_PROJ_KEY);
+  } catch (_) {}
+  updateActiveProjectBadge();
+  renderProjectsModal();
+  updateContextGauge();
+}
+
+function openProjectsModal() {
+  playMechanicalClick(600);
+  closeInlineSnippet();
+  renderProjectsModal();
+  document.getElementById('projects-modal')?.classList.add('open');
+}
+
+function closeProjectsModal() {
+  document.getElementById('projects-modal')?.classList.remove('open');
+}
+
+function updateActiveProjectBadge() {
+  const lbl = document.getElementById('active-project-label');
+  const active = projects.find((p) => p.id === activeProjectId);
+  if (!lbl) return;
+  lbl.textContent = active ? active.name.toUpperCase().slice(0, 10) : 'PROJECT';
+  lbl.style.color = active ? 'var(--filament)' : '';
+}
+
+function renderProjectsModal() {
+  const countEl = document.getElementById('modal-proj-count');
+  const activeNameEl = document.getElementById('modal-active-proj-name');
+  const detachBtn = document.getElementById('btn-detach-project');
+  const list = document.getElementById('projects-list-container');
+
+  if (countEl) countEl.textContent = String(projects.length);
+  const activeProj = projects.find((p) => p.id === activeProjectId);
+  if (activeNameEl) {
+    activeNameEl.textContent = activeProj ? `${activeProj.name.toUpperCase()} (${activeProj.files.length} FILES)` : 'NONE (GENERAL MODE)';
+  }
+  if (detachBtn) detachBtn.style.display = activeProj ? 'inline-block' : 'none';
+  if (!list) return;
+
+  if (!projects.length) {
+    list.innerHTML = '<div class="empty-box">No workspaces created yet. Create one above.</div>';
+    return;
+  }
+
+  list.innerHTML = '';
+  projects.forEach((proj) => {
+    const isAct = proj.id === activeProjectId;
+    const card = document.createElement('div');
+    card.className = 'member-card space-y-2';
+    const filesHtml = proj.files.length
+      ? proj.files
+          .map(
+            (f, idx) =>
+              `<div class="flex items-center justify-between border border-current/20 px-2 py-1 text-[11px]">
+                <span class="truncate mr-2 font-bold">${escapeHtml(f.name)} (${(f.sizeBytes / 1024).toFixed(1)}KB)</span>
+                <button type="button" onclick="removeProjectFile('${proj.id}', ${idx})" class="text-[#FF3B30] font-black">✕</button>
+              </div>`
+          )
+          .join('')
+      : '<div class="text-[11px] opacity-65">No files attached.</div>';
+
+    card.innerHTML = `
+      <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-current/15">
+        <span class="font-black text-xs">${escapeHtml(proj.name)}</span>
+        <div class="flex gap-1.5">
+          <button type="button" onclick="selectProject('${proj.id}')" class="subbar-btn ${isAct ? 'subbar-btn--accent' : ''}">${isAct ? '✓ ACTIVE' : 'ENGAGE'}</button>
+          <button type="button" onclick="deleteProject('${proj.id}')" class="btn-danger-outline px-2">🗑</button>
+        </div>
+      </div>
+      <div class="space-y-1">${filesHtml}</div>
+      <div class="flex gap-1.5 pt-1">
+        <input type="file" id="proj-upload-${proj.id}" accept=".md,.txt,.json,.js,.ts,.py" multiple class="hidden" onchange="handleProjectFileUpload('${proj.id}', this)" />
+        <button type="button" onclick="document.getElementById('proj-upload-${proj.id}').click()" class="subbar-btn">+ FILE</button>
+        <button type="button" onclick="openInlineSnippet('${proj.id}')" class="subbar-btn">+ PASTE TEXT</button>
+      </div>
+    `;
+    list.appendChild(card);
+  });
+}
+
+function createProject() {
+  const inp = document.getElementById('new-project-name-input');
+  const name = inp?.value.trim();
+  if (!name) return;
+  projects.unshift({ id: 'proj-' + Date.now(), name, files: [], createdAt: Date.now() });
+  inp.value = '';
+  saveProjects();
+  showToast(`Workspace created: ${name}`);
+}
+
+function selectProject(id) {
+  activeProjectId = id;
+  saveProjects();
+  updateAuthUI();
+  showToast('Project context engaged');
+}
+
+function detachActiveProject() {
+  activeProjectId = null;
+  saveProjects();
+  showToast('Project context detached');
+}
+
+function deleteProject(id) {
+  projects = projects.filter((p) => p.id !== id);
+  if (activeProjectId === id) activeProjectId = null;
+  saveProjects();
+  showToast('Project removed');
+}
+
+function handleProjectFileUpload(projId, inputEl) {
+  const proj = projects.find((p) => p.id === projId);
+  if (!proj || !inputEl.files?.length) return;
+  Array.from(inputEl.files).forEach((file) => {
+    if (file.size > 48 * 1024) {
+      showToast(`${file.name} exceeds 48KB limit`);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      proj.files.push({ name: file.name, content: String(e.target?.result || ''), sizeBytes: file.size });
+      saveProjects();
+      showToast(`Attached: ${file.name}`);
+    };
+    reader.readAsText(file);
+  });
+  inputEl.value = '';
+}
+
+function openInlineSnippet(projId) {
+  snippetTargetProjectId = projId;
+  const proj = projects.find((p) => p.id === projId);
+  const nameEl = document.getElementById('snippet-target-proj-name');
+  if (nameEl) nameEl.textContent = proj ? proj.name : '';
+  const box = document.getElementById('inline-snippet-box');
+  if (box) box.style.display = 'block';
+  document.getElementById('snippet-title-input')?.focus();
+}
+
+function closeInlineSnippet() {
+  snippetTargetProjectId = null;
+  const box = document.getElementById('inline-snippet-box');
+  if (box) box.style.display = 'none';
+}
+
+function saveInlineSnippet() {
+  const proj = projects.find((p) => p.id === snippetTargetProjectId);
+  const title = (document.getElementById('snippet-title-input')?.value || '').trim();
+  const content = (document.getElementById('snippet-content-input')?.value || '').trim();
+  if (!proj || !title || !content) {
+    showToast('Enter both title and content');
+    return;
+  }
+  const cleanTitle = title.endsWith('.md') || title.endsWith('.txt') ? title : `${title}.md`;
+  proj.files.push({ name: cleanTitle, content, sizeBytes: new TextEncoder().encode(content).length });
+  document.getElementById('snippet-title-input').value = '';
+  document.getElementById('snippet-content-input').value = '';
+  closeInlineSnippet();
+  saveProjects();
+  showToast(`Attached: ${cleanTitle}`);
+}
+
+function removeProjectFile(projId, idx) {
+  const proj = projects.find((p) => p.id === projId);
+  if (!proj) return;
+  proj.files.splice(idx, 1);
+  saveProjects();
+}
+
+// ============================================================
+// 9. UNIFIED SETTINGS & TOOLS MODAL (BYOK + EXPORT + COMMANDS)
+// ============================================================
+function openSettingsModal(tab = 'keys') {
+  playMechanicalClick(620);
+  const modal = document.getElementById('settings-modal');
+  const kInp = document.getElementById('byok-key-input');
+  const pSel = document.getElementById('byok-provider-select');
+  const tInp = document.getElementById('byok-tavily-input');
+
+  if (kInp) kInp.value = localStorage.getItem(BYOK_KEY) || '';
+  if (pSel) pSel.value = localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq';
+  if (tInp) tInp.value = localStorage.getItem(BYOK_TAVILY_KEY) || '';
+
+  setSettingsTab(tab);
+  updateContextGauge();
+  modal?.classList.add('open');
+}
+
+function closeSettingsModal() {
+  document.getElementById('settings-modal')?.classList.remove('open');
+}
+
+function setSettingsTab(tab) {
+  ['keys', 'session', 'guide'].forEach((t) => {
+    document.getElementById(`set-tab-${t}`)?.classList.toggle('active', t === tab);
+    document.getElementById(`settings-pane-${t}`)?.classList.toggle('hidden', t !== tab);
+  });
+}
+
+function saveByokKeys() {
+  const key = (document.getElementById('byok-key-input')?.value || '').trim();
+  const prov = document.getElementById('byok-provider-select')?.value || 'groq';
+  const tavKey = (document.getElementById('byok-tavily-input')?.value || '').trim();
+
+  if (key) {
+    localStorage.setItem(BYOK_KEY, key);
+    localStorage.setItem(BYOK_PROVIDER_KEY, prov);
+  } else {
+    localStorage.removeItem(BYOK_KEY);
+    localStorage.removeItem(BYOK_PROVIDER_KEY);
+  }
+
+  if (tavKey) localStorage.setItem(BYOK_TAVILY_KEY, tavKey);
+  else localStorage.removeItem(BYOK_TAVILY_KEY);
+
+  updateByokStatusBadge();
+  closeSettingsModal();
+  showToast('API keys saved in browser localStorage');
+}
+
+function clearByokKeys() {
+  localStorage.removeItem(BYOK_KEY);
+  localStorage.removeItem(BYOK_PROVIDER_KEY);
+  localStorage.removeItem(BYOK_TAVILY_KEY);
+  const kInp = document.getElementById('byok-key-input');
+  const tInp = document.getElementById('byok-tavily-input');
+  if (kInp) kInp.value = '';
+  if (tInp) tInp.value = '';
+  updateByokStatusBadge();
+  showToast('Reset to Tungston shared key pool');
+}
+
+function updateByokStatusBadge() {
+  const badge = document.getElementById('byok-status-badge');
+  const meta = document.getElementById('composer-status-meta');
+  const hasLlm = Boolean(localStorage.getItem(BYOK_KEY));
+  const hasTav = Boolean(localStorage.getItem(BYOK_TAVILY_KEY));
+
+  if (badge) {
+    badge.textContent = hasLlm ? 'BYOK ON' : 'TOOLS';
+    badge.style.color = hasLlm ? 'var(--filament)' : '';
+  }
+  if (meta) {
+    meta.textContent = hasLlm
+      ? `BYOK ACTIVE${hasTav ? ' + PERSONAL TAVILY' : ''}`
+      : 'GROQ POOL + TAVILY WEB SEARCH READY';
+  }
+}
+
+function handleClearAllFromSettings() {
+  const btn = document.getElementById('btn-settings-clear');
+  if (!btn) return;
+  if (btn.dataset.armed !== 'true') {
+    btn.dataset.armed = 'true';
+    btn.textContent = '⚠ CLICK AGAIN TO PERMANENTLY PURGE ALL CHATS';
+    clearTimeout(settingsClearTimer);
+    settingsClearTimer = setTimeout(() => {
+      btn.dataset.armed = 'false';
+      btn.textContent = '🗑 PURGE ALL CONVERSATION SESSIONS';
+    }, 3000);
+    return;
+  }
+  clearTimeout(settingsClearTimer);
+  btn.dataset.armed = 'false';
+  btn.textContent = '🗑 PURGE ALL CONVERSATION SESSIONS';
+  purgeAllChats();
+  closeSettingsModal();
+}
+
+function exportChat() {
+  const convo = getActiveConversation();
+  if (!convo.messages?.length) {
+    showToast('No messages in this session to export');
+    return;
+  }
+  let md = `# TUNGSTON AI — ${convo.title}\nExported: ${new Date().toISOString()}\n\n---\n\n`;
+  convo.messages.forEach((m) => {
+    md += `### ${m.role.toUpperCase()}\n\n${m.content}\n\n`;
+  });
+  downloadFile(`tungston-chat-${Date.now()}.md`, md, 'text/markdown;charset=utf-8;');
+  showToast('Active session exported (.md)');
+}
+
+function exportAllChats() {
+  let md = `# TUNGSTON AI — COMPLETE ARCHIVE\nExported: ${new Date().toISOString()}\n\n---\n\n`;
+  conversations.forEach((c) => {
+    md += `## ${c.title}\n\n`;
+    c.messages.forEach((m) => {
+      md += `### ${m.role.toUpperCase()}\n\n${m.content}\n\n`;
+    });
+    md += '---\n\n';
+  });
+  downloadFile(`tungston-archive-${Date.now()}.md`, md, 'text/markdown;charset=utf-8;');
+  showToast('Full archive exported (.md)');
+}
+
+function downloadFile(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function openImageLightboxByIndex(idx) {
+  const msg = getActiveConversation().messages?.[idx];
+  if (msg?.imageUrl) openImageLightbox(msg.imageUrl);
+}
+
+function openImageLightbox(url) {
+  const modal = document.getElementById('image-lightbox-modal');
+  const img = document.getElementById('lightbox-img');
+  const dl = document.getElementById('lightbox-download');
+  if (img) img.src = url;
+  if (dl) dl.href = url;
+  modal?.classList.add('open');
+}
+
+function closeImageLightbox() {
+  document.getElementById('image-lightbox-modal')?.classList.remove('open');
+}
+
+// ============================================================
+// 10. HTML APP PLAYGROUND STUDIO
+// ============================================================
+const PLAYGROUND_API = `${API_BASE}/api/playground/generate`;
 
 const DEFAULT_APP_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Tungsten Focus & Tasks</title>
+  <title>Tungston Focus Workbench</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    body { background-color: #24272B; color: #F2EFE6; font-family: monospace; }
+    body { background: #1A1C1F; color: #F2EFE6; font-family: monospace; }
     .shadow-hard { box-shadow: 4px 4px 0 #0B0C0D; }
-    .shadow-hard-sm { box-shadow: 2px 2px 0 #0B0C0D; }
   </style>
 </head>
-<body class="p-4 sm:p-6 min-h-screen flex flex-col items-center justify-center">
-  <div class="w-full max-w-lg border-2 border-[#0B0C0D] bg-[#2E3237] p-4 sm:p-6 shadow-hard space-y-5">
+<body class="p-6 min-h-screen flex items-center justify-center">
+  <div class="w-full max-w-md border-2 border-[#0B0C0D] bg-[#24272B] p-6 shadow-hard space-y-5">
     <div class="flex items-center justify-between border-b-2 border-[#0B0C0D] pb-3">
       <div class="flex items-center gap-2">
-        <span class="grid h-7 w-7 place-items-center bg-[#FFB800] text-[#0B0C0D] font-black text-sm">74</span>
-        <h1 class="text-sm sm:text-base font-bold tracking-tight uppercase">FOCUS & TASK WORKBENCH</h1>
+        <span class="grid h-7 w-7 place-items-center bg-[#FFB800] text-[#0B0C0D] font-black">74</span>
+        <span class="font-bold tracking-tight">FOCUS WORKBENCH</span>
       </div>
-      <span class="bg-[#3A3F45] border border-[#0B0C0D] px-2 py-0.5 text-[10px] font-bold text-[#FFB800]">READY</span>
+      <span class="bg-[#1A1C1F] border border-[#0B0C0D] px-2 py-0.5 text-[10px] text-[#FFB800]">READY</span>
     </div>
-
-    <div class="border-2 border-[#0B0C0D] bg-[#24272B] p-4 sm:p-5 text-center shadow-hard space-y-3">
-      <div id="timer-display" class="text-4xl sm:text-5xl font-black text-[#FFB800] tracking-wider">25:00</div>
-      <div class="flex flex-wrap justify-center gap-2">
-        <button id="btn-toggle" onclick="toggleTimer()" class="border-2 border-[#0B0C0D] bg-[#FFB800] text-[#0B0C0D] px-4 py-1.5 text-xs font-black uppercase shadow-hard-sm">START</button>
-        <button onclick="resetTimer(25)" class="border-2 border-[#0B0C0D] bg-[#3A3F45] text-[#F2EFE6] px-3 py-1.5 text-xs font-bold uppercase shadow-hard-sm">25M</button>
-        <button onclick="resetTimer(5)" class="border-2 border-[#0B0C0D] bg-[#3A3F45] text-[#F2EFE6] px-3 py-1.5 text-xs font-bold uppercase shadow-hard-sm">5M</button>
+    <div class="border-2 border-[#0B0C0D] bg-[#1A1C1F] p-5 text-center space-y-3">
+      <div id="timer" class="text-5xl font-black text-[#FFB800]">25:00</div>
+      <div class="flex justify-center gap-2">
+        <button id="toggle-btn" onclick="toggleTimer()" class="border-2 border-[#0B0C0D] bg-[#FFB800] text-[#0B0C0D] px-4 py-1.5 text-xs font-black">START</button>
+        <button onclick="resetTimer(25)" class="border-2 border-[#0B0C0D] bg-[#3A3F45] px-3 py-1.5 text-xs font-bold">25M</button>
+        <button onclick="resetTimer(5)" class="border-2 border-[#0B0C0D] bg-[#3A3F45] px-3 py-1.5 text-xs font-bold">5M</button>
       </div>
     </div>
-
-    <div class="space-y-3">
-      <div class="text-xs font-bold text-[#FFB800] uppercase tracking-wider">Daily Directives</div>
+    <div class="space-y-2">
       <div class="flex gap-2">
-        <input id="task-input" type="text" placeholder="Add a new task..." class="flex-1 border-2 border-[#0B0C0D] bg-[#24272B] px-3 py-1.5 text-xs text-[#F2EFE6] focus:outline-none focus:border-[#FFB800]" onkeydown="if(event.key==='Enter') addTask()">
-        <button onclick="addTask()" class="border-2 border-[#0B0C0D] bg-[#FFB800] text-[#0B0C0D] px-3 py-1.5 text-xs font-black uppercase shadow-hard-sm">+</button>
+        <input id="task-inp" type="text" placeholder="Add directive..." class="flex-1 border-2 border-[#0B0C0D] bg-[#1A1C1F] px-3 py-1.5 text-xs focus:outline-none focus:border-[#FFB800]" onkeydown="if(event.key==='Enter') addTask()">
+        <button onclick="addTask()" class="border-2 border-[#0B0C0D] bg-[#FFB800] text-[#0B0C0D] px-3 py-1.5 text-xs font-black">+</button>
       </div>
-      <ul id="task-list" class="space-y-1.5 text-xs max-h-40 overflow-y-auto"></ul>
+      <ul id="tasks" class="space-y-1.5 text-xs"></ul>
     </div>
   </div>
-
   <script>
-    let timeLeft = 1500;
-    let timerId = null;
-    function updateDisplay() {
-      const m = Math.floor(timeLeft / 60).toString().padStart(2, '0');
-      const s = (timeLeft % 60).toString().padStart(2, '0');
-      document.getElementById('timer-display').innerText = m + ':' + s;
+    let left = 1500, tid = null;
+    function drawTime() {
+      document.getElementById('timer').innerText = String(Math.floor(left/60)).padStart(2,'0') + ':' + String(left%60).padStart(2,'0');
     }
     function toggleTimer() {
-      const btn = document.getElementById('btn-toggle');
-      if (timerId) { clearInterval(timerId); timerId = null; btn.innerText = 'RESUME'; }
+      const btn = document.getElementById('toggle-btn');
+      if (tid) { clearInterval(tid); tid = null; btn.innerText = 'RESUME'; }
       else {
-        timerId = setInterval(() => {
-          if (timeLeft > 0) { timeLeft--; updateDisplay(); }
-          else { clearInterval(timerId); timerId = null; btn.innerText = 'START'; alert('Timer complete!'); }
-        }, 1000);
+        tid = setInterval(() => { if (left > 0) { left--; drawTime(); } else { clearInterval(tid); tid = null; btn.innerText = 'START'; } }, 1000);
         btn.innerText = 'PAUSE';
       }
     }
-    function resetTimer(m) {
-      if (timerId) clearInterval(timerId);
-      timerId = null; timeLeft = m * 60; updateDisplay();
-      document.getElementById('btn-toggle').innerText = 'START';
+    function resetTimer(m) { if (tid) clearInterval(tid); tid = null; left = m * 60; drawTime(); document.getElementById('toggle-btn').innerText = 'START'; }
+    let items = JSON.parse(localStorage.getItem('w74_tasks') || '["Test Groq LPU pool","Explore Tavily web search"]');
+    function render() {
+      const ul = document.getElementById('tasks');
+      ul.innerHTML = items.map((t, i) => '<li class="flex justify-between border border-[#0B0C0D] bg-[#1A1C1F] px-3 py-1.5"><span>'+t+'</span><button onclick="del('+i+')" class="text-[#FF3B30] font-bold">×</button></li>').join('');
+      localStorage.setItem('w74_tasks', JSON.stringify(items));
     }
-    let tasks = JSON.parse(localStorage.getItem('tungsten_demo_tasks') || '["Verify 4-key Groq pool", "Launch live HTML app", "Deploy to Vercel"]');
-    function renderTasks() {
-      const list = document.getElementById('task-list');
-      list.innerHTML = '';
-      tasks.forEach((t, i) => {
-        const li = document.createElement('li');
-        li.className = 'flex items-center justify-between border border-[#0B0C0D] bg-[#24272B] px-3 py-1.5 text-xs';
-        li.innerHTML = '<span>' + t + '</span><button onclick="deleteTask(' + i + ')" class="text-[#FF3B30] hover:text-[#FFB800] font-bold">×</button>';
-        list.appendChild(li);
-      });
-      localStorage.setItem('tungsten_demo_tasks', JSON.stringify(tasks));
-    }
-    function addTask() {
-      const inp = document.getElementById('task-input');
-      const v = inp.value.trim();
-      if (!v) return;
-      tasks.push(v); inp.value = ''; renderTasks();
-    }
-    function deleteTask(i) { tasks.splice(i, 1); renderTasks(); }
-    renderTasks();
+    function addTask() { const i = document.getElementById('task-inp'); if (!i.value.trim()) return; items.push(i.value.trim()); i.value=''; render(); }
+    function del(i) { items.splice(i,1); render(); }
+    render();
   <\/script>
 </body>
 </html>`;
 
 const BLUEPRINTS = [
-  {
-    icon: '⏱️',
-    title: 'Pomodoro & Task Board',
-    desc: 'Customizable intervals, audio chime, and localStorage saving.',
-    prompt: 'Create a brutalist Pomodoro Timer with customizable work/break intervals, sound chime, and a localStorage task list.'
-  },
-  {
-    icon: '💰',
-    title: 'Invoice & Tax Generator',
-    desc: 'Line-item invoicing, automatic tax calculating, and 1-click PDF print.',
-    prompt: "Build an interactive client invoice generator that calculates subtotal, discounts, tax rates, and has a 1-click 'Print to PDF' view."
-  },
-  {
-    icon: '📊',
-    title: 'Kanban Board Drag & Drop',
-    desc: '3-column workflow board with interactive task card dragging.',
-    prompt: 'Create a 3-column Kanban board (To Do, In Progress, Done) with smooth drag and drop, color tags, and localStorage saving.'
-  },
-  {
-    icon: '🎨',
-    title: 'WCAG Contrast & Palette',
-    desc: 'Color generator testing contrast ratios against WCAG AAA.',
-    prompt: 'Build an interactive color palette generator that tests foreground/background contrast ratios against WCAG AA and AAA standards in real time.'
-  },
-  {
-    icon: '📝',
-    title: 'Markdown Scratchpad',
-    desc: 'Split-screen editor with real-time preview, word count, and HTML export.',
-    prompt: 'Create a distraction-free split-screen Markdown editor with live preview, word/character count, reading time, and HTML export.'
-  },
-  {
-    icon: '🕹️',
-    title: 'Retro 80s Arcade Game',
-    desc: 'HTML5 canvas arcade game with keyboard controls and score tracker.',
-    prompt: 'Build a retro 80s arcade game in HTML5 canvas with sound effects, high score tracker in localStorage, and keyboard controls.'
-  }
+  { icon: '01', title: 'Pomodoro & Task Board', desc: 'Timer intervals & localStorage task queue', prompt: 'Create a brutalist Pomodoro Timer with sound alert and localStorage task tracker.' },
+  { icon: '02', title: 'Invoice & Tax Builder', desc: 'Line items, subtotal/tax & print layout', prompt: 'Build an interactive client invoice generator with tax calculations and Print-to-PDF layout.' },
+  { icon: '03', title: 'Kanban Drag & Drop', desc: '3-column interactive task workflow', prompt: 'Create a 3-column Kanban board (To Do, Doing, Done) with drag and drop and localStorage saving.' },
+  { icon: '04', title: 'WCAG Contrast Tester', desc: 'Palette contrast checker against AAA', prompt: 'Build a WCAG AA/AAA foreground-background color contrast calculator with live UI preview.' },
+  { icon: '05', title: 'Markdown Scratchpad', desc: 'Live preview, word count & export', prompt: 'Create a clean split-screen Markdown editor with live HTML preview and export.' },
+  { icon: '06', title: 'Retro Canvas Game', desc: 'Keyboard arcade game + score saving', prompt: 'Build an interactive HTML5 canvas arcade game with Web Audio sound effects and high score tracker.' }
 ];
 
 let currentHtml = DEFAULT_APP_HTML;
 let isPlaygroundGenerating = false;
-let playgroundGenerationMode = 'refine'; // "refine" | "fresh"
-let playgroundDeskTab = 'preview'; // "preview" | "split" | "code"
-let playgroundSplitRatio = '50-50'; // "50-50" | "70-30" | "30-70"
+let playgroundGenerationMode = 'refine';
+let playgroundDeskTab = 'studio';
+let playgroundMobileTab = 'builder';
 let playgroundVersion = 1;
 let playgroundHistory = [];
 
 function initBlueprints() {
-  const bpContainer = document.getElementById('blueprints-container');
-  if (!bpContainer || bpContainer.children.length > 0) return;
-
+  const c = document.getElementById('blueprints-container');
+  if (!c || c.children.length) return;
   BLUEPRINTS.forEach((b) => {
     const btn = document.createElement('button');
-    btn.className = 'border-2 border-[#111111] bg-[#EEEEE6] p-2.5 text-left font-mono hover:border-[#FFB800] transition-colors shadow-hard-sm group w-full';
-    btn.innerHTML = `
-      <div class="flex items-center gap-2">
-        <span class="text-base">${b.icon}</span>
-        <span class="font-bold text-xs group-hover:text-[#FFB800]">${b.title}</span>
-      </div>
-      <p class="text-[11px] text-[#6B6B63] mt-1 line-clamp-2 leading-relaxed">${b.desc}</p>
-    `;
+    btn.type = 'button';
+    btn.className = 'bp-card';
+    btn.innerHTML = `<div class="font-bold text-xs"><span class="bg-[#0B0C0D] text-[#FFB800] px-1 mr-1">${b.icon}</span> ${b.title}</div><div class="text-[11px] opacity-70 mt-1">${b.desc}</div>`;
     btn.onclick = () => {
       const inp = document.getElementById('prompt-input');
       if (inp) inp.value = b.prompt;
@@ -1646,349 +1738,206 @@ function initBlueprints() {
       updatePromptUIState();
       handlePlaygroundGenerate(b.prompt);
     };
-    bpContainer.appendChild(btn);
+    c.appendChild(btn);
   });
-}
-
-function setPaneRatio(pct) {
-  const clamped = Math.min(75, Math.max(20, pct));
-  const leftPane = document.getElementById('left-pane');
-  const slider = document.getElementById('workspace-ratio-slider');
-  const display = document.getElementById('ratio-display');
-
-  if (window.innerWidth >= 1024 && leftPane) {
-    leftPane.style.width = clamped + '%';
-    if (slider) slider.value = clamped;
-    if (display) display.innerText = `${clamped}% / ${100 - clamped}%`;
-    try {
-      localStorage.setItem('tungsten_playground_ratio', clamped);
-    } catch (_) {}
-  }
-}
-
-function handleSliderInput(val) {
-  setPaneRatio(parseInt(val, 10));
-}
-
-function initSplitterDrag() {
-  const splitter = document.getElementById('drag-splitter');
-  const workspaceContainer = document.getElementById('workspace-container');
-  if (!splitter || !workspaceContainer) return;
-
-  let isDragging = false;
-
-  splitter.addEventListener('mousedown', () => {
-    isDragging = true;
-    document.body.classList.add('resizing');
-    document.body.style.userSelect = 'none';
-    document.body.style.cursor = 'col-resize';
-  });
-
-  window.addEventListener('mousemove', (e) => {
-    if (!isDragging) return;
-    const rect = workspaceContainer.getBoundingClientRect();
-    const offset = e.clientX - rect.left;
-    const pct = (offset / rect.width) * 100;
-    setPaneRatio(Math.round(pct));
-  });
-
-  window.addEventListener('mouseup', () => {
-    if (isDragging) {
-      isDragging = false;
-      document.body.classList.remove('resizing');
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-    }
-  });
-
-  // Touch drag support for mobile / tablets
-  splitter.addEventListener('touchstart', () => {
-    isDragging = true;
-    document.body.classList.add('resizing');
-  }, { passive: true });
-
-  window.addEventListener('touchmove', (e) => {
-    if (!isDragging || !e.touches[0]) return;
-    const rect = workspaceContainer.getBoundingClientRect();
-    const offset = e.touches[0].clientX - rect.left;
-    const pct = (offset / rect.width) * 100;
-    setPaneRatio(Math.round(pct));
-  }, { passive: true });
-
-  window.addEventListener('touchend', () => {
-    if (isDragging) {
-      isDragging = false;
-      document.body.classList.remove('resizing');
-    }
-  });
-}
-
-function renderIframe(htmlCode) {
-  const iframe = document.getElementById('preview-iframe');
-  if (!iframe) return;
-  iframe.srcdoc = htmlCode;
-
-  const codeDisplay = document.getElementById('code-display');
-  if (codeDisplay) codeDisplay.innerText = htmlCode;
-
-  const codeLengthDisplay = document.getElementById('code-length-display');
-  if (codeLengthDisplay) codeLengthDisplay.innerText = new TextEncoder().encode(htmlCode).length + ' bytes';
-}
-
-let playgroundMobileTab = 'builder';
-
-function setMobilePlaygroundTab(tab) {
-  playgroundMobileTab = tab;
-  playMechanicalClick(550);
-
-  const leftPane = document.getElementById('left-pane');
-  const rightPane = document.getElementById('right-pane');
-  const previewWrap = document.getElementById('preview-wrapper');
-  const codeWrap = document.getElementById('code-wrapper');
-
-  ['mob-tab-builder', 'mob-tab-preview', 'mob-tab-code'].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.classList.remove('bg-[#FFB800]');
-      el.classList.add('bg-[#EEEEE6]');
-    }
-  });
-
-  const activeBtn = document.getElementById(`mob-tab-${tab}`);
-  if (activeBtn) {
-    activeBtn.classList.add('bg-[#FFB800]');
-    activeBtn.classList.remove('bg-[#EEEEE6]');
-  }
-
-  if (window.innerWidth < 1024) {
-    if (tab === 'builder') {
-      if (leftPane) leftPane.classList.remove('hidden');
-      if (rightPane) rightPane.classList.add('hidden');
-    } else if (tab === 'preview') {
-      if (leftPane) leftPane.classList.add('hidden');
-      if (rightPane) rightPane.classList.remove('hidden');
-      if (previewWrap) { previewWrap.classList.remove('hidden'); previewWrap.style.width = '100%'; }
-      if (codeWrap) codeWrap.classList.add('hidden');
-    } else if (tab === 'code') {
-      if (leftPane) leftPane.classList.add('hidden');
-      if (rightPane) rightPane.classList.remove('hidden');
-      if (previewWrap) previewWrap.classList.add('hidden');
-      if (codeWrap) { codeWrap.classList.remove('hidden'); codeWrap.style.width = '100%'; }
-    }
-  }
-}
-
-window.addEventListener('resize', () => {
-  if (window.innerWidth >= 1024) {
-    const leftPane = document.getElementById('left-pane');
-    const rightPane = document.getElementById('right-pane');
-    if (leftPane) leftPane.classList.remove('hidden');
-    if (rightPane) rightPane.classList.remove('hidden');
-  } else {
-    setMobilePlaygroundTab(playgroundMobileTab);
-  }
-});
-
-function setDeskTab(tab) {
-  playgroundDeskTab = tab;
-  playMechanicalClick(600);
-
-  const previewWrap = document.getElementById('preview-wrapper');
-  const codeWrap = document.getElementById('code-wrapper');
-  const splitControls = document.getElementById('split-ratio-controls');
-  const rightPane = document.getElementById('right-pane');
-
-  ['btn-tab-preview', 'btn-tab-split', 'btn-tab-code'].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.classList.remove('bg-[#FFB800]', 'text-[#111111]');
-  });
-
-  const activeBtn = document.getElementById(`btn-tab-${tab}`);
-  if (activeBtn) activeBtn.classList.add('bg-[#FFB800]', 'text-[#111111]');
-
-  if (tab === 'preview') {
-    if (previewWrap) { previewWrap.classList.remove('hidden'); previewWrap.style.width = '100%'; }
-    if (codeWrap) codeWrap.classList.add('hidden');
-    if (splitControls) splitControls.classList.add('hidden');
-    if (rightPane) rightPane.classList.remove('flex-row');
-  } else if (tab === 'code') {
-    if (previewWrap) previewWrap.classList.add('hidden');
-    if (codeWrap) { codeWrap.classList.remove('hidden'); codeWrap.style.width = '100%'; }
-    if (splitControls) splitControls.classList.add('hidden');
-    if (rightPane) rightPane.classList.remove('flex-row');
-  } else if (tab === 'split') {
-    if (previewWrap) previewWrap.classList.remove('hidden');
-    if (codeWrap) codeWrap.classList.remove('hidden');
-    if (splitControls) splitControls.classList.remove('hidden');
-    if (rightPane) rightPane.classList.add('flex-row');
-    applySplitRatio(playgroundSplitRatio);
-  }
-}
-
-function applySplitRatio(ratio) {
-  playgroundSplitRatio = ratio;
-  const previewWrap = document.getElementById('preview-wrapper');
-  const codeWrap = document.getElementById('code-wrapper');
-
-  ['split-btn-50-50', 'split-btn-70-30', 'split-btn-30-70'].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.classList.remove('bg-[#FFB800]', 'text-[#111111]');
-  });
-  const activeBtn = document.getElementById(`split-btn-${ratio}`);
-  if (activeBtn) activeBtn.classList.add('bg-[#FFB800]', 'text-[#111111]');
-
-  if (window.innerWidth >= 768 && previewWrap && codeWrap) {
-    if (ratio === '50-50') {
-      previewWrap.style.width = '50%';
-      codeWrap.style.width = '50%';
-    } else if (ratio === '70-30') {
-      previewWrap.style.width = '70%';
-      codeWrap.style.width = '30%';
-    } else if (ratio === '30-70') {
-      previewWrap.style.width = '30%';
-      codeWrap.style.width = '70%';
-    }
-  }
 }
 
 function setPlaygroundMode(mode) {
   playgroundGenerationMode = mode;
-  playMechanicalClick(500);
-
-  const btnRefine = document.getElementById('mode-btn-refine');
-  const btnFresh = document.getElementById('mode-btn-fresh');
-  const label = document.getElementById('mode-status-label');
-
-  if (mode === 'refine') {
-    if (btnRefine) { btnRefine.classList.add('bg-[#FFB800]', 'text-[#111111]'); btnRefine.classList.remove('bg-[#EEEEE6]'); }
-    if (btnFresh) { btnFresh.classList.remove('bg-[#FFB800]', 'text-[#111111]'); btnFresh.classList.add('bg-[#EEEEE6]'); }
-    if (label) label.innerText = 'MODE: ITERATING ON ACTIVE APP';
-  } else {
-    if (btnFresh) { btnFresh.classList.add('bg-[#FFB800]', 'text-[#111111]'); btnFresh.classList.remove('bg-[#EEEEE6]'); }
-    if (btnRefine) { btnRefine.classList.remove('bg-[#FFB800]', 'text-[#111111]'); btnRefine.classList.add('bg-[#EEEEE6]'); }
-    if (label) label.innerText = 'MODE: STARTING FROM FRESH CANV';
-  }
+  playMechanicalClick(520);
+  document.getElementById('mode-btn-refine')?.classList.toggle('active', mode === 'refine');
+  document.getElementById('mode-btn-fresh')?.classList.toggle('active', mode === 'fresh');
 }
 
 function updatePromptUIState() {
   const inp = document.getElementById('prompt-input');
-  const count = document.getElementById('char-count');
-  if (inp && count) count.innerText = `${inp.value.length}/4000`;
+  const cnt = document.getElementById('char-count');
+  if (inp && cnt) cnt.textContent = `${inp.value.length} / 4000`;
 }
 
-function insertModifier(tag) {
-  const inp = document.getElementById('prompt-input');
-  if (!inp) return;
-  inp.value = inp.value ? `${inp.value.trim()} ${tag}` : tag;
-  inp.focus();
-  updatePromptUIState();
+function setDeskTab(tab) {
+  playgroundDeskTab = tab;
   playMechanicalClick(600);
+  ['studio', 'preview', 'code'].forEach((t) => {
+    document.getElementById(`btn-tab-${t}`)?.classList.toggle('active', t === tab);
+  });
+
+  const left = document.getElementById('left-pane');
+  const split = document.getElementById('drag-splitter');
+  const prev = document.getElementById('preview-wrapper');
+  const code = document.getElementById('code-wrapper');
+
+  if (tab === 'studio') {
+    left?.classList.remove('hidden');
+    split?.classList.remove('hidden');
+    prev?.classList.remove('hidden');
+    code?.classList.add('hidden');
+  } else if (tab === 'preview') {
+    left?.classList.add('hidden');
+    split?.classList.add('hidden');
+    prev?.classList.remove('hidden');
+    code?.classList.add('hidden');
+  } else if (tab === 'code') {
+    left?.classList.add('hidden');
+    split?.classList.add('hidden');
+    prev?.classList.add('hidden');
+    code?.classList.remove('hidden');
+  }
+}
+
+function setMobilePlaygroundTab(tab) {
+  playgroundMobileTab = tab;
+  playMechanicalClick(560);
+  ['builder', 'preview', 'code'].forEach((t) => {
+    document.getElementById(`mob-tab-${t}`)?.classList.toggle('active', t === tab);
+  });
+  if (window.innerWidth >= 1024) return;
+
+  const left = document.getElementById('left-pane');
+  const right = document.getElementById('right-pane');
+  const prev = document.getElementById('preview-wrapper');
+  const code = document.getElementById('code-wrapper');
+
+  if (tab === 'builder') {
+    left?.classList.remove('hidden');
+    right?.classList.add('hidden');
+  } else if (tab === 'preview') {
+    left?.classList.add('hidden');
+    right?.classList.remove('hidden');
+    prev?.classList.remove('hidden');
+    code?.classList.add('hidden');
+  } else {
+    left?.classList.add('hidden');
+    right?.classList.remove('hidden');
+    prev?.classList.add('hidden');
+    code?.classList.remove('hidden');
+  }
 }
 
 function toggleFocusMode() {
-  document.body.classList.toggle('canvas-focus-mode');
-  const btn = document.getElementById('focus-mode-btn');
-  const isFocus = document.body.classList.contains('canvas-focus-mode');
-  if (btn) btn.innerHTML = isFocus ? '<span>✕</span><span class="hidden sm:inline">EXIT FOCUS</span>' : '<span>⛶</span><span class="hidden sm:inline">FOCUS</span>';
-  playMechanicalClick(isFocus ? 800 : 500);
-}
-
-function setLiveDockState(state) {
-  const dock = document.getElementById('live-prompt-dock');
-  const pill = document.getElementById('live-dock-minimized-pill');
-  if (state === 'minimized') {
-    if (dock) dock.classList.add('hidden');
-    if (pill) pill.classList.remove('hidden');
-  } else {
-    if (dock) dock.classList.remove('hidden');
-    if (pill) pill.classList.add('hidden');
-    const input = document.getElementById('live-prompt-input');
-    if (input) input.focus();
-  }
-}
-
-function handleLiveDockSubmit(e) {
-  e.preventDefault();
-  const input = document.getElementById('live-prompt-input');
-  if (!input) return;
-  const prompt = input.value.trim();
-  if (!prompt) return;
-
-  input.value = '';
-  setPlaygroundMode('refine');
-  handlePlaygroundGenerate(prompt);
+  const on = document.body.classList.toggle('canvas-focus-mode');
+  playMechanicalClick(on ? 800 : 500);
 }
 
 function switchLeftTab(tab) {
-  const btnBp = document.getElementById('left-tab-blueprints');
-  const btnRev = document.getElementById('left-tab-revisions');
-  const bpPane = document.getElementById('blueprints-pane');
-  const revPane = document.getElementById('revisions-pane');
-
-  if (tab === 'blueprints') {
-    if (btnBp) { btnBp.classList.add('border-b-2', 'border-[#FFB800]', 'text-[#111111]'); btnBp.classList.remove('text-[#6B6B63]'); }
-    if (btnRev) { btnRev.classList.remove('border-b-2', 'border-[#FFB800]', 'text-[#111111]'); btnRev.classList.add('text-[#6B6B63]'); }
-    if (bpPane) bpPane.classList.remove('hidden');
-    if (revPane) revPane.classList.add('hidden');
-  } else {
-    if (btnRev) { btnRev.classList.add('border-b-2', 'border-[#FFB800]', 'text-[#111111]'); btnRev.classList.remove('text-[#6B6B63]'); }
-    if (btnBp) { btnBp.classList.remove('border-b-2', 'border-[#FFB800]', 'text-[#111111]'); btnBp.classList.add('text-[#6B6B63]'); }
-    if (revPane) revPane.classList.remove('hidden');
-    if (bpPane) bpPane.classList.add('hidden');
-  }
+  document.getElementById('left-tab-blueprints')?.classList.toggle('active', tab === 'blueprints');
+  document.getElementById('left-tab-revisions')?.classList.toggle('active', tab === 'revisions');
+  document.getElementById('blueprints-pane')?.classList.toggle('hidden', tab !== 'blueprints');
+  document.getElementById('revisions-pane')?.classList.toggle('hidden', tab !== 'revisions');
 }
 
-function addRevisionEntry(ver, prompt, html, mode) {
-  const rev = {
-    version: ver,
-    prompt: prompt,
-    html: html,
-    mode: mode,
-    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+function initSplitterDrag() {
+  const splitter = document.getElementById('drag-splitter');
+  const ws = document.getElementById('workspace-container');
+  const leftPane = document.getElementById('left-pane');
+  if (!splitter || !ws || !leftPane) return;
+
+  let dragging = false;
+  const apply = (clientX) => {
+    if (window.innerWidth < 1024) return;
+    const rect = ws.getBoundingClientRect();
+    const pct = Math.min(72, Math.max(22, ((clientX - rect.left) / rect.width) * 100));
+    leftPane.style.width = `${pct.toFixed(1)}%`;
   };
-  playgroundHistory.unshift(rev);
-  renderRevisionsList();
-}
 
-function renderRevisionsList() {
-  const container = document.getElementById('revisions-container');
-  const countBadge = document.getElementById('revision-count-badge');
-  if (countBadge) countBadge.innerText = `(${playgroundHistory.length})`;
-  if (!container) return;
-
-  if (playgroundHistory.length === 0) {
-    container.innerHTML = '<div class="text-[11px] text-[#6B6B63] italic p-3 text-center border-2 border-dashed border-[#111111]">No revisions generated yet.</div>';
-    return;
-  }
-
-  container.innerHTML = '';
-  playgroundHistory.forEach((r, idx) => {
-    const card = document.createElement('div');
-    card.className = 'border-2 border-[#111111] bg-[#EEEEE6] p-2.5 font-mono shadow-hard-sm space-y-1.5';
-    card.innerHTML = `
-      <div class="flex items-center justify-between text-[10px] font-bold border-b border-[#D8D8CF] pb-1">
-        <span class="text-[#FFB800] bg-[#111111] px-1.5 py-0.2">v${r.version}</span>
-        <span class="text-[#6B6B63]">${r.timestamp} • ${r.mode.toUpperCase()}</span>
-      </div>
-      <p class="text-xs font-medium text-[#111111] line-clamp-2">${escapeHtml(r.prompt)}</p>
-      <div class="flex items-center justify-end gap-1.5 pt-1">
-        <button onclick="editRevisionPrompt(${idx})" class="text-[10px] border border-[#111111] bg-white px-2 py-0.5 hover:bg-[#FFB800] font-bold">✏️ EDIT</button>
-        <button onclick="restoreRevisionSnapshot(${idx})" class="text-[10px] border border-[#111111] bg-[#111111] text-[#FFB800] px-2 py-0.5 hover:bg-[#FFB800] hover:text-[#111111] font-bold">↺ RESTORE</button>
-      </div>
-    `;
-    container.appendChild(card);
+  splitter.addEventListener('mousedown', () => {
+    dragging = true;
+    document.body.classList.add('resizing');
+  });
+  window.addEventListener('mousemove', (e) => dragging && apply(e.clientX));
+  window.addEventListener('mouseup', () => {
+    if (dragging) { dragging = false; document.body.classList.remove('resizing'); }
   });
 }
 
-function editRevisionPrompt(idx) {
-  const r = playgroundHistory[idx];
-  if (!r) return;
+function renderIframe(html) {
+  const iframe = document.getElementById('preview-iframe');
+  if (iframe) iframe.srcdoc = html;
+  const code = document.getElementById('code-display');
+  if (code) code.textContent = html;
+  const len = document.getElementById('code-length-display');
+  if (len) len.textContent = `${new TextEncoder().encode(html).length} bytes`;
+}
+
+async function handlePlaygroundGenerate(explicitPrompt = null) {
+  if (isPlaygroundGenerating) return;
   const inp = document.getElementById('prompt-input');
-  if (inp) {
-    inp.value = r.prompt;
-    inp.focus();
-    updatePromptUIState();
+  const prompt = (explicitPrompt || inp?.value || '').trim();
+  if (!prompt) {
+    showToast('Describe what app to build first');
+    return;
   }
+
+  isPlaygroundGenerating = true;
+  const btn = document.getElementById('generate-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '⚙ BUILDING APP...'; }
+
+  if (window.innerWidth < 1024) setMobilePlaygroundTab('preview');
+
+  let accumulated = '';
+  const isRefine = playgroundGenerationMode === 'refine' && currentHtml;
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
+
+    const res = await fetch(PLAYGROUND_API, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ prompt, existingHtml: isRefine ? currentHtml : null, freeTestPass: true })
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `Build failed (${res.status})`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      accumulated += decoder.decode(value, { stream: true });
+      if (accumulated.includes('<!DOCTYPE') || accumulated.includes('<html')) {
+        renderIframe(accumulated);
+      }
+    }
+
+    if (accumulated.trim()) {
+      currentHtml = accumulated;
+      renderIframe(currentHtml);
+      playgroundVersion++;
+      playgroundHistory.unshift({ version: playgroundVersion, prompt, html: currentHtml, mode: playgroundGenerationMode });
+      renderRevisionsList();
+      showToast(`App v${playgroundVersion} built cleanly`);
+    }
+  } catch (err) {
+    showToast(err?.message || 'App build failed');
+  } finally {
+    isPlaygroundGenerating = false;
+    if (btn) { btn.disabled = false; btn.textContent = '⚡ BUILD APP'; }
+  }
+}
+
+function renderRevisionsList() {
+  const c = document.getElementById('revisions-container');
+  const b = document.getElementById('revision-count-badge');
+  if (b) b.textContent = `(${playgroundHistory.length})`;
+  if (!c) return;
+  if (!playgroundHistory.length) {
+    c.innerHTML = '<div class="empty-box">No builds generated yet.</div>';
+    return;
+  }
+  c.innerHTML = playgroundHistory
+    .map(
+      (r, idx) =>
+        `<div class="bp-card space-y-1.5">
+          <div class="flex justify-between text-[10px] font-bold"><span>v${r.version}</span><span>${r.mode.toUpperCase()}</span></div>
+          <div class="text-xs truncate">${escapeHtml(r.prompt)}</div>
+          <button type="button" onclick="restoreRevisionSnapshot(${idx})" class="subbar-btn subbar-btn--accent text-[10px]">↺ RESTORE</button>
+        </div>`
+    )
+    .join('');
 }
 
 function restoreRevisionSnapshot(idx) {
@@ -1996,161 +1945,75 @@ function restoreRevisionSnapshot(idx) {
   if (!r) return;
   currentHtml = r.html;
   renderIframe(currentHtml);
-  playMechanicalClick(750);
-}
-
-async function handlePlaygroundGenerate(explicitPrompt = null) {
-  if (isPlaygroundGenerating) return;
-
-  const promptInput = document.getElementById('prompt-input');
-  const prompt = (explicitPrompt || (promptInput ? promptInput.value : '')).trim();
-
-  if (!prompt) {
-    alert('Please enter a description or select a blueprint.');
-    return;
-  }
-
-  isPlaygroundGenerating = true;
-  togglePlaygroundGeneratingUI(true);
-
-  if (window.innerWidth < 1024) {
-    setMobilePlaygroundTab('preview');
-  }
-
-  let accumulatedHtml = '';
-  const isRefine = playgroundGenerationMode === 'refine' && currentHtml;
-
-  try {
-    const payload = {
-      prompt: prompt,
-      existingHtml: isRefine ? currentHtml : null,
-      freeTestPass: true
-    };
-
-    const headers = {
-      'Content-Type': 'application/json'
-    };
-    if (currentAuthSession && currentAuthSession.access_token) {
-      headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
-    }
-
-    const res = await fetch(PLAYGROUND_API, {
-      method: 'POST',
-      headers: headers,
-      body: JSON.stringify(payload)
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Generation failed (${res.status})`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      const chunk = decoder.decode(value, { stream: true });
-      accumulatedHtml += chunk;
-
-      if (accumulatedHtml.includes('<!DOCTYPE') || accumulatedHtml.includes('<html')) {
-        renderIframe(accumulatedHtml);
-      }
-    }
-
-    if (accumulatedHtml.trim()) {
-      currentHtml = accumulatedHtml;
-      renderIframe(currentHtml);
-      playgroundVersion++;
-      addRevisionEntry(playgroundVersion, prompt, currentHtml, playgroundGenerationMode);
-    }
-  } catch (err) {
-    alert(`Playground synthesis error: ${err.message || String(err)}`);
-  } finally {
-    isPlaygroundGenerating = false;
-    togglePlaygroundGeneratingUI(false);
-  }
-}
-
-function togglePlaygroundGeneratingUI(generating) {
-  const btn = document.getElementById('generate-btn');
-  const liveBtn = document.getElementById('live-dock-submit-btn');
-  if (btn) {
-    btn.disabled = generating;
-    btn.innerHTML = generating
-      ? '<span class="inline-block animate-spin mr-2">⚙</span>SYNTHESIZING...'
-      : '<span>⚡</span><span>GENERATE APP</span>';
-  }
-  if (liveBtn) {
-    liveBtn.disabled = generating;
-    liveBtn.innerText = generating ? 'UPDATING...' : 'UPDATE ↵';
-  }
+  showToast(`Restored v${r.version}`);
 }
 
 function copyPlaygroundHtml() {
   if (!currentHtml) return;
-  navigator.clipboard.writeText(currentHtml).then(() => {
-    const btn = document.getElementById('copy-html-btn');
-    if (btn) {
-      const orig = btn.innerHTML;
-      btn.innerHTML = '<span>✓</span><span>COPIED!</span>';
-      btn.classList.add('bg-[#FFB800]');
-      setTimeout(() => {
-        btn.innerHTML = orig;
-        btn.classList.remove('bg-[#FFB800]');
-      }, 2000);
-    }
-  });
+  navigator.clipboard.writeText(currentHtml).then(() => showToast('HTML copied to clipboard'));
 }
 
 function exportPlaygroundHtml() {
   if (!currentHtml) return;
-  const blob = new Blob([currentHtml], { type: 'text/html;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `tungsten-app-${Date.now()}.html`;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadFile(`tungston-app-${Date.now()}.html`, currentHtml, 'text/html;charset=utf-8;');
+  showToast('Exported standalone HTML5 file');
 }
 
-// Global Keyboard Shortcut: '/' to focus live dock prompt
+// ============================================================
+// 11. EVENT LISTENERS & BOOTSTRAP
+// ============================================================
+window.addEventListener('click', (e) => {
+  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && e.target === el) el.classList.remove('open');
+  });
+});
+
 window.addEventListener('keydown', (e) => {
-  if (e.key === '/' && currentView === 'playground') {
-    const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
-    if (activeTag !== 'input' && activeTag !== 'textarea') {
-      e.preventDefault();
-      setLiveDockState('expanded');
-    }
+  if (e.key === 'Escape') {
+    if (document.body.classList.contains('canvas-focus-mode')) toggleFocusMode();
+    ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal'].forEach((id) => {
+      document.getElementById(id)?.classList.remove('open');
+    });
   }
 });
 
-// ============================================================
-// 6. INITIALIZATION & BOOTSTRAP
-// ============================================================
+window.addEventListener('resize', () => {
+  if (window.innerWidth >= 1024) {
+    setDeskTab(playgroundDeskTab);
+  } else {
+    setMobilePlaygroundTab(playgroundMobileTab);
+  }
+});
+
+const chatInputEl = document.getElementById('chat-input');
+if (chatInputEl) {
+  chatInputEl.addEventListener('input', function () {
+    this.style.height = 'auto';
+    this.style.height = Math.min(this.scrollHeight, 160) + 'px';
+  });
+  chatInputEl.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleChatSubmit();
+    }
+  });
+}
+
 window.addEventListener('DOMContentLoaded', () => {
+  updateThemeIcon();
   initSupabaseAuth();
   initBlueprints();
   initSplitterDrag();
 
-  // Load saved ratio
-  try {
-    const saved = localStorage.getItem('tungsten_playground_ratio');
-    if (saved) setPaneRatio(parseInt(saved, 10));
-  } catch (_) {}
-
-  // Render initial chat, threads & playground
+  setChatModel(currentChatModel);
+  updateWebSearchUI();
   renderThreadsList();
   updateSidebarBadge();
   updateActiveProjectBadge();
   updateByokStatusBadge();
   updateContextGauge();
-
   renderChatUI();
   renderIframe(currentHtml);
-
-  // Mount route
   initInitialRoute();
 });
