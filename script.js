@@ -741,11 +741,25 @@ function purgeAllChats() {
 // ============================================================
 // 6. ATTACHMENTS IN COMPOSER (Files & Images)
 // ============================================================
+const MAX_COMPOSER_FILES = 5;
+
 async function handleComposerFileAttach(inputEl) {
   const files = inputEl.files;
   if (!files || !files.length) return;
 
-  for (const file of Array.from(files).slice(0, 5)) {
+  const remaining = MAX_COMPOSER_FILES - stagedAttachments.length;
+  if (remaining <= 0) {
+    showToast(`Maximum of ${MAX_COMPOSER_FILES} attachments per prompt.`);
+    inputEl.value = '';
+    return;
+  }
+
+  const batch = Array.from(files);
+  if (batch.length > remaining) {
+    showToast(`Only ${remaining} more file(s) allowed (max ${MAX_COMPOSER_FILES} per prompt).`);
+  }
+
+  for (const file of batch.slice(0, remaining)) {
     const isText = file.type.startsWith('text/') || /\.(md|txt|json|csv|js|ts|tsx|py|html|css)$/i.test(file.name);
     if (isText) {
       if (file.size > 48 * 1024) {
@@ -1338,6 +1352,10 @@ function updateActiveProjectBadge() {
   lbl.style.color = active ? 'var(--filament)' : '';
 }
 
+const MAX_FILES_PER_PROJECT = 5;
+const MAX_PROJECT_FILE_BYTES = 48 * 1024;
+const MAX_TOTAL_PROJECT_BYTES = 64 * 1024;
+
 function renderProjectsModal() {
   const countEl = document.getElementById('modal-proj-count');
   const activeNameEl = document.getElementById('modal-active-proj-name');
@@ -1347,7 +1365,7 @@ function renderProjectsModal() {
   if (countEl) countEl.textContent = String(projects.length);
   const activeProj = projects.find((p) => p.id === activeProjectId);
   if (activeNameEl) {
-    activeNameEl.textContent = activeProj ? `${activeProj.name.toUpperCase()} (${activeProj.files.length} FILES)` : 'NONE (GENERAL MODE)';
+    activeNameEl.textContent = activeProj ? `${activeProj.name.toUpperCase()} (${activeProj.files.length}/${MAX_FILES_PER_PROJECT} FILES)` : 'NONE (GENERAL MODE)';
   }
   if (detachBtn) detachBtn.style.display = activeProj ? 'inline-block' : 'none';
   if (!list) return;
@@ -1360,6 +1378,8 @@ function renderProjectsModal() {
   list.innerHTML = '';
   projects.forEach((proj) => {
     const isAct = proj.id === activeProjectId;
+    const atLimit = proj.files.length >= MAX_FILES_PER_PROJECT;
+    const totalKb = (proj.files.reduce((s, f) => s + (f.sizeBytes || 0), 0) / 1024).toFixed(1);
     const card = document.createElement('div');
     card.className = 'member-card space-y-2';
     const filesHtml = proj.files.length
@@ -1368,15 +1388,18 @@ function renderProjectsModal() {
             (f, idx) =>
               `<div class="flex items-center justify-between border border-current/20 px-2 py-1 text-[11px]">
                 <span class="truncate mr-2 font-bold">${escapeHtml(f.name)} (${(f.sizeBytes / 1024).toFixed(1)}KB)</span>
-                <button type="button" onclick="removeProjectFile('${proj.id}', ${idx})" class="text-[#FF3B30] font-black">✕</button>
+                <button type="button" onclick="removeProjectFile('${proj.id}', ${idx})" class="text-[#FF3B30] font-black" title="Remove file">✕</button>
               </div>`
           )
           .join('')
-      : '<div class="text-[11px] opacity-65">No files attached.</div>';
+      : '<div class="text-[11px] opacity-65">No files attached (.md, .txt — max 5 files, 64KB total).</div>';
 
     card.innerHTML = `
       <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-current/15">
-        <span class="font-black text-xs">${escapeHtml(proj.name)}</span>
+        <div>
+          <span class="font-black text-xs">${escapeHtml(proj.name)}</span>
+          <span class="text-[10px] opacity-65 ml-1.5">(${proj.files.length}/${MAX_FILES_PER_PROJECT} · ${totalKb}/64KB)</span>
+        </div>
         <div class="flex gap-1.5">
           <button type="button" onclick="selectProject('${proj.id}')" class="subbar-btn ${isAct ? 'subbar-btn--accent' : ''}">${isAct ? '✓ ACTIVE' : 'ENGAGE'}</button>
           <button type="button" onclick="deleteProject('${proj.id}')" class="btn-danger-outline px-2">🗑</button>
@@ -1384,9 +1407,9 @@ function renderProjectsModal() {
       </div>
       <div class="space-y-1">${filesHtml}</div>
       <div class="flex gap-1.5 pt-1">
-        <input type="file" id="proj-upload-${proj.id}" accept=".md,.txt,.json,.js,.ts,.py" multiple class="hidden" onchange="handleProjectFileUpload('${proj.id}', this)" />
-        <button type="button" onclick="document.getElementById('proj-upload-${proj.id}').click()" class="subbar-btn">+ FILE</button>
-        <button type="button" onclick="openInlineSnippet('${proj.id}')" class="subbar-btn">+ PASTE TEXT</button>
+        <input type="file" id="proj-upload-${proj.id}" accept=".md,.txt,.json,.csv,.js,.ts,.py,text/markdown,text/plain" multiple class="hidden" onchange="handleProjectFileUpload('${proj.id}', this)" />
+        <button type="button" onclick="document.getElementById('proj-upload-${proj.id}').click()" class="subbar-btn" ${atLimit ? 'disabled style="opacity:0.45;cursor:not-allowed;" title="Max 5 files reached"' : ''}>+ UPLOAD .MD/.TXT</button>
+        <button type="button" onclick="openInlineSnippet('${proj.id}')" class="subbar-btn" ${atLimit ? 'disabled style="opacity:0.45;cursor:not-allowed;" title="Max 5 files reached"' : ''}>+ PASTE TEXT</button>
       </div>
     `;
     list.appendChild(card);
@@ -1426,13 +1449,34 @@ function deleteProject(id) {
 function handleProjectFileUpload(projId, inputEl) {
   const proj = projects.find((p) => p.id === projId);
   if (!proj || !inputEl.files?.length) return;
-  Array.from(inputEl.files).forEach((file) => {
-    if (file.size > 48 * 1024) {
+
+  const incoming = Array.from(inputEl.files);
+  if (proj.files.length + incoming.length > MAX_FILES_PER_PROJECT) {
+    showToast(`Maximum of ${MAX_FILES_PER_PROJECT} files allowed per project.`);
+    inputEl.value = '';
+    return;
+  }
+
+  let runningBytes = proj.files.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
+
+  incoming.forEach((file) => {
+    const isText = file.type.startsWith('text/') || /\.(md|txt|json|csv|js|ts|py)$/i.test(file.name);
+    if (!isText) {
+      showToast(`Unsupported file: ${file.name} (use .md or .txt)`);
+      return;
+    }
+    if (file.size > MAX_PROJECT_FILE_BYTES) {
       showToast(`${file.name} exceeds 48KB limit`);
       return;
     }
+    if (runningBytes + file.size > MAX_TOTAL_PROJECT_BYTES) {
+      showToast(`Adding ${file.name} exceeds 64KB total project cap`);
+      return;
+    }
+    runningBytes += file.size;
     const reader = new FileReader();
     reader.onload = (e) => {
+      if (proj.files.length >= MAX_FILES_PER_PROJECT) return;
       proj.files.push({ name: file.name, content: String(e.target?.result || ''), sizeBytes: file.size });
       saveProjects();
       showToast(`Attached: ${file.name}`);
@@ -1466,8 +1510,18 @@ function saveInlineSnippet() {
     showToast('Enter both title and content');
     return;
   }
+  if (proj.files.length >= MAX_FILES_PER_PROJECT) {
+    showToast(`Maximum of ${MAX_FILES_PER_PROJECT} files allowed per project.`);
+    return;
+  }
+  const sizeBytes = new TextEncoder().encode(content).length;
+  const existingBytes = proj.files.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
+  if (sizeBytes > MAX_PROJECT_FILE_BYTES || existingBytes + sizeBytes > MAX_TOTAL_PROJECT_BYTES) {
+    showToast('Snippet exceeds 48KB file or 64KB project cap');
+    return;
+  }
   const cleanTitle = title.endsWith('.md') || title.endsWith('.txt') ? title : `${title}.md`;
-  proj.files.push({ name: cleanTitle, content, sizeBytes: new TextEncoder().encode(content).length });
+  proj.files.push({ name: cleanTitle, content, sizeBytes });
   document.getElementById('snippet-title-input').value = '';
   document.getElementById('snippet-content-input').value = '';
   closeInlineSnippet();
