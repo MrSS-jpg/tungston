@@ -2,7 +2,7 @@ import { CORS_HEADERS, streamCompletion, verifySupabaseUser } from '../_lib/pool
 
 export const config = { runtime: 'edge' };
 
-const PLAYGROUND_SYSTEM_PROMPT = `You are Tungsten Playground, an elite UI/UX engineer that builds complete, production-grade, self-contained single-file HTML applications according to the user's specifications.
+const PLAYGROUND_SYSTEM_PROMPT = `You are Tungston Playground, an elite UI/UX engineer that builds complete, production-grade, self-contained single-file HTML applications according to the user's specifications.
 
 CRITICAL OUTPUT SPECIFICATIONS:
 1. PURE CODE ONLY: Output ONLY the complete, working HTML5 document starting strictly with <!DOCTYPE html> and ending with </html>.

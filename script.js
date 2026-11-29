@@ -105,9 +105,9 @@ function switchView(viewId, skipShutter = false) {
   const shutter = document.getElementById('matrix-shutter');
   const shutterText = document.getElementById('shutter-text');
   const labels = {
-    dashboard: 'MOUNTING FOUNDRY HOME...',
+    dashboard: 'MOUNTING HOME...',
     ai: 'MOUNTING TUNGSTON AI...',
-    playground: 'MOUNTING APP STUDIO...'
+    playground: 'MOUNTING PLAYGROUND...'
   };
 
   if (!shutter) {
@@ -577,9 +577,8 @@ function setChatModel(modelId) {
   currentChatModel = modelId;
   playMechanicalClick(720);
   try { localStorage.setItem(MODEL_KEY, modelId); } catch (_) {}
-  document.querySelectorAll('.model-opt').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.model === modelId);
-  });
+  const sel = document.getElementById('chat-model-select');
+  if (sel && sel.value !== modelId) sel.value = modelId;
 }
 
 function cycleWebSearchMode() {
@@ -600,7 +599,7 @@ function updateWebSearchUI() {
   const btn = document.getElementById('btn-web-search');
   const lbl = document.getElementById('web-search-label');
   if (btn) btn.classList.toggle('active', webSearchMode !== 'off');
-  if (lbl) lbl.textContent = webSearchMode.toUpperCase();
+  if (lbl) lbl.textContent = `SEARCH: ${webSearchMode.toUpperCase()}`;
 }
 
 function toggleImageComposerMode() {
@@ -1046,6 +1045,27 @@ function sendPromptSuggestion(text) {
   }
 }
 
+function handleHomeChatSubmit(e) {
+  if (e) e.preventDefault();
+  const homeInp = document.getElementById('home-chat-input');
+  const text = (homeInp?.value || '').trim();
+  if (!text) {
+    switchView('ai');
+    return;
+  }
+  homeInp.value = '';
+  launchHomePreset(text);
+}
+
+function launchHomePreset(text) {
+  applyViewChange('ai');
+  const chatInp = document.getElementById('chat-input');
+  if (chatInp) {
+    chatInp.value = text;
+    handleChatSubmit();
+  }
+}
+
 async function handleChatSubmit(e) {
   if (e) e.preventDefault();
   if (isChatStreaming) return;
@@ -1346,10 +1366,10 @@ function closeProjectsModal() {
 
 function updateActiveProjectBadge() {
   const lbl = document.getElementById('active-project-label');
+  const btn = document.getElementById('btn-project-context');
   const active = projects.find((p) => p.id === activeProjectId);
-  if (!lbl) return;
-  lbl.textContent = active ? active.name.toUpperCase().slice(0, 10) : 'PROJECT';
-  lbl.style.color = active ? 'var(--filament)' : '';
+  if (lbl) lbl.textContent = active ? active.name.toUpperCase().slice(0, 10) : 'PROJECT';
+  if (btn) btn.classList.toggle('active', Boolean(active));
 }
 
 const MAX_FILES_PER_PROJECT = 5;
@@ -1606,13 +1626,13 @@ function updateByokStatusBadge() {
   const hasTav = Boolean(localStorage.getItem(BYOK_TAVILY_KEY));
 
   if (badge) {
-    badge.textContent = hasLlm ? 'BYOK ON' : 'TOOLS';
+    badge.textContent = hasLlm ? 'BYOK ON' : 'SETTINGS';
     badge.style.color = hasLlm ? 'var(--filament)' : '';
   }
   if (meta) {
     meta.textContent = hasLlm
       ? `BYOK ACTIVE${hasTav ? ' + PERSONAL TAVILY' : ''}`
-      : 'GROQ POOL + TAVILY WEB SEARCH READY';
+      : 'LIVE WEB SEARCH + FILE UPLOAD READY';
   }
 }
 

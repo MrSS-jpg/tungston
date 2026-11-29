@@ -49,7 +49,7 @@
 
     <nav class="view-switcher" aria-label="Primary destinations">
       <button type="button" id="tab-dashboard" class="switcher-btn active" onclick="switchView('dashboard')">
-        <span>FOUNDRY</span>
+        <span>HOME</span>
       </button>
       <button type="button" id="tab-ai" class="switcher-btn" onclick="switchView('ai')">
         <span class="hidden sm:inline">AI CHAT</span><span class="sm:hidden">CHAT</span>
@@ -68,11 +68,6 @@
       <button type="button" id="theme-toggle-btn" class="icon-btn-sm" onclick="toggleTheme()" title="Toggle Concrete / Carbon Theme" aria-label="Toggle theme">
         <svg id="theme-toggle-icon" class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
       </button>
-
-      <div class="status hidden lg:flex" id="status">
-        <span class="status__dot"></span>
-        <span class="status__text"><span id="clock">00:00:00</span></span>
-      </div>
     </div>
   </header>
 
@@ -82,70 +77,70 @@
   <section id="view-dashboard" class="app-view active">
     <main class="foundry-main">
       <section class="hero">
-        <div class="hero__kicker">ELEMENT 74 // UNIFIED INDUSTRIAL AI WORKSTATION</div>
+        <div class="hero__kicker">ELEMENT 74 // FAST AI CHAT · LIVE WEB SEARCH · APP STUDIO</div>
         <h1 class="wordmark">
           TUNGSTON
           <span class="wordmark__glow" aria-hidden="true">TUNGSTON</span>
         </h1>
-        <p class="tagline">Heavy-duty AI tooling. Zero bloat, zero filler — drawn straight and hard like tungsten wire.</p>
+        <p class="tagline">Start chatting immediately below — live web answers, file uploads, and an interactive HTML app builder in one clean workspace.</p>
+
+        <!-- Instant ChatGPT-style Home Prompt Bar -->
+        <form id="home-chat-form" class="home-composer" onsubmit="handleHomeChatSubmit(event)">
+          <input
+            id="home-chat-input"
+            type="text"
+            class="home-composer__input"
+            placeholder="Message Tungston AI..."
+            autocomplete="off"
+          />
+          <button type="submit" class="home-composer__btn">ASK AI ↵</button>
+        </form>
+
+        <div class="home-quick-actions">
+          <button type="button" class="quick-pill" onclick="launchHomePreset('/search What are the top tech news stories today?')">🌐 Search Live Web</button>
+          <button type="button" class="quick-pill" onclick="switchView('ai'); setTimeout(() => document.getElementById('chat-file-input')?.click(), 260);">📎 Upload .md / .txt File</button>
+          <button type="button" class="quick-pill" onclick="switchView('playground')">⚡ Build an HTML App</button>
+        </div>
       </section>
 
-      <!-- Asymmetric 2-Station Bento Launchpad -->
-      <section class="foundry-grid" aria-label="Core Foundry Engines">
-        <!-- Station 01: Flagship Chatbot (Primary Anchor) -->
+      <!-- Clean 2-Station Launchpad -->
+      <section class="foundry-grid" aria-label="Core Tungston Tools">
         <article class="station station--ai" onclick="switchView('ai')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('ai');}">
           <div class="station__top">
-            <span class="station__code">CORE-00 // CONVERSATIONAL ENGINE</span>
-            <span class="station__live"><span class="station__dot"></span>LIVE</span>
+            <span class="station__code">CORE-00 // AI ASSISTANT</span>
+            <span class="station__live"><span class="station__dot"></span>READY</span>
           </div>
           <div>
-            <h2 class="station__title">TUNGSTON<br>AI</h2>
-            <p class="station__desc">High-velocity reasoning over Groq LPU clusters (GPT-OSS 120B, Qwen 3.8 27B, 20B) integrated with 16-key Tavily live web search, file uploads, project knowledge ingestion, and schematic image synthesis.</p>
+            <h2 class="station__title">TUNGSTON<br>AI CHAT</h2>
+            <p class="station__desc">Ask questions, search the live web with cited sources, upload up to 5 .md or .txt files, or generate schematic images — free with zero signup.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
-              <span>WEB SEARCH</span>
-              <span>PROJECTS</span>
-              <span>BYOK</span>
+              <span>LIVE SEARCH</span>
+              <span>FILE UPLOAD</span>
+              <span>IMAGE GEN</span>
             </div>
-            <span class="station__cta">LAUNCH CHAT ↗</span>
+            <span class="station__cta">OPEN CHAT ↗</span>
           </div>
         </article>
 
-        <!-- Station 02: Autonomous HTML App Playground -->
         <article class="station station--play" onclick="switchView('playground')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('playground');}">
           <div class="station__top">
-            <span class="station__code">BUILDER-01 // SANDBOX ENGINE</span>
+            <span class="station__code">BUILDER-01 // APP STUDIO</span>
             <span class="station__arrow">→</span>
           </div>
           <div>
             <h2 class="station__title">HTML APP<br>PLAYGROUND</h2>
-            <p class="station__desc">Prompt any dashboard, tool, calculator, or utility and synthesize an interactive single-file HTML5 app live in a split sandbox with instant code view and 1-click export.</p>
+            <p class="station__desc">Describe any calculator, dashboard, timer, or game and watch it build live in an interactive sandbox you can edit and download.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
-              <span>GPT-OSS 120B</span>
-              <span>REVISIONS</span>
+              <span>LIVE PREVIEW</span>
+              <span>1-CLICK EXPORT</span>
             </div>
             <span class="station__cta station__cta--dark">OPEN STUDIO →</span>
           </div>
         </article>
-      </section>
-
-      <!-- Concise System Telemetry Sheet -->
-      <section class="specsheet" aria-label="Foundry specification">
-        <div class="specsheet__row">
-          <span>INFERENCE POOL</span><span>GROQ LPU CLUSTER (GPT-OSS 120B / QWEN 3.8 27B / 20B FAST)</span>
-        </div>
-        <div class="specsheet__row">
-          <span>LIVE GROUNDING</span><span>TAVILY MULTI-KEY WEB SEARCH + INLINE CITATIONS</span>
-        </div>
-        <div class="specsheet__row">
-          <span>CONTEXT CAPACITY</span><span>128,000 TOKENS + PERSISTENT PROJECT FILES</span>
-        </div>
-        <div class="specsheet__row">
-          <span>IDENTITY &amp; ACCESS</span><span>SUPABASE MEMBER TIER OR INSTANT GUEST PASS</span>
-        </div>
       </section>
     </main>
 
@@ -160,40 +155,30 @@
        ============================================================ -->
   <section id="view-ai" class="app-view">
     <div class="chat-view">
-      <!-- Slim Contextual Strip (Only chat-specific controls, zero duplicate nav) -->
+      <!-- Slim Chat Header (4 Clear Controls Only) -->
       <div class="chat-subbar">
         <div class="chat-subbar-left">
-          <button type="button" class="subbar-btn" id="btn-toggle-sidebar" onclick="toggleChatSidebar()" title="Toggle Conversation History">
+          <button type="button" class="subbar-btn" id="btn-toggle-sidebar" onclick="toggleChatSidebar()" title="Chat History">
             <span>☰</span>
             <span class="hidden sm:inline">CHATS</span>
             <span id="sidebar-thread-badge" class="badge-counter">1</span>
           </button>
 
-          <div class="model-selector" role="group" aria-label="Model Selector">
-            <button type="button" class="model-opt" data-model="openai/gpt-oss-20b" onclick="setChatModel('openai/gpt-oss-20b')" title="Ultra-fast 20B MoE">20B</button>
-            <button type="button" class="model-opt active" data-model="qwen/qwen3.8-27b" onclick="setChatModel('qwen/qwen3.8-27b')" title="Precision Qwen 3.8 27B">QWEN 27B</button>
-            <button type="button" class="model-opt" data-model="openai/gpt-oss-120b" onclick="setChatModel('openai/gpt-oss-120b')" title="Flagship 120B Reasoning">120B</button>
-          </div>
+          <select id="chat-model-select" class="model-select" onchange="setChatModel(this.value)" aria-label="AI Model">
+            <option value="qwen/qwen3.8-27b">SMART · QWEN 27B</option>
+            <option value="openai/gpt-oss-20b">FAST · GPT 20B</option>
+            <option value="openai/gpt-oss-120b">DEEP · GPT 120B</option>
+          </select>
         </div>
 
         <div class="chat-subbar-right">
-          <div class="context-gauge hidden md:inline-flex" title="Active Session Context Budget">
-            <div class="gauge-track"><div id="context-gauge-fill" class="gauge-fill" style="width: 1%;"></div></div>
-            <span id="context-gauge-label">0 / 128K</span>
-          </div>
-
-          <button type="button" class="subbar-btn" onclick="openProjectsModal()" title="Project Knowledge Context">
-            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-            <span id="active-project-label" class="hidden sm:inline">PROJECT</span>
+          <button type="button" class="subbar-btn subbar-btn--accent" onclick="newChat()" title="Start New Chat">
+            <span>+ NEW CHAT</span>
           </button>
 
-          <button type="button" class="subbar-btn" onclick="newChat()" title="Start New Chat">
-            <span>+ NEW</span>
-          </button>
-
-          <button type="button" class="subbar-btn" id="btn-open-settings" onclick="openSettingsModal()" title="BYOK Keys, Export & Utilities">
+          <button type="button" class="subbar-btn" id="btn-open-settings" onclick="openSettingsModal()" title="Settings, API Keys & Export">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span id="byok-status-badge" class="hidden sm:inline">TOOLS</span>
+            <span id="byok-status-badge" class="hidden sm:inline">SETTINGS</span>
           </button>
         </div>
       </div>
@@ -237,28 +222,28 @@
           <div class="chat-scroll" id="chat-scroll">
             <!-- Welcome Card -->
             <div class="chat-welcome" id="chat-welcome">
-              <div class="chat-welcome__badge">W-74 // GROQ LPU + TAVILY WEB SEARCH</div>
-              <h2 class="chat-welcome__title">TUNGSTON AI</h2>
+              <div class="chat-welcome__badge">TUNGSTON AI // ELEMENT 74</div>
+              <h2 class="chat-welcome__title">WHAT CAN I HELP WITH?</h2>
               <p class="chat-welcome__desc" id="chat-welcome-status">
-                Precision technical intelligence with automatic live web search, project file ingestion, and markdown formatting.
+                Type a message below — live web search and .md / .txt file uploads work right out of the box.
               </p>
 
               <div class="prompt-suggestions">
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('/search Latest breakthroughs in Groq LPU inference speed and open-weights AI models')">
-                  <span class="prompt-chip__cat">LIVE WEB SEARCH</span>
-                  <span>Latest breakthroughs in Groq LPU &amp; open-weights AI</span>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('/search What are the biggest tech and AI news stories today?')">
+                  <span class="prompt-chip__cat">🔍 WEB SEARCH</span>
+                  <span>Today's top tech &amp; AI news</span>
                 </button>
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Design a zero-latency edge caching and rate-limiting architecture with Redis sliding windows.')">
-                  <span class="prompt-chip__cat">ARCHITECTURE</span>
-                  <span>Zero-latency edge caching with Redis sliding windows</span>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Explain how quantum computing works in clear, simple everyday terms.')">
+                  <span class="prompt-chip__cat">💡 EXPLAIN</span>
+                  <span>Explain quantum computing simply</span>
                 </button>
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Write an idiomatic TypeScript async semaphore with timeout support and zero dependencies.')">
-                  <span class="prompt-chip__cat">CODE CRAFT</span>
-                  <span>TypeScript async semaphore with timeout support</span>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Write a clean, responsive personal portfolio single-file HTML page.')">
+                  <span class="prompt-chip__cat">📝 CODE</span>
+                  <span>Build a responsive portfolio page</span>
                 </button>
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('/image Isometric brutalist tungsten reactor blueprint diagram')">
-                  <span class="prompt-chip__cat">SCHEMATIC FORGE</span>
-                  <span>Generate brutalist tungsten reactor schematic</span>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('/image Isometric brutalist aerospace reactor blueprint diagram')">
+                  <span class="prompt-chip__cat">🎨 IMAGE</span>
+                  <span>Create a brutalist schematic diagram</span>
                 </button>
               </div>
             </div>
@@ -266,42 +251,50 @@
             <div id="chat-message-list" class="msg-list"></div>
           </div>
 
-          <!-- Unified Clean Composer Dock -->
+          <!-- Unified Clean ChatGPT-Style Composer Dock -->
           <div class="chat-composer-bar">
             <div id="staged-attachments-bar" class="staged-bar" style="display:none;"></div>
 
             <form class="composer-box" onsubmit="handleChatSubmit(event)">
               <input id="chat-file-input" type="file" multiple accept=".txt,.md,.json,.csv,.js,.ts,.tsx,.py,.html,.css,image/*" class="hidden" onchange="handleComposerFileAttach(this)" />
 
-              <div class="composer-tools">
-                <button type="button" id="btn-attach-file" class="tool-toggle" onclick="document.getElementById('chat-file-input').click()" title="Attach context files or images">
-                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                </button>
-                <button type="button" id="btn-web-search" class="tool-toggle active" onclick="cycleWebSearchMode()" title="Tavily Live Web Search Mode (AUTO / ON / OFF)">
-                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                  <span id="web-search-label" class="tool-toggle__text">AUTO</span>
-                </button>
-                <button type="button" id="btn-image-mode" class="tool-toggle" onclick="toggleImageComposerMode()" title="Toggle Schematic / Image Generation Mode">
-                  <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                </button>
-              </div>
-
               <textarea
                 id="chat-input"
                 class="composer-textarea"
                 rows="1"
-                placeholder="Ask Tungston AI..."
+                placeholder="Message Tungston AI..."
               ></textarea>
 
-              <div class="composer-actions">
-                <button type="button" id="chat-btn-stop" class="btn-stop" style="display:none;" onclick="stopChatGeneration()">■ STOP</button>
-                <button type="submit" id="chat-btn-send" class="btn-send">SEND ↵</button>
+              <div class="composer-bottom-row">
+                <div class="composer-tools">
+                  <button type="button" id="btn-attach-file" class="tool-toggle" onclick="document.getElementById('chat-file-input').click()" title="Attach .md, .txt, code or images (max 5)">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                    <span class="tool-toggle__label">FILE</span>
+                  </button>
+                  <button type="button" id="btn-project-context" class="tool-toggle" onclick="openProjectsModal()" title="Manage persistent project .md/.txt files (max 5)">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                    <span id="active-project-label" class="tool-toggle__label">PROJECT</span>
+                  </button>
+                  <button type="button" id="btn-web-search" class="tool-toggle active" onclick="cycleWebSearchMode()" title="Cycle Live Web Search (Auto / On / Off)">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                    <span id="web-search-label" class="tool-toggle__label">SEARCH: AUTO</span>
+                  </button>
+                  <button type="button" id="btn-image-mode" class="tool-toggle" onclick="toggleImageComposerMode()" title="Create an image or schematic">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                    <span class="tool-toggle__label">IMAGE</span>
+                  </button>
+                </div>
+
+                <div class="composer-actions">
+                  <button type="button" id="chat-btn-stop" class="btn-stop" style="display:none;" onclick="stopChatGeneration()">■ STOP</button>
+                  <button type="submit" id="chat-btn-send" class="btn-send">SEND ↵</button>
+                </div>
               </div>
             </form>
 
             <div class="composer-footer">
-              <span id="composer-status-meta">GROQ POOL + TAVILY WEB SEARCH READY</span>
-              <span class="hidden sm:inline">/search · /image · SHIFT+ENTER FOR NEWLINE</span>
+              <span id="composer-status-meta">LIVE WEB SEARCH + FILE UPLOAD READY</span>
+              <span class="hidden sm:inline">ENTER TO SEND · SHIFT+ENTER NEW LINE</span>
             </div>
           </div>
         </div>

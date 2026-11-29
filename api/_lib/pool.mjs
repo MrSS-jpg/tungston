@@ -189,7 +189,7 @@ export async function formulateSearchQuery(userPrompt, history = [], byokGroqKey
         Authorization: `Bearer ${keys[0]}`,
       },
       body: JSON.stringify({
-        model: 'openai/gpt-oss-20b',
+        model: 'qwen/qwen3.8-27b',
         temperature: 0.1,
         max_tokens: 64,
         messages: [
@@ -349,6 +349,7 @@ export async function streamCompletion(messages, system, options = {}) {
             stream: true,
             temperature: options.temperature ?? 0.6,
             max_tokens: options.max_tokens ?? 4096,
+            ...(modelToTry === 'openai/gpt-oss-20b' ? { reasoning_effort: 'low' } : {}),
             messages: payloadMessages,
           }),
         });

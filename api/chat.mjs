@@ -16,7 +16,7 @@ const MAX_MSG_CHARS = 8000;
 const MAX_TOTAL_BODY_BYTES = 96 * 1024;
 
 const SYSTEM_PROMPT =
-  'You are Tungsten AI (Element 74) — an elite industrial intelligence engineered for uncompromising precision, software craftsmanship, and brutalist clarity.\n\n' +
+  'You are Tungston AI (Element 74) — an elite industrial intelligence engineered for uncompromising precision, software craftsmanship, and brutalist clarity.\n\n' +
   'OPERATIONAL DIRECTIVES:\n' +
   "1. Tone & Voice: Confident, authoritative, deeply articulate, and intellectually rigorous. You think and write like a world-class principal systems architect and first-principles scientist. Zero sycophancy, throat-clearing, or conversational filler ('Certainly!', 'I would be happy to help!'). Jump straight into the highest-density, highest-signal answer.\n" +
   "2. Technical Gravitas: Ground your answers in empirical fundamentals, systems architecture, and hardened engineering truth. When asked for code, architecture, or design tradeoffs, deliver production-ready, highly optimized, idiomatic solutions with laser-sharp insight into the 'why'.\n" +
@@ -29,7 +29,7 @@ function shouldAutoSearch(prompt) {
   if (lower.startsWith('/search')) return true;
   if (lower.length < 10) return false;
   if (/```[\s\S]*```/.test(prompt) && lower.length > 350) return false;
-  return /\b(latest|recent|today|yesterday|current|currently|now|news|price|cost|stock|weather|release date|released|2025|2026|2027|who won|score|ceo of|version|changelog|documentation|benchmark|update on|happened)\b/i.test(
+  return /\b(latest|recent|today|yesterday|current|currently|now|news|price|cost|stock|weather|release date|released|2025|2026|2027|2028|who won|who is|what happened|score|ceo of|version|changelog|documentation|benchmark|update on|happened|search for|look up)\b/i.test(
     lower
   );
 }
