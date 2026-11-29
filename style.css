@@ -37,8 +37,9 @@ html.dark {
 html {
   -webkit-text-size-adjust: 100%;
   height: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   background: var(--concrete);
-  scrollbar-gutter: stable;
   overscroll-behavior: none;
 }
 
@@ -49,6 +50,7 @@ body {
   font-family: 'IBM Plex Mono', monospace;
   line-height: 1.45;
   min-height: 100dvh;
+  max-width: 100%;
   position: relative;
   overflow-x: hidden;
   touch-action: manipulation;
@@ -274,12 +276,13 @@ button { font-family: inherit; }
 }
 .wordmark {
   font-family: 'Archivo Black', sans-serif;
-  font-size: clamp(2.8rem, 9.5vw, 6.8rem);
+  font-size: clamp(2.15rem, 9.2vw, 6.8rem);
   line-height: 0.9;
   letter-spacing: -0.03em;
   margin: 0;
   position: relative;
   width: fit-content;
+  max-width: 100%;
 }
 .wordmark__glow {
   position: absolute;
@@ -691,8 +694,18 @@ button { font-family: inherit; }
 .foot-link--danger:hover { color: var(--warn); }
 
 .chat-pane { flex: 1; display: flex; flex-direction: column; height: 100%; overflow: hidden; min-width: 0; }
-.chat-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
-.msg-list { display: flex; flex-direction: column; gap: 14px; max-width: 880px; width: 100%; margin: 0 auto; }
+.chat-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.msg-list { display: flex; flex-direction: column; gap: 14px; max-width: 880px; width: 100%; min-width: 0; margin: 0 auto; }
 
 /* Welcome Screen */
 .chat-welcome {
@@ -751,7 +764,7 @@ button { font-family: inherit; }
 .prompt-chip:hover .prompt-chip__cat { color: #0B0C0D; }
 
 /* Message Bubbles */
-.msg-item { width: 100%; display: flex; flex-direction: column; }
+.msg-item { width: 100%; min-width: 0; max-width: 100%; display: flex; flex-direction: column; }
 .msg-item--user { align-items: flex-end; }
 .msg-item--assistant { align-items: flex-start; }
 
@@ -767,6 +780,7 @@ button { font-family: inherit; }
 
 .msg-bubble-user {
   max-width: min(85%, 640px);
+  min-width: 0;
   background: #0B0C0D;
   color: #F2EFE6;
   border: var(--border-w) solid var(--line);
@@ -779,6 +793,8 @@ button { font-family: inherit; }
 
 .msg-bubble-assistant {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   background: var(--card-bg);
   color: var(--ink);
   border: var(--border-w) solid var(--line);
@@ -787,6 +803,28 @@ button { font-family: inherit; }
   font-size: 0.86rem;
   line-height: 1.65;
   overflow-wrap: anywhere;
+}
+
+.msg-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.stream-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--tungsten-gray);
+}
+.stream-status-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--filament);
+  border: 1px solid var(--line);
+  animation: pulse 1s infinite;
 }
 
 .msg-header {
@@ -809,11 +847,15 @@ button { font-family: inherit; }
   border: 1.5px solid var(--line);
   background: var(--surface);
   padding: 8px 10px;
+  max-width: 100%;
+  min-width: 0;
 }
 .sources-strip__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 4px 8px;
   font-size: 0.66rem;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -834,7 +876,7 @@ button { font-family: inherit; }
   color: var(--ink);
   padding: 3px 8px;
   font-size: 0.68rem;
-  max-width: 240px;
+  max-width: min(240px, 100%);
   transition: background 0.1s ease;
 }
 .source-chip:hover { background: var(--filament); color: #0B0C0D; }
@@ -888,6 +930,8 @@ button { font-family: inherit; }
 
 .code-block-wrap {
   margin: 10px 0;
+  max-width: 100%;
+  min-width: 0;
   border: var(--border-w) solid var(--line);
   background: #0D0E10;
   box-shadow: 2px 2px 0 var(--shadow-col);
@@ -915,12 +959,12 @@ button { font-family: inherit; }
   font-weight: 600;
 }
 
-.table-scroll { overflow-x: auto; margin: 12px 0; border: var(--border-w) solid var(--line); }
+.table-scroll { overflow-x: auto; max-width: 100%; min-width: 0; margin: 12px 0; border: var(--border-w) solid var(--line); }
 .table-scroll table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
 .table-scroll th { background: #0B0C0D; color: var(--filament); font-weight: 800; text-align: left; padding: 7px 10px; }
 .table-scroll td { padding: 7px 10px; border-bottom: 1px solid var(--surface2); border-right: 1px solid var(--surface2); }
 
-.image-result-card { border: var(--border-w) solid var(--line); background: #0B0C0D; padding: 8px; max-width: 480px; }
+.image-result-card { border: var(--border-w) solid var(--line); background: #0B0C0D; padding: 8px; max-width: min(480px, 100%); }
 .image-result-img { width: 100%; height: auto; display: block; cursor: zoom-in; background: #141518; }
 .image-result-meta { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; font-size: 0.68rem; color: var(--filament); font-weight: 700; }
 
@@ -1408,13 +1452,16 @@ body.canvas-focus-mode .playground-view { height: 100dvh !important; }
   .prompt-suggestions { grid-template-columns: 1fr; }
   .msg-bubble-assistant { padding: 12px 13px; font-size: 0.82rem; }
   .msg-bubble-user { padding: 9px 11px; font-size: 0.82rem; }
-  .chat-composer-bar { padding: 6px 8px; }
+  .chat-composer-bar { padding: 6px 8px max(6px, env(safe-area-inset-bottom)); }
   .composer-box { gap: 6px; padding: 8px 9px 7px; }
-  .composer-tools { gap: 4px; }
-  .tool-toggle { padding: 0 7px; height: 27px; }
+  .composer-bottom-row { gap: 4px; }
+  .composer-tools { gap: 4px; flex: 1; }
+  .tool-toggle { padding: 0 6px; height: 28px; gap: 3px; }
   .tool-toggle__label { font-size: 0.58rem; }
-  .composer-textarea { font-size: 0.84rem; min-height: 32px; padding: 2px; }
-  .btn-send { padding: 5px 10px; font-size: 0.68rem; }
+  .composer-textarea { font-size: 16px; min-height: 32px; padding: 2px; }
+  .btn-send, .btn-stop { padding: 5px 10px; font-size: 0.68rem; height: 28px; display: inline-flex; align-items: center; }
+  .composer-footer { font-size: 0.58rem; }
+  .home-composer__input { padding: 11px 12px; font-size: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

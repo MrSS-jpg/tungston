@@ -597,9 +597,11 @@ function cycleWebSearchMode() {
 
 function updateWebSearchUI() {
   const btn = document.getElementById('btn-web-search');
+  const word = document.getElementById('web-search-mode-word');
   const lbl = document.getElementById('web-search-label');
   if (btn) btn.classList.toggle('active', webSearchMode !== 'off');
-  if (lbl) lbl.textContent = `SEARCH: ${webSearchMode.toUpperCase()}`;
+  if (word) word.textContent = webSearchMode.toUpperCase();
+  else if (lbl) lbl.textContent = `SEARCH: ${webSearchMode.toUpperCase()}`;
 }
 
 function toggleImageComposerMode() {
@@ -981,15 +983,18 @@ function renderChatUI() {
             </div>`
           : '';
 
+      const bodyHtml = !msg.content && msg.streaming
+        ? `<span class="stream-status-pill"><span class="stream-status-dot"></span><span>${escapeHtml(msg.statusLabel || 'Thinking...')}</span></span>`
+        : renderMarkdown(msg.content) + (msg.streaming ? '<span class="cursor-blink"></span>' : '');
+
       row.innerHTML = `
         <div class="msg-bubble-assistant">
           <div class="msg-header">
             <span class="msg-tag-assistant"><span class="dot"></span>W-74 // TUNGSTON AI</span>
             <span>${escapeHtml((msg.model || currentChatModel).toUpperCase())}</span>
           </div>
-          ${sourcesHtml}
-          ${warnHtml}
-          <div class="msg-body" id="msg-body-${idx}">${renderMarkdown(msg.content)}</div>
+          <div id="msg-sources-${idx}">${sourcesHtml}${warnHtml}</div>
+          <div class="msg-body" id="msg-body-${idx}">${bodyHtml}</div>
           ${actionsHtml}
         </div>
       `;
@@ -1021,9 +1026,12 @@ function regenerateLastMessage() {
   submitChatPrompt(lastUser.content, lastUser.attachments || []);
 }
 
-function scrollChatBottom() {
+function scrollChatBottom(force = false) {
   const el = document.getElementById('chat-scroll');
-  if (el) el.scrollTop = el.scrollHeight;
+  if (!el) return;
+  if (force || el.scrollHeight - el.scrollTop - el.clientHeight < 160) {
+    el.scrollTop = el.scrollHeight;
+  }
 }
 
 function toggleChatControls(streaming) {
@@ -1160,18 +1168,26 @@ async function submitChatPrompt(prompt, attachments = []) {
     time: timeStr
   });
 
+  const isExplicitSearch = webSearchMode === 'on' || prompt.trim().toLowerCase().startsWith('/search');
+  const initialStatus = isExplicitSearch
+    ? 'Searching live web...'
+    : webSearchMode === 'auto'
+      ? 'Checking live web & thinking...'
+      : 'Thinking...';
+
   const assistantIdx = convo.messages.length;
   convo.messages.push({
     role: 'assistant',
     content: '',
     model: currentChatModel,
     time: timeStr,
-    streaming: true
+    streaming: true,
+    statusLabel: initialStatus
   });
 
   renderChatUI();
   updateContextGauge();
-  scrollChatBottom();
+  requestAnimationFrame(() => scrollChatBottom(true));
 
   isChatStreaming = true;
   toggleChatControls(true);
@@ -1181,31 +1197,30 @@ async function submitChatPrompt(prompt, attachments = []) {
   let parsedSources = null;
   let parsedWarn = null;
   let cleanBodyText = '';
+  let streamRenderTimer = null;
 
   const parseStreamBuffer = (buf) => {
     let working = buf;
-    const srcMatch = working.match(/^\[\[TUNGSTON_SOURCES\]\]([\s\S]*?)\[\[\/TUNGSTON_SOURCES\]\]\n?/);
-    if (srcMatch) {
-      try { parsedSources = JSON.parse(srcMatch[1]); } catch (_) {}
-      working = working.slice(srcMatch[0].length);
+    while (true) {
+      const srcMatch = working.match(/^\[\[TUNGSTON_SOURCES\]\]([\s\S]*?)\[\[\/TUNGSTON_SOURCES\]\]\n?/);
+      if (srcMatch) {
+        try { parsedSources = JSON.parse(srcMatch[1]); } catch (_) {}
+        working = working.slice(srcMatch[0].length);
+        continue;
+      }
+      const warnMatch = working.match(/^\[\[TUNGSTON_WARN\]\]([\s\S]*?)\[\[\/TUNGSTON_WARN\]\]\n?/);
+      if (warnMatch) {
+        parsedWarn = warnMatch[1].trim();
+        working = working.slice(warnMatch[0].length);
+        continue;
+      }
+      break;
     }
-    const warnMatch = working.match(/^\[\[TUNGSTON_WARN\]\]([\s\S]*?)\[\[\/TUNGSTON_WARN\]\]\n?/);
-    if (warnMatch) {
-      parsedWarn = warnMatch[1].trim();
-      working = working.slice(warnMatch[0].length);
-    }
-    // Hold display cleanly while metadata header packet streams in
-    if (
-      working.startsWith('[') &&
-      (working.length < 22 && ('[[TUNGSTON_SOURCES]]'.startsWith(working) || '[[TUNGSTON_WARN]]'.startsWith(working)))
-    ) {
-      return '';
-    }
-    if (working.startsWith('[[TUNGSTON_') && !working.includes('[[/TUNGSTON_')) {
-      return '';
-    }
-    if (/^\[\[\/TUNGSTON_[A-Z]+\]\]\n?/.test(working)) {
-      working = working.replace(/^\[\[\/TUNGSTON_[A-Z]+\]\]\n?/, '');
+
+    if (working.startsWith('[')) {
+      const prefixes = ['[[TUNGSTON_SOURCES]]', '[[TUNGSTON_WARN]]'];
+      if (prefixes.some((p) => p.startsWith(working))) return '';
+      if (working.startsWith('[[TUNGSTON_SOURCES]]') || working.startsWith('[[TUNGSTON_WARN]]')) return '';
     }
     return working;
   };
@@ -1266,6 +1281,25 @@ async function submitChatPrompt(prompt, attachments = []) {
     const decoder = new TextDecoder();
     let renderedSourcesOnce = false;
 
+    const flushStreamingBody = () => {
+      streamRenderTimer = null;
+      if ((parsedSources || parsedWarn) && !renderedSourcesOnce) {
+        renderedSourcesOnce = true;
+        const srcContainer = document.getElementById(`msg-sources-${assistantIdx}`);
+        if (srcContainer) {
+          srcContainer.innerHTML =
+            renderSourcesHtml(parsedSources) +
+            (parsedWarn ? `<div class="form-info mb-2">ℹ ${escapeHtml(parsedWarn)}</div>` : '');
+        }
+      }
+      const bodyEl = document.getElementById(`msg-body-${assistantIdx}`);
+      if (bodyEl && cleanBodyText) {
+        bodyEl.innerHTML = renderMarkdown(cleanBodyText) + '<span class="cursor-blink"></span>';
+        decorateCodeBlocks(bodyEl);
+        scrollChatBottom();
+      }
+    };
+
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -1277,25 +1311,30 @@ async function submitChatPrompt(prompt, attachments = []) {
       if (parsedWarn) convo.messages[assistantIdx].searchWarn = parsedWarn;
 
       if ((parsedSources || parsedWarn) && !renderedSourcesOnce) {
-        renderedSourcesOnce = true;
-        renderChatUI();
-      } else {
-        const bodyEl = document.getElementById(`msg-body-${assistantIdx}`);
-        if (bodyEl && cleanBodyText) {
-          bodyEl.innerHTML = renderMarkdown(cleanBodyText) + '<span class="cursor-blink"></span>';
-          decorateCodeBlocks(bodyEl);
-          scrollChatBottom();
-        }
+        flushStreamingBody();
+      } else if (!streamRenderTimer) {
+        streamRenderTimer = setTimeout(flushStreamingBody, 55);
       }
     }
 
+    if (streamRenderTimer) {
+      clearTimeout(streamRenderTimer);
+      streamRenderTimer = null;
+    }
     convo.messages[assistantIdx].streaming = false;
+    delete convo.messages[assistantIdx].statusLabel;
     convo.updatedAt = Date.now();
     saveConversations();
     renderChatUI();
     updateContextGauge();
+    requestAnimationFrame(() => scrollChatBottom(true));
   } catch (err) {
+    if (streamRenderTimer) {
+      clearTimeout(streamRenderTimer);
+      streamRenderTimer = null;
+    }
     convo.messages[assistantIdx].streaming = false;
+    delete convo.messages[assistantIdx].statusLabel;
     convo.messages[assistantIdx].content =
       err.name === 'AbortError'
         ? (cleanBodyText || '') + '\n\n*[Generation halted]*'
@@ -1307,7 +1346,7 @@ async function submitChatPrompt(prompt, attachments = []) {
     isChatStreaming = false;
     chatAbortController = null;
     toggleChatControls(false);
-    scrollChatBottom();
+    scrollChatBottom(true);
   }
 }
 
