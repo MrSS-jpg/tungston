@@ -962,6 +962,57 @@ function sanitizeRenderedHtml(rawHtml, sources = null) {
   return tpl.innerHTML;
 }
 
+function extractProtectedMath(rawText) {
+  const mathTokens = [];
+  const stash = (expr, displayMode) => {
+    const idx = mathTokens.length;
+    mathTokens.push({ expr: expr.trim(), displayMode });
+    return displayMode ? `\n\n@@TUNGSTON_MATH_${idx}@@\n\n` : `@@TUNGSTON_MATH_${idx}@@`;
+  };
+
+  // Protect fenced code blocks and inline code spans first so $vars or \frac inside code aren't touched
+  const codeSegments = [];
+  let text = String(rawText).replace(/```[\s\S]*?```|`[^`\n]+`/g, (m) => {
+    const idx = codeSegments.length;
+    codeSegments.push(m);
+    return `@@TUNGSTON_CODE_${idx}@@`;
+  });
+
+  // Display math: $$...$$ and \[...\]
+  text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => stash(expr, true));
+  text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => stash(expr, true));
+
+  // Inline math: \(...\) and $...$ (avoid matching currency like $5 or $10 + $20)
+  text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, expr) => stash(expr, false));
+  text = text.replace(/(^|[^\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g, (full, prefix, expr) => {
+    // Skip currency ranges like "$5 or $10"
+    if (/^\d[\d,.\s]*$/.test(expr.trim()) || /^\d+(?:[.,]\d+)?\s+[a-z]/i.test(expr.trim())) return full;
+    return prefix + stash(expr, false);
+  });
+
+  // Restore protected code spans before marked parses Markdown
+  text = text.replace(/@@TUNGSTON_CODE_(\d+)@@/g, (_, idx) => codeSegments[Number(idx)] || '');
+  return { text, mathTokens };
+}
+
+function injectRenderedMath(html, mathTokens) {
+  if (!mathTokens.length) return html;
+  return html.replace(/@@TUNGSTON_MATH_(\d+)@@/g, (_, idxStr) => {
+    const item = mathTokens[Number(idxStr)];
+    if (!item) return '';
+    if (window.katex && typeof window.katex.renderToString === 'function') {
+      try {
+        return window.katex.renderToString(item.expr, {
+          displayMode: item.displayMode,
+          throwOnError: false,
+          strict: false
+        });
+      } catch (_) {}
+    }
+    return `<code>${escapeHtml(item.expr)}</code>`;
+  });
+}
+
 function renderMarkdown(rawText, sources = null) {
   if (!rawText) return '<span class="cursor-blink"></span>';
   try {
@@ -969,7 +1020,9 @@ function renderMarkdown(rawText, sources = null) {
       if (typeof window.marked.setOptions === 'function') {
         window.marked.setOptions({ gfm: true, breaks: true });
       }
-      return sanitizeRenderedHtml(window.marked.parse(rawText), sources);
+      const { text, mathTokens } = extractProtectedMath(rawText);
+      const safeHtml = sanitizeRenderedHtml(window.marked.parse(text), sources);
+      return injectRenderedMath(safeHtml, mathTokens);
     }
   } catch (_) {}
   return `<p>${escapeHtml(rawText)}</p>`;

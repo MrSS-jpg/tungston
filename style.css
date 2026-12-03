@@ -936,11 +936,18 @@ button { font-family: inherit; }
 .msg-body h3 { font-size: 0.94rem; }
 .msg-body p { margin: 0 0 10px; }
 .msg-body p:last-child { margin-bottom: 0; }
-.msg-body ul, .msg-body ol { margin: 0 0 10px; padding-left: 20px; }
+.msg-body ul, .msg-body ol { margin: 0 0 10px; padding-left: 22px; }
+.msg-body ul { list-style-type: disc; }
+.msg-body ol { list-style-type: decimal; }
 .msg-body li { margin-bottom: 4px; }
-.msg-body strong { font-weight: 800; text-decoration: underline; text-decoration-color: var(--filament); text-decoration-thickness: 2px; text-underline-offset: 2px; }
-.msg-body a { color: var(--filament); font-weight: 700; text-decoration: underline; }
+.msg-body li > ul, .msg-body li > ol { margin-top: 4px; margin-bottom: 4px; }
+.msg-body strong { font-weight: 800; color: var(--ink); }
+.msg-body a { color: #B45309; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+html.dark .msg-body a { color: var(--filament); }
+.msg-body hr { border: none; border-top: 2px solid var(--line); margin: 14px 0; }
 .msg-body blockquote { border-left: 4px solid var(--filament); background: var(--surface); margin: 10px 0; padding: 8px 12px; font-style: italic; }
+.msg-body .katex-display { overflow-x: auto; overflow-y: hidden; max-width: 100%; padding: 6px 0; margin: 8px 0; }
+.msg-body .katex { font-size: 1.05em; }
 
 .code-block-wrap {
   margin: 10px 0;
