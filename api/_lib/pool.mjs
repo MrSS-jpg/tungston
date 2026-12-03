@@ -45,7 +45,7 @@ export async function verifySupabaseUser(authHeader) {
         apikey: SUPABASE_ANON_KEY,
         Authorization: `Bearer ${token}`,
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(1500),
     });
     if (!res.ok) return null;
     const user = await res.json();
@@ -207,7 +207,8 @@ export async function formulateSearchQuery(userPrompt, history = [], byokGroqKey
 
     if (res.ok) {
       const json = await res.json();
-      const refined = json?.choices?.[0]?.message?.content?.trim().replace(/^["']|["']$/g, '');
+      const rawRefined = json?.choices?.[0]?.message?.content || '';
+      const refined = rawRefined.replace(/<think>[\s\S]*?<\/think>/gi, '').trim().replace(/^["']|["']$/g, '');
       if (refined && refined.length >= 3 && refined.length <= 200) return refined;
     }
   } catch {
@@ -281,15 +282,22 @@ export async function searchWithTavilyPool(query, options = {}) {
   throw new Error(`All Tavily keys exhausted or unreachable. ${lastErr}`);
 }
 
-function toOpenAIMessages(messages) {
+function toOpenAIMessages(messages, supportsVision = false) {
   return messages.map((m) => {
-    const imgs = (m.attachments || []).filter((a) => a.dataUrl && a.mimeType?.startsWith('image/'));
+    const imgs = (m.attachments || []).filter((a) => a && (a.dataUrl || a.mimeType?.startsWith('image/')));
     if (!imgs.length) return { role: m.role, content: m.content };
+    if (!supportsVision) {
+      const names = imgs.map((a) => a.name || a.mimeType || 'image').join(', ');
+      const note = `\n\n[Attached image file(s): ${names}. Note: Active default Groq models are text-only and cannot inspect pixel contents directly; switch to OpenRouter vision BYOK in Settings for image analysis.]`;
+      return { role: m.role, content: `${m.content || ''}${note}`.trim() };
+    }
+    const validVisionImgs = imgs.filter((a) => a.dataUrl && a.mimeType?.startsWith('image/'));
+    if (!validVisionImgs.length) return { role: m.role, content: m.content };
     return {
       role: m.role,
       content: [
         ...(m.content ? [{ type: 'text', text: m.content }] : []),
-        ...imgs.map((a) => ({ type: 'image_url', image_url: { url: a.dataUrl } })),
+        ...validVisionImgs.map((a) => ({ type: 'image_url', image_url: { url: a.dataUrl } })),
       ],
     };
   });
@@ -298,6 +306,7 @@ function toOpenAIMessages(messages) {
 export async function streamCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
   const byokProvider = (options.byokProvider || 'groq').toLowerCase();
+  const hasImages = messages.some((m) => (m.attachments || []).some((a) => a?.dataUrl && a?.mimeType?.startsWith('image/')));
 
   let baseUrl = 'https://api.groq.com/openai/v1/chat/completions';
   let candidateKeys = getOrderedKeys(getGroqKeys(), groqCooldowns, true);
@@ -308,12 +317,14 @@ export async function streamCompletion(messages, system, options = {}) {
     candidateKeys = [byokKey];
     if (byokProvider === 'openrouter') {
       baseUrl = 'https://openrouter.ai/api/v1/chat/completions';
-      candidateModels = [options.modelOverride || 'meta-llama/llama-3.1-8b-instruct:free'];
+      candidateModels = hasImages
+        ? ['openai/gpt-4o-mini', 'google/gemini-2.0-flash-001', 'meta-llama/llama-3.2-11b-vision-instruct:free']
+        : ['openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct:free', 'meta-llama/llama-3.1-8b-instruct:free'];
       extraHeaders['HTTP-Referer'] = 'https://tungston-hazel.vercel.app';
       extraHeaders['X-Title'] = 'Tungston AI';
     } else if (byokProvider === 'cerebras') {
       baseUrl = 'https://api.cerebras.ai/v1/chat/completions';
-      candidateModels = [options.modelOverride || 'llama-3.3-70b'];
+      candidateModels = ['llama-3.3-70b', 'llama3.1-8b'];
     } else {
       const m = resolveGroqModel(options.modelOverride, 'qwen/qwen3.8-27b');
       candidateModels = [m, ...ACTIVE_GROQ_MODELS.filter((x) => x !== m)];
@@ -328,8 +339,9 @@ export async function streamCompletion(messages, system, options = {}) {
     throw new Error('No Groq API keys configured in Vercel Environment Variables (GROQ_API_KEYS or GROQ_API_KEY_1..4).');
   }
 
+  const supportsVision = Boolean(byokKey && byokProvider === 'openrouter');
   const wire = system ? [{ role: 'system', content: system }, ...messages] : messages;
-  const payloadMessages = toOpenAIMessages(wire);
+  const payloadMessages = toOpenAIMessages(wire, supportsVision);
 
   let activeRes = null;
   let lastErr = '';

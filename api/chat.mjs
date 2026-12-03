@@ -13,7 +13,7 @@ export const config = { runtime: 'edge' };
 
 const MAX_HISTORY_MESSAGES = 24;
 const MAX_MSG_CHARS = 8000;
-const MAX_TOTAL_BODY_BYTES = 96 * 1024;
+const MAX_TOTAL_BODY_BYTES = 1024 * 1024;
 
 const SYSTEM_PROMPT =
   'You are Tungston AI (Element 74) — an elite industrial intelligence engineered for uncompromising precision, software craftsmanship, and brutalist clarity.\n\n' +

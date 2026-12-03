@@ -1,4 +1,4 @@
-import { CORS_HEADERS, streamCompletion, verifySupabaseUser } from '../_lib/pool.mjs';
+import { CORS_HEADERS, checkRateLimit, getClientIp, streamCompletion, verifySupabaseUser } from '../_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
 
@@ -25,7 +25,28 @@ export default async function handler(req) {
   if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: CORS_HEADERS });
 
   try {
+    const ip = getClientIp(req);
     const user = await verifySupabaseUser(req.headers.get('Authorization'));
+    const userTier = user ? 'authenticated' : 'guest';
+
+    const byokKey = req.headers.get('x-byok-key')?.trim() || undefined;
+    const byokProvider = req.headers.get('x-byok-provider')?.trim().toLowerCase() || 'groq';
+
+    if (!byokKey) {
+      const rateId = user ? `pg:usr:${user.id}` : `pg:ip:${ip}`;
+      const limit = checkRateLimit(rateId, userTier);
+      if (!limit.allowed) {
+        const errorMsg =
+          limit.reason === 'burst'
+            ? `Cooldown active: wait ${limit.reset}s before generating again.`
+            : `Playground quota reached (${limit.limit} builds / ${userTier === 'authenticated' ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
+        return Response.json(
+          { error: errorMsg, rate_limited: true, reset: limit.reset },
+          { status: 429, headers: { ...CORS_HEADERS, 'Retry-After': String(limit.reset) } }
+        );
+      }
+    }
+
     const body = await req.json().catch(() => null);
 
     if (!body || typeof body.prompt !== 'string' || !body.prompt.trim()) {
@@ -49,8 +70,10 @@ export default async function handler(req) {
     }
 
     const stream = await streamCompletion(messages, PLAYGROUND_SYSTEM_PROMPT, {
-      userTier: user ? 'authenticated' : 'guest',
+      userTier,
       modelOverride: 'openai/gpt-oss-120b',
+      byokApiKey: byokKey,
+      byokProvider,
       temperature: 0.4,
       max_tokens: 8192,
     });

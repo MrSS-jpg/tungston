@@ -130,7 +130,7 @@ function switchView(viewId, skipShutter = false) {
   }, 110);
 }
 
-function applyViewChange(viewId) {
+function applyViewChange(viewId, pushHistory = true) {
   currentView = viewId;
 
   document.querySelectorAll('.app-view').forEach((el) => el.classList.remove('active'));
@@ -144,7 +144,8 @@ function applyViewChange(viewId) {
   const hash = `#${viewId}`;
   if (window.location.hash !== hash) {
     try {
-      history.replaceState({ view: viewId }, '', hash);
+      if (pushHistory) history.pushState({ view: viewId }, '', hash);
+      else history.replaceState({ view: viewId }, '', hash);
     } catch (_) {}
   }
 
@@ -164,13 +165,21 @@ function initInitialRoute() {
   const path = window.location.pathname.toLowerCase();
   const hash = window.location.hash.toLowerCase().replace('#', '');
   if (hash === 'playground' || path.includes('playground') || path.includes('builder')) {
-    applyViewChange('playground');
+    applyViewChange('playground', false);
   } else if (hash === 'ai' || hash === 'chat' || path.includes('/ai') || path.includes('/chat')) {
-    applyViewChange('ai');
+    applyViewChange('ai', false);
   } else {
-    applyViewChange('dashboard');
+    applyViewChange('dashboard', false);
   }
 }
+
+function syncViewFromLocation() {
+  const hash = window.location.hash.toLowerCase().replace('#', '');
+  const target = ['ai', 'playground', 'dashboard'].includes(hash) ? hash : 'dashboard';
+  if (target !== currentView) applyViewChange(target, false);
+}
+window.addEventListener('hashchange', syncViewFromLocation);
+window.addEventListener('popstate', syncViewFromLocation);
 
 // ============================================================
 // 4. SUPABASE AUTHENTICATION (FULL MEMBER + GUEST PASS FLOW)
@@ -241,7 +250,7 @@ function updateAuthUI() {
     if (userEmailDisplay) userEmailDisplay.textContent = currentAuthUser.email;
 
     const isVerified = Boolean(currentAuthUser.email_confirmed_at);
-    if (verifiedChip) verifiedChip.textContent = isVerified ? 'VERIFIED ✓' : 'UNVERIFIED';
+    if (verifiedChip) verifiedChip.textContent = isVerified ? 'VERIFIED' : 'UNVERIFIED';
     if (resendModalBtn) resendModalBtn.style.display = isVerified ? 'none' : 'block';
     if (unverifiedBanner) unverifiedBanner.style.display = isVerified ? 'none' : 'flex';
     if (unverifiedEmail) unverifiedEmail.textContent = currentAuthUser.email;
@@ -684,8 +693,25 @@ function switchConversation(id) {
   closeMobileSidebar();
 }
 
+const UI_SVG = {
+  trash: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
+  globe: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+  clip: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>',
+  download: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+  copy: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  refresh: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+  bolt: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>'
+};
+
 function newChat() {
   if (isChatStreaming) stopChatGeneration();
+  const active = getActiveConversation();
+  if (active && (!active.messages || active.messages.length === 0)) {
+    closeMobileSidebar();
+    document.getElementById('chat-input')?.focus();
+    showToast('Current session is already blank');
+    return;
+  }
   const fresh = createEmptySession(`Session ${conversations.length + 1}`);
   conversations.unshift(fresh);
   activeConversationId = fresh.id;
@@ -716,17 +742,17 @@ function handleClearAllClick() {
   if (!btn) return;
   if (btn.dataset.armed !== 'true') {
     btn.dataset.armed = 'true';
-    btn.textContent = '⚠ TAP AGAIN';
+    btn.innerHTML = '<span>[!] TAP AGAIN</span>';
     clearTimeout(clearConfirmTimer);
     clearConfirmTimer = setTimeout(() => {
       btn.dataset.armed = 'false';
-      btn.textContent = '🗑 CLEAR ALL';
+      btn.innerHTML = `${UI_SVG.trash}<span>CLEAR ALL</span>`;
     }, 3000);
     return;
   }
   clearTimeout(clearConfirmTimer);
   btn.dataset.armed = 'false';
-  btn.textContent = '🗑 CLEAR ALL';
+  btn.innerHTML = `${UI_SVG.trash}<span>CLEAR ALL</span>`;
   purgeAllChats();
 }
 
@@ -743,6 +769,7 @@ function purgeAllChats() {
 // 6. ATTACHMENTS IN COMPOSER (Files & Images)
 // ============================================================
 const MAX_COMPOSER_FILES = 5;
+const MAX_COMPOSER_TOTAL_TEXT_BYTES = 64 * 1024;
 
 async function handleComposerFileAttach(inputEl) {
   const files = inputEl.files;
@@ -760,6 +787,11 @@ async function handleComposerFileAttach(inputEl) {
     showToast(`Only ${remaining} more file(s) allowed (max ${MAX_COMPOSER_FILES} per prompt).`);
   }
 
+  let runningTextBytes = stagedAttachments.reduce(
+    (sum, a) => sum + (a.textContent ? (a.sizeBytes || a.textContent.length) : 0),
+    0
+  );
+
   for (const file of batch.slice(0, remaining)) {
     const isText = file.type.startsWith('text/') || /\.(md|txt|json|csv|js|ts|tsx|py|html|css)$/i.test(file.name);
     if (isText) {
@@ -767,19 +799,25 @@ async function handleComposerFileAttach(inputEl) {
         showToast(`Skipped ${file.name} (exceeds 48KB text cap)`);
         continue;
       }
-      const reader = new FileReader();
-      reader.onload = (e) => {
+      if (runningTextBytes + file.size > MAX_COMPOSER_TOTAL_TEXT_BYTES) {
+        showToast(`Skipped ${file.name} (64KB total staged text limit)`);
+        continue;
+      }
+      try {
+        const textContent = await file.text();
+        runningTextBytes += file.size;
         stagedAttachments.push({
           id: 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
           name: file.name,
           mimeType: file.type || 'text/plain',
-          textContent: String(e.target?.result || ''),
+          textContent,
           sizeBytes: file.size
         });
         renderStagedAttachments();
         showToast(`Attached: ${file.name}`);
-      };
-      reader.readAsText(file);
+      } catch (_) {
+        showToast(`Could not read ${file.name}`);
+      }
     } else if (file.type.startsWith('image/')) {
       if (file.size > 5 * 1024 * 1024) {
         showToast(`Skipped ${file.name} (max 5MB image)`);
@@ -794,7 +832,13 @@ async function handleComposerFileAttach(inputEl) {
         if (json.attachments?.length) {
           stagedAttachments.push(...json.attachments);
           renderStagedAttachments();
-          showToast(`Attached: ${file.name}`);
+          const byokKey = localStorage.getItem(BYOK_KEY);
+          const byokProv = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
+          if (byokKey && byokProv === 'openrouter') {
+            showToast(`Attached image: ${file.name}`);
+          } else {
+            showToast(`Attached ${file.name} (pixel vision requires OpenRouter BYOK in Settings)`);
+          }
         }
       } catch (err) {
         showToast(err?.message || 'File upload failed');
@@ -840,14 +884,92 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-function renderMarkdown(rawText) {
+function isSafeHref(url) {
+  if (!url) return false;
+  const trimmed = String(url).trim().toLowerCase();
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('mailto:') ||
+    trimmed.startsWith('#') ||
+    trimmed.startsWith('/')
+  );
+}
+
+function sanitizeRenderedHtml(rawHtml, sources = null) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = rawHtml;
+
+  tpl.content.querySelectorAll('script, style, iframe, object, embed, link, meta, form').forEach((el) => el.remove());
+
+  tpl.content.querySelectorAll('*').forEach((el) => {
+    Array.from(el.attributes).forEach((attr) => {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on')) {
+        el.removeAttribute(attr.name);
+      } else if ((name === 'href' || name === 'src') && !isSafeHref(attr.value)) {
+        if (name === 'href') el.setAttribute('href', '#');
+        else el.removeAttribute('src');
+      }
+    });
+    if (el.tagName === 'A') {
+      const href = el.getAttribute('href') || '';
+      if (href.startsWith('http://') || href.startsWith('https://')) {
+        el.setAttribute('target', '_blank');
+        el.setAttribute('rel', 'noopener noreferrer');
+      }
+    }
+  });
+
+  if (sources && Array.isArray(sources.results) && sources.results.length) {
+    const sourceMap = new Map(sources.results.map((s) => [String(s.index), s]));
+    const walker = document.createTreeWalker(tpl.content, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      const pTag = node.parentElement?.tagName;
+      if (pTag === 'CODE' || pTag === 'PRE' || pTag === 'A') continue;
+      if (/\[\d+\]/.test(node.nodeValue || '')) textNodes.push(node);
+    }
+    textNodes.forEach((txtNode) => {
+      const val = txtNode.nodeValue || '';
+      const frag = document.createDocumentFragment();
+      let lastIdx = 0;
+      const rx = /\[(\d+)\]/g;
+      let m;
+      while ((m = rx.exec(val)) !== null) {
+        if (m.index > lastIdx) frag.appendChild(document.createTextNode(val.slice(lastIdx, m.index)));
+        const src = sourceMap.get(m[1]);
+        if (src && isSafeHref(src.url)) {
+          const a = document.createElement('a');
+          a.href = src.url;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.className = 'inline-cite';
+          a.title = src.title || src.domain || m[0];
+          a.textContent = m[0];
+          frag.appendChild(a);
+        } else {
+          frag.appendChild(document.createTextNode(m[0]));
+        }
+        lastIdx = rx.lastIndex;
+      }
+      if (lastIdx < val.length) frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+      txtNode.parentNode.replaceChild(frag, txtNode);
+    });
+  }
+
+  return tpl.innerHTML;
+}
+
+function renderMarkdown(rawText, sources = null) {
   if (!rawText) return '<span class="cursor-blink"></span>';
   try {
     if (window.marked) {
       if (typeof window.marked.setOptions === 'function') {
         window.marked.setOptions({ gfm: true, breaks: true });
       }
-      return window.marked.parse(rawText);
+      return sanitizeRenderedHtml(window.marked.parse(rawText), sources);
     }
   } catch (_) {}
   return `<p>${escapeHtml(rawText)}</p>`;
@@ -858,7 +980,7 @@ function renderSourcesHtml(sources) {
   const chips = sources.results
     .map(
       (s) =>
-        `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer" class="source-chip" title="${escapeHtml(s.title)}">
+        `<a href="${escapeHtml(isSafeHref(s.url) ? s.url : '#')}" target="_blank" rel="noopener noreferrer" class="source-chip" title="${escapeHtml(s.title)}">
           <span class="source-num">[${s.index}]</span>
           <span class="source-label">${escapeHtml(s.domain || s.title)}</span>
         </a>`
@@ -868,7 +990,7 @@ function renderSourcesHtml(sources) {
   return `
     <div class="sources-strip">
       <div class="sources-strip__head">
-        <span>🌐 VERIFIED WEB SOURCES (${sources.results.length})</span>
+        <span class="inline-flex items-center gap-1.5">${UI_SVG.globe}<span>VERIFIED WEB SOURCES (${sources.results.length})</span></span>
         <span class="opacity-70 truncate max-w-[220px]">${escapeHtml(sources.query || '')}</span>
       </div>
       <div class="sources-grid">${chips}</div>
@@ -896,7 +1018,7 @@ function decorateCodeBlocks(container) {
     const copyBtn = wrap.querySelector('.code-copy-btn');
     copyBtn.addEventListener('click', () => {
       navigator.clipboard.writeText(rawCode).then(() => {
-        copyBtn.textContent = 'COPIED ✓';
+        copyBtn.textContent = 'COPIED';
         copyBtn.style.background = '#FFB800';
         copyBtn.style.color = '#0B0C0D';
         setTimeout(() => {
@@ -943,7 +1065,7 @@ function renderChatUI() {
     if (msg.role === 'user') {
       row.className = 'msg-item msg-item--user';
       const attHtml = msg.attachments?.length
-        ? `<div class="msg-attachments-row">${msg.attachments.map((a) => `<span class="msg-att-chip">📎 ${escapeHtml(a.name)}</span>`).join('')}</div>`
+        ? `<div class="msg-attachments-row">${msg.attachments.map((a) => `<span class="msg-att-chip inline-flex items-center gap-1">${UI_SVG.clip}<span>${escapeHtml(a.name)}</span></span>`).join('')}</div>`
         : '';
       row.innerHTML = `
         ${attHtml}
@@ -964,7 +1086,7 @@ function renderChatUI() {
             <img src="${msg.imageUrl}" alt="${escapeHtml(msg.prompt || 'Render')}" class="image-result-img" onclick="openImageLightboxByIndex(${idx})" />
             <div class="image-result-meta">
               <span class="truncate mr-2">${escapeHtml(msg.prompt || '')}</span>
-              <a href="${msg.imageUrl}" download="tungston-${Date.now()}.svg" class="border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">⬇ SAVE</a>
+              <a href="${msg.imageUrl}" download="tungston-${Date.now()}.svg" class="inline-flex items-center gap-1 border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">${UI_SVG.download}<span>SAVE</span></a>
             </div>
           </div>
         </div>
@@ -973,19 +1095,19 @@ function renderChatUI() {
       row.className = 'msg-item msg-item--assistant';
       const sourcesHtml = renderSourcesHtml(msg.sources);
       const warnHtml = msg.searchWarn
-        ? `<div class="form-info mb-2">ℹ ${escapeHtml(msg.searchWarn)}</div>`
+        ? `<div class="form-info mb-2">[i] ${escapeHtml(msg.searchWarn)}</div>`
         : '';
       const actionsHtml =
         !msg.streaming && msg.content
           ? `<div class="msg-actions">
-              <button type="button" class="msg-action-btn" onclick="copyAssistantMessage(${idx})">📋 COPY</button>
-              ${isLatest ? `<button type="button" class="msg-action-btn" onclick="regenerateLastMessage()">🔄 REGENERATE</button>` : ''}
+              <button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="copyAssistantMessage(${idx})">${UI_SVG.copy}<span>COPY</span></button>
+              ${isLatest ? `<button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="regenerateLastMessage()">${UI_SVG.refresh}<span>REGENERATE</span></button>` : ''}
             </div>`
           : '';
 
       const bodyHtml = !msg.content && msg.streaming
         ? `<span class="stream-status-pill"><span class="stream-status-dot"></span><span>${escapeHtml(msg.statusLabel || 'Thinking...')}</span></span>`
-        : renderMarkdown(msg.content) + (msg.streaming ? '<span class="cursor-blink"></span>' : '');
+        : renderMarkdown(msg.content, msg.sources) + (msg.streaming ? '<span class="cursor-blink"></span>' : '');
 
       row.innerHTML = `
         <div class="msg-bubble-assistant">
@@ -1063,6 +1185,12 @@ function handleHomeChatSubmit(e) {
   }
   homeInp.value = '';
   launchHomePreset(text);
+}
+
+function triggerHomeFileUpload() {
+  applyViewChange('ai');
+  const inp = document.getElementById('chat-file-input');
+  if (inp) inp.click();
 }
 
 function launchHomePreset(text) {
@@ -1234,24 +1362,33 @@ async function submitChatPrompt(prompt, attachments = []) {
         activeProj.files.map((f) => `--- FILE: ${f.name} ---\n${f.content}`).join('\n\n');
     }
 
+    const byokKey = localStorage.getItem(BYOK_KEY);
+    const byokProvider = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
+    const byokTavily = localStorage.getItem(BYOK_TAVILY_KEY);
+    const openRouterVision = Boolean(byokKey && byokProvider === 'openrouter');
+
     const wireMessages = convo.messages.slice(0, -1).map((m) => {
       let content = m.content;
       const textAtts = (m.attachments || []).filter((a) => a.textContent);
       if (textAtts.length) {
         content += '\n\n' + textAtts.map((a) => `--- ATTACHED FILE: ${a.name} ---\n${a.textContent}`).join('\n\n');
       }
+      const mediaAtts = (m.attachments || [])
+        .filter((a) => a.mimeType?.startsWith('image/') || a.dataUrl)
+        .map((a) => ({
+          name: a.name,
+          mimeType: a.mimeType,
+          ...(openRouterVision && a.dataUrl ? { dataUrl: a.dataUrl } : {})
+        }));
       return {
         role: m.role,
         content,
-        attachments: (m.attachments || []).filter((a) => a.dataUrl).map((a) => ({ mimeType: a.mimeType, dataUrl: a.dataUrl }))
+        attachments: mediaAtts
       };
     });
 
     const headers = { 'Content-Type': 'application/json' };
     if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
-    const byokKey = localStorage.getItem(BYOK_KEY);
-    const byokProvider = localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq';
-    const byokTavily = localStorage.getItem(BYOK_TAVILY_KEY);
     if (byokKey) {
       headers['x-byok-key'] = byokKey;
       headers['x-byok-provider'] = byokProvider;
@@ -1283,18 +1420,19 @@ async function submitChatPrompt(prompt, attachments = []) {
 
     const flushStreamingBody = () => {
       streamRenderTimer = null;
+      if (activeConversationId !== convo.id) return;
       if ((parsedSources || parsedWarn) && !renderedSourcesOnce) {
         renderedSourcesOnce = true;
         const srcContainer = document.getElementById(`msg-sources-${assistantIdx}`);
         if (srcContainer) {
           srcContainer.innerHTML =
             renderSourcesHtml(parsedSources) +
-            (parsedWarn ? `<div class="form-info mb-2">ℹ ${escapeHtml(parsedWarn)}</div>` : '');
+            (parsedWarn ? `<div class="form-info mb-2">[i] ${escapeHtml(parsedWarn)}</div>` : '');
         }
       }
       const bodyEl = document.getElementById(`msg-body-${assistantIdx}`);
       if (bodyEl && cleanBodyText) {
-        bodyEl.innerHTML = renderMarkdown(cleanBodyText) + '<span class="cursor-blink"></span>';
+        bodyEl.innerHTML = renderMarkdown(cleanBodyText, parsedSources || convo.messages[assistantIdx].sources) + '<span class="cursor-blink"></span>';
         decorateCodeBlocks(bodyEl);
         scrollChatBottom();
       }
@@ -1447,7 +1585,7 @@ function renderProjectsModal() {
             (f, idx) =>
               `<div class="flex items-center justify-between border border-current/20 px-2 py-1 text-[11px]">
                 <span class="truncate mr-2 font-bold">${escapeHtml(f.name)} (${(f.sizeBytes / 1024).toFixed(1)}KB)</span>
-                <button type="button" onclick="removeProjectFile('${proj.id}', ${idx})" class="text-[#FF3B30] font-black" title="Remove file">✕</button>
+                <button type="button" onclick="removeProjectFile('${proj.id}', ${idx})" class="text-[#FF3B30] font-black" title="Remove file">[X]</button>
               </div>`
           )
           .join('')
@@ -1460,8 +1598,8 @@ function renderProjectsModal() {
           <span class="text-[10px] opacity-65 ml-1.5">(${proj.files.length}/${MAX_FILES_PER_PROJECT} · ${totalKb}/64KB)</span>
         </div>
         <div class="flex gap-1.5">
-          <button type="button" onclick="selectProject('${proj.id}')" class="subbar-btn ${isAct ? 'subbar-btn--accent' : ''}">${isAct ? '✓ ACTIVE' : 'ENGAGE'}</button>
-          <button type="button" onclick="deleteProject('${proj.id}')" class="btn-danger-outline px-2">🗑</button>
+          <button type="button" onclick="selectProject('${proj.id}')" class="subbar-btn ${isAct ? 'subbar-btn--accent' : ''}">${isAct ? 'ACTIVE' : 'ENGAGE'}</button>
+          <button type="button" onclick="deleteProject('${proj.id}')" class="btn-danger-outline px-2 inline-flex items-center" title="Delete workspace">${UI_SVG.trash}</button>
         </div>
       </div>
       <div class="space-y-1">${filesHtml}</div>
@@ -1505,7 +1643,7 @@ function deleteProject(id) {
   showToast('Project removed');
 }
 
-function handleProjectFileUpload(projId, inputEl) {
+async function handleProjectFileUpload(projId, inputEl) {
   const proj = projects.find((p) => p.id === projId);
   if (!proj || !inputEl.files?.length) return;
 
@@ -1518,30 +1656,31 @@ function handleProjectFileUpload(projId, inputEl) {
 
   let runningBytes = proj.files.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
 
-  incoming.forEach((file) => {
+  for (const file of incoming) {
     const isText = file.type.startsWith('text/') || /\.(md|txt|json|csv|js|ts|py)$/i.test(file.name);
     if (!isText) {
       showToast(`Unsupported file: ${file.name} (use .md or .txt)`);
-      return;
+      continue;
     }
     if (file.size > MAX_PROJECT_FILE_BYTES) {
       showToast(`${file.name} exceeds 48KB limit`);
-      return;
+      continue;
     }
     if (runningBytes + file.size > MAX_TOTAL_PROJECT_BYTES) {
       showToast(`Adding ${file.name} exceeds 64KB total project cap`);
-      return;
+      continue;
     }
-    runningBytes += file.size;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      if (proj.files.length >= MAX_FILES_PER_PROJECT) return;
-      proj.files.push({ name: file.name, content: String(e.target?.result || ''), sizeBytes: file.size });
+    if (proj.files.length >= MAX_FILES_PER_PROJECT) break;
+    try {
+      const content = await file.text();
+      runningBytes += file.size;
+      proj.files.push({ name: file.name, content, sizeBytes: file.size });
       saveProjects();
       showToast(`Attached: ${file.name}`);
-    };
-    reader.readAsText(file);
-  });
+    } catch (_) {
+      showToast(`Could not read ${file.name}`);
+    }
+  }
   inputEl.value = '';
 }
 
@@ -1680,17 +1819,17 @@ function handleClearAllFromSettings() {
   if (!btn) return;
   if (btn.dataset.armed !== 'true') {
     btn.dataset.armed = 'true';
-    btn.textContent = '⚠ CLICK AGAIN TO PERMANENTLY PURGE ALL CHATS';
+    btn.textContent = '[!] CLICK AGAIN TO PERMANENTLY PURGE ALL CHATS';
     clearTimeout(settingsClearTimer);
     settingsClearTimer = setTimeout(() => {
       btn.dataset.armed = 'false';
-      btn.textContent = '🗑 PURGE ALL CONVERSATION SESSIONS';
+      btn.textContent = 'PURGE ALL CONVERSATION SESSIONS';
     }, 3000);
     return;
   }
   clearTimeout(settingsClearTimer);
   btn.dataset.armed = 'false';
-  btn.textContent = '🗑 PURGE ALL CONVERSATION SESSIONS';
+  btn.textContent = 'PURGE ALL CONVERSATION SESSIONS';
   purgeAllChats();
   closeSettingsModal();
 }
@@ -1876,9 +2015,12 @@ function setDeskTab(tab) {
   });
 
   const left = document.getElementById('left-pane');
+  const right = document.getElementById('right-pane');
   const split = document.getElementById('drag-splitter');
   const prev = document.getElementById('preview-wrapper');
   const code = document.getElementById('code-wrapper');
+
+  right?.classList.remove('hidden');
 
   if (tab === 'studio') {
     left?.classList.remove('hidden');
@@ -1957,19 +2099,48 @@ function initSplitterDrag() {
     dragging = true;
     document.body.classList.add('resizing');
   });
+  splitter.addEventListener('touchstart', () => {
+    dragging = true;
+    document.body.classList.add('resizing');
+  }, { passive: true });
   window.addEventListener('mousemove', (e) => dragging && apply(e.clientX));
+  window.addEventListener('touchmove', (e) => {
+    if (dragging && e.touches?.[0]) apply(e.touches[0].clientX);
+  }, { passive: true });
   window.addEventListener('mouseup', () => {
     if (dragging) { dragging = false; document.body.classList.remove('resizing'); }
   });
+  window.addEventListener('touchend', () => {
+    if (dragging) { dragging = false; document.body.classList.remove('resizing'); }
+  });
+}
+
+function stripHtmlFences(raw) {
+  let out = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenceStart = out.match(/^```(?:html|htm)?\s*\n?/i);
+  if (fenceStart) out = out.slice(fenceStart[0].length);
+  out = out.replace(/\n?```\s*$/i, '').trim();
+  const docIdx = out.search(/<!DOCTYPE\s+html|<html[\s>]/i);
+  if (docIdx > 0) out = out.slice(docIdx);
+  const closeIdx = out.toLowerCase().lastIndexOf('</html>');
+  if (closeIdx !== -1) out = out.slice(0, closeIdx + 7);
+  return out.trim();
+}
+
+function updateCodeDisplayOnly(html) {
+  const code = document.getElementById('code-display');
+  if (code) code.textContent = html;
+  const bytes = new TextEncoder().encode(html).length;
+  const len = document.getElementById('code-length-display');
+  if (len) len.textContent = `${bytes} bytes`;
+  const pgBytes = document.getElementById('pg-stream-bytes');
+  if (pgBytes) pgBytes.textContent = `${bytes} bytes streamed`;
 }
 
 function renderIframe(html) {
   const iframe = document.getElementById('preview-iframe');
   if (iframe) iframe.srcdoc = html;
-  const code = document.getElementById('code-display');
-  if (code) code.textContent = html;
-  const len = document.getElementById('code-length-display');
-  if (len) len.textContent = `${new TextEncoder().encode(html).length} bytes`;
+  updateCodeDisplayOnly(html);
 }
 
 async function handlePlaygroundGenerate(explicitPrompt = null) {
@@ -1983,7 +2154,9 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
 
   isPlaygroundGenerating = true;
   const btn = document.getElementById('generate-btn');
-  if (btn) { btn.disabled = true; btn.textContent = '⚙ BUILDING APP...'; }
+  const overlay = document.getElementById('pg-build-overlay');
+  if (btn) { btn.disabled = true; btn.textContent = 'BUILDING APP...'; }
+  overlay?.classList.remove('hidden');
 
   if (window.innerWidth < 1024) setMobilePlaygroundTab('preview');
 
@@ -1993,11 +2166,17 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
+    const byokKey = localStorage.getItem(BYOK_KEY);
+    const byokProvider = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
+    if (byokKey) {
+      headers['x-byok-key'] = byokKey;
+      headers['x-byok-provider'] = byokProvider;
+    }
 
     const res = await fetch(PLAYGROUND_API, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ prompt, existingHtml: isRefine ? currentHtml : null, freeTestPass: true })
+      body: JSON.stringify({ prompt, existingHtml: isRefine ? currentHtml : null })
     });
 
     if (!res.ok) {
@@ -2011,24 +2190,26 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
       const { done, value } = await reader.read();
       if (done) break;
       accumulated += decoder.decode(value, { stream: true });
-      if (accumulated.includes('<!DOCTYPE') || accumulated.includes('<html')) {
-        renderIframe(accumulated);
-      }
+      updateCodeDisplayOnly(accumulated);
     }
 
-    if (accumulated.trim()) {
-      currentHtml = accumulated;
+    const cleanedHtml = stripHtmlFences(accumulated);
+    if (cleanedHtml && (cleanedHtml.toLowerCase().includes('<html') || cleanedHtml.toLowerCase().includes('<!doctype'))) {
+      currentHtml = cleanedHtml;
       renderIframe(currentHtml);
       playgroundVersion++;
       playgroundHistory.unshift({ version: playgroundVersion, prompt, html: currentHtml, mode: playgroundGenerationMode });
       renderRevisionsList();
       showToast(`App v${playgroundVersion} built cleanly`);
+    } else if (accumulated.trim()) {
+      showToast('Build returned incomplete HTML; previous preview preserved');
     }
   } catch (err) {
     showToast(err?.message || 'App build failed');
   } finally {
     isPlaygroundGenerating = false;
-    if (btn) { btn.disabled = false; btn.textContent = '⚡ BUILD APP'; }
+    overlay?.classList.add('hidden');
+    if (btn) { btn.disabled = false; btn.innerHTML = `${UI_SVG.bolt}<span>BUILD APP</span>`; }
   }
 }
 
@@ -2047,10 +2228,22 @@ function renderRevisionsList() {
         `<div class="bp-card space-y-1.5">
           <div class="flex justify-between text-[10px] font-bold"><span>v${r.version}</span><span>${r.mode.toUpperCase()}</span></div>
           <div class="text-xs truncate">${escapeHtml(r.prompt)}</div>
-          <button type="button" onclick="restoreRevisionSnapshot(${idx})" class="subbar-btn subbar-btn--accent text-[10px]">↺ RESTORE</button>
+          <div class="flex gap-1.5 pt-0.5">
+            <button type="button" onclick="restoreRevisionSnapshot(${idx})" class="subbar-btn subbar-btn--accent text-[10px]">RESTORE</button>
+            <button type="button" onclick="editRevisionPrompt(${idx})" class="subbar-btn text-[10px]">EDIT PROMPT</button>
+          </div>
         </div>`
     )
     .join('');
+}
+
+function editRevisionPrompt(idx) {
+  const r = playgroundHistory[idx];
+  const inp = document.getElementById('prompt-input');
+  if (!r || !inp) return;
+  inp.value = r.prompt;
+  updatePromptUIState();
+  inp.focus();
 }
 
 function restoreRevisionSnapshot(idx) {
