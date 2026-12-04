@@ -1,9 +1,12 @@
 import {
-  CORS_HEADERS,
   checkRateLimit,
   extractDomain,
   formulateSearchQuery,
   getClientIp,
+  getCorsHeaders,
+  isOriginAllowed,
+  sanitizeByokProvider,
+  sanitizeHeaderToken,
   searchWithTavilyPool,
   streamCompletion,
   verifySupabaseUser,
@@ -35,11 +38,15 @@ function shouldAutoSearch(prompt) {
 }
 
 export default async function handler(req) {
+  const cors = getCorsHeaders(req);
+  if (!isOriginAllowed(req)) {
+    return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+  }
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: cors });
   }
   if (req.method !== 'POST') {
-    return Response.json({ error: 'Method not allowed' }, { status: 405, headers: CORS_HEADERS });
+    return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
   }
 
   try {
@@ -47,9 +54,9 @@ export default async function handler(req) {
     const user = await verifySupabaseUser(req.headers.get('Authorization'));
     const userTier = user ? 'authenticated' : 'guest';
 
-    const byokKey = req.headers.get('x-byok-key')?.trim() || undefined;
-    const byokProvider = req.headers.get('x-byok-provider')?.trim().toLowerCase() || 'groq';
-    const byokTavilyKey = req.headers.get('x-tavily-key')?.trim() || undefined;
+    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
+    const byokProvider = sanitizeByokProvider(req.headers.get('x-byok-provider'));
+    const byokTavilyKey = sanitizeHeaderToken(req.headers.get('x-tavily-key'));
 
     if (!byokKey) {
       const rateId = user ? `usr:${user.id}` : `ip:${ip}`;
@@ -61,32 +68,33 @@ export default async function handler(req) {
             : `Rate limit reached (${limit.limit} msgs / ${userTier === 'authenticated' ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
         return Response.json(
           { error: errorMsg, rate_limited: true, reset: limit.reset },
-          { status: 429, headers: { ...CORS_HEADERS, 'Retry-After': String(limit.reset) } }
+          { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
         );
       }
     }
 
     const rawBody = await req.text();
     if (rawBody.length > MAX_TOTAL_BODY_BYTES) {
-      return Response.json({ error: 'Payload too large (max 96KB).' }, { status: 413, headers: CORS_HEADERS });
+      return Response.json({ error: 'Payload too large (max 1MB).' }, { status: 413, headers: cors });
     }
 
     let body;
     try {
       body = JSON.parse(rawBody);
     } catch {
-      return Response.json({ error: 'Invalid JSON format.' }, { status: 400, headers: CORS_HEADERS });
+      return Response.json({ error: 'Invalid JSON format.' }, { status: 400, headers: cors });
     }
 
     const messages = Array.isArray(body?.messages) ? body.messages : [];
     if (!messages.length) {
-      return Response.json({ error: 'No messages provided.' }, { status: 400, headers: CORS_HEADERS });
+      return Response.json({ error: 'No messages provided.' }, { status: 400, headers: cors });
     }
 
+    // Never allow client messages to forge 'system' role instructions
     const sanitizedMessages = messages.slice(-MAX_HISTORY_MESSAGES).map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user',
-      content: typeof m.content === 'string' ? m.content.slice(0, MAX_MSG_CHARS) : '',
-      attachments: m.attachments,
+      role: m?.role === 'assistant' ? 'assistant' : 'user',
+      content: typeof m?.content === 'string' ? m.content.slice(0, MAX_MSG_CHARS) : '',
+      attachments: Array.isArray(m?.attachments) ? m.attachments.slice(0, 5) : undefined,
     }));
 
     let effectiveSystemPrompt = SYSTEM_PROMPT;
@@ -183,13 +191,13 @@ export default async function handler(req) {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-User-Tier': userTier,
-        ...CORS_HEADERS,
+        ...cors,
       },
     });
   } catch (err) {
     return Response.json(
       { error: err?.message || 'Chat inference failed.' },
-      { status: 500, headers: CORS_HEADERS }
+      { status: 500, headers: cors }
     );
   }
 }

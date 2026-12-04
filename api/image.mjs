@@ -1,24 +1,42 @@
-import { CORS_HEADERS, checkRateLimit, getClientIp, getGroqKeys } from './_lib/pool.mjs';
+import { checkRateLimit, getClientIp, getCorsHeaders, getGroqKeys, isOriginAllowed, sanitizeHeaderToken } from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
 
+function sanitizeSvg(svgRaw) {
+  let s = String(svgRaw || '');
+  s = s.replace(/<script\b[\s\S]*?<\/script>/gi, '');
+  s = s.replace(/<script\b[^>]*\/?>/gi, '');
+  s = s.replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '');
+  s = s.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  s = s.replace(/(href|xlink:href)\s*=\s*(?:"\s*(?:javascript:|data:text\/html|https?:\/\/)[^"]*"|'\s*(?:javascript:|data:text\/html|https?:\/\/)[^']*')/gi, '$1="#"');
+  return s;
+}
+
 export default async function handler(req) {
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
-  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: CORS_HEADERS });
+  const cors = getCorsHeaders(req);
+  if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
 
   try {
     const ip = getClientIp(req);
-    const byokKey = req.headers.get('x-byok-key')?.trim() || undefined;
+    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
     if (!byokKey) {
       const limit = checkRateLimit(`img:${ip}`, 'guest');
       if (!limit.allowed) {
-        return Response.json({ error: `Image cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: CORS_HEADERS });
+        return Response.json({ error: `Image cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
       }
     }
 
-    const { prompt } = await req.json().catch(() => ({}));
+    const rawBody = await req.text();
+    if (rawBody.length > 16 * 1024) {
+      return Response.json({ error: 'Payload too large (max 16KB).' }, { status: 413, headers: cors });
+    }
+    let body = {};
+    try { body = JSON.parse(rawBody); } catch {}
+    const { prompt } = body || {};
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
-      return Response.json({ error: 'A text prompt is required.' }, { status: 400, headers: CORS_HEADERS });
+      return Response.json({ error: 'A text prompt is required.' }, { status: 400, headers: cors });
     }
     const cleanPrompt = prompt.trim().slice(0, 800);
 
@@ -42,16 +60,16 @@ export default async function handler(req) {
           const json = await res.json();
           const parts = json?.candidates?.[0]?.content?.parts || [];
           const imgs = parts
-            .filter((p) => p?.inlineData?.data)
+            .filter((p) => p?.inlineData?.data && /^image\/(png|jpeg|webp|gif)$/i.test(p.inlineData.mimeType || 'image/png'))
             .map((p) => `data:${p.inlineData.mimeType || 'image/png'};base64,${p.inlineData.data}`);
-          if (imgs.length) return Response.json({ images: imgs }, { headers: CORS_HEADERS });
+          if (imgs.length) return Response.json({ images: imgs }, { headers: cors });
         }
       } catch {}
     }
 
     const groqKeys = byokKey?.startsWith('gsk_') ? [byokKey] : getGroqKeys();
     if (!groqKeys.length) {
-      return Response.json({ error: 'No Groq API keys configured in Vercel Environment Variables.' }, { status: 500, headers: CORS_HEADERS });
+      return Response.json({ error: 'No Groq API keys configured in Vercel Environment Variables.' }, { status: 500, headers: cors });
     }
 
     const svgPrompt =
@@ -82,18 +100,18 @@ export default async function handler(req) {
           const s = raw.indexOf('<svg');
           const e = raw.lastIndexOf('</svg>');
           if (s !== -1 && e !== -1) {
-            raw = raw.slice(s, e + 6);
+            raw = sanitizeSvg(raw.slice(s, e + 6));
             const bytes = new TextEncoder().encode(raw);
             let bin = '';
             for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-            return Response.json({ images: [`data:image/svg+xml;base64,${btoa(bin)}`] }, { headers: CORS_HEADERS });
+            return Response.json({ images: [`data:image/svg+xml;base64,${btoa(bin)}`] }, { headers: cors });
           }
         }
       } catch {}
     }
 
-    return Response.json({ error: 'Visual synthesis engines temporarily busy.' }, { status: 500, headers: CORS_HEADERS });
+    return Response.json({ error: 'Visual synthesis engines temporarily busy.' }, { status: 500, headers: cors });
   } catch (err) {
-    return Response.json({ error: err?.message || 'Image synthesis failed.' }, { status: 500, headers: CORS_HEADERS });
+    return Response.json({ error: err?.message || 'Image synthesis failed.' }, { status: 500, headers: cors });
   }
 }

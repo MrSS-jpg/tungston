@@ -1,4 +1,13 @@
-import { CORS_HEADERS, checkRateLimit, getClientIp, streamCompletion, verifySupabaseUser } from '../_lib/pool.mjs';
+import {
+  checkRateLimit,
+  getClientIp,
+  getCorsHeaders,
+  isOriginAllowed,
+  sanitizeByokProvider,
+  sanitizeHeaderToken,
+  streamCompletion,
+  verifySupabaseUser,
+} from '../_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
 
@@ -21,16 +30,18 @@ ITERATIVE REVISIONS:
 If the user provides existing HTML with an update request, modify and enhance that existing HTML precisely according to their instruction while preserving existing functional features. Always output the entire updated <!DOCTYPE html> document.`;
 
 export default async function handler(req) {
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
-  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: CORS_HEADERS });
+  const cors = getCorsHeaders(req);
+  if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
 
   try {
     const ip = getClientIp(req);
     const user = await verifySupabaseUser(req.headers.get('Authorization'));
     const userTier = user ? 'authenticated' : 'guest';
 
-    const byokKey = req.headers.get('x-byok-key')?.trim() || undefined;
-    const byokProvider = req.headers.get('x-byok-provider')?.trim().toLowerCase() || 'groq';
+    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
+    const byokProvider = sanitizeByokProvider(req.headers.get('x-byok-provider'));
 
     if (!byokKey) {
       const rateId = user ? `pg:usr:${user.id}` : `pg:ip:${ip}`;
@@ -42,15 +53,20 @@ export default async function handler(req) {
             : `Playground quota reached (${limit.limit} builds / ${userTier === 'authenticated' ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
         return Response.json(
           { error: errorMsg, rate_limited: true, reset: limit.reset },
-          { status: 429, headers: { ...CORS_HEADERS, 'Retry-After': String(limit.reset) } }
+          { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
         );
       }
     }
 
-    const body = await req.json().catch(() => null);
+    const rawBody = await req.text();
+    if (rawBody.length > 96 * 1024) {
+      return Response.json({ error: 'Payload too large (max 96KB).' }, { status: 413, headers: cors });
+    }
+    let body = null;
+    try { body = JSON.parse(rawBody); } catch {}
 
     if (!body || typeof body.prompt !== 'string' || !body.prompt.trim()) {
-      return Response.json({ error: "Missing or invalid 'prompt' field." }, { status: 400, headers: CORS_HEADERS });
+      return Response.json({ error: "Missing or invalid 'prompt' field." }, { status: 400, headers: cors });
     }
 
     const userPrompt = body.prompt.trim().slice(0, 4000);
@@ -82,10 +98,10 @@ export default async function handler(req) {
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
-        ...CORS_HEADERS,
+        ...cors,
       },
     });
   } catch (err) {
-    return Response.json({ error: err?.message || 'Playground generation failed.' }, { status: 500, headers: CORS_HEADERS });
+    return Response.json({ error: err?.message || 'Playground generation failed.' }, { status: 500, headers: cors });
   }
 }

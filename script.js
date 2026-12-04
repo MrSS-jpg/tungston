@@ -670,11 +670,24 @@ function renderThreadsList(filterQuery = '') {
   list.forEach((convo) => {
     const item = document.createElement('div');
     item.className = `thread-item ${convo.id === activeConversationId ? 'active' : ''}`;
-    item.onclick = () => switchConversation(convo.id);
-    item.innerHTML = `
-      <span class="thread-title">${escapeHtml(convo.title || 'New Session')}</span>
-      <button type="button" class="thread-del-btn" title="Delete" onclick="event.stopPropagation(); deleteConversation('${convo.id}')">×</button>
-    `;
+    item.addEventListener('click', () => switchConversation(convo.id));
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'thread-title';
+    titleSpan.textContent = convo.title || 'New Session';
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'thread-del-btn';
+    delBtn.title = 'Delete';
+    delBtn.textContent = '×';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteConversation(convo.id);
+    });
+
+    item.appendChild(titleSpan);
+    item.appendChild(delBtn);
     container.appendChild(item);
   });
 }
@@ -962,12 +975,18 @@ function sanitizeRenderedHtml(rawHtml, sources = null) {
   return tpl.innerHTML;
 }
 
+function isSafeImageDataUrl(url) {
+  if (typeof url !== 'string') return false;
+  return /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(url.trim());
+}
+
 function extractProtectedMath(rawText) {
+  const sentinel = Math.random().toString(36).slice(2, 10);
   const mathTokens = [];
   const stash = (expr, displayMode) => {
     const idx = mathTokens.length;
     mathTokens.push({ expr: expr.trim(), displayMode });
-    return displayMode ? `\n\n@@TUNGSTON_MATH_${idx}@@\n\n` : `@@TUNGSTON_MATH_${idx}@@`;
+    return displayMode ? `\n\n\uE000TMATH_${sentinel}_${idx}\uE001\n\n` : `\uE000TMATH_${sentinel}_${idx}\uE001`;
   };
 
   // Protect fenced code blocks and inline code spans first so $vars or \frac inside code aren't touched
@@ -975,7 +994,7 @@ function extractProtectedMath(rawText) {
   let text = String(rawText).replace(/```[\s\S]*?```|`[^`\n]+`/g, (m) => {
     const idx = codeSegments.length;
     codeSegments.push(m);
-    return `@@TUNGSTON_CODE_${idx}@@`;
+    return `\uE000TCODE_${sentinel}_${idx}\uE001`;
   });
 
   // Display math: $$...$$ and \[...\]
@@ -991,13 +1010,15 @@ function extractProtectedMath(rawText) {
   });
 
   // Restore protected code spans before marked parses Markdown
-  text = text.replace(/@@TUNGSTON_CODE_(\d+)@@/g, (_, idx) => codeSegments[Number(idx)] || '');
-  return { text, mathTokens };
+  const codeRe = new RegExp(`\\uE000TCODE_${sentinel}_(\\d+)\\uE001`, 'g');
+  text = text.replace(codeRe, (_, idx) => codeSegments[Number(idx)] || '');
+  return { text, mathTokens, sentinel };
 }
 
-function injectRenderedMath(html, mathTokens) {
+function injectRenderedMath(html, mathTokens, sentinel) {
   if (!mathTokens.length) return html;
-  return html.replace(/@@TUNGSTON_MATH_(\d+)@@/g, (_, idxStr) => {
+  const mathRe = new RegExp(`\\uE000TMATH_${sentinel}_(\\d+)\\uE001`, 'g');
+  return html.replace(mathRe, (_, idxStr) => {
     const item = mathTokens[Number(idxStr)];
     if (!item) return '';
     if (window.katex && typeof window.katex.renderToString === 'function') {
@@ -1020,9 +1041,9 @@ function renderMarkdown(rawText, sources = null) {
       if (typeof window.marked.setOptions === 'function') {
         window.marked.setOptions({ gfm: true, breaks: true });
       }
-      const { text, mathTokens } = extractProtectedMath(rawText);
+      const { text, mathTokens, sentinel } = extractProtectedMath(rawText);
       const safeHtml = sanitizeRenderedHtml(window.marked.parse(text), sources);
-      return injectRenderedMath(safeHtml, mathTokens);
+      return injectRenderedMath(safeHtml, mathTokens, sentinel);
     }
   } catch (_) {}
   return `<p>${escapeHtml(rawText)}</p>`;
@@ -1128,6 +1149,7 @@ function renderChatUI() {
         </div>
       `;
     } else if (msg.isImage) {
+      const safeImg = isSafeImageDataUrl(msg.imageUrl) ? msg.imageUrl : '';
       row.className = 'msg-item msg-item--assistant';
       row.innerHTML = `
         <div class="msg-bubble-assistant">
@@ -1136,11 +1158,13 @@ function renderChatUI() {
             <span>${msg.time || ''}</span>
           </div>
           <div class="image-result-card">
-            <img src="${msg.imageUrl}" alt="${escapeHtml(msg.prompt || 'Render')}" class="image-result-img" onclick="openImageLightboxByIndex(${idx})" />
-            <div class="image-result-meta">
-              <span class="truncate mr-2">${escapeHtml(msg.prompt || '')}</span>
-              <a href="${msg.imageUrl}" download="tungston-${Date.now()}.svg" class="inline-flex items-center gap-1 border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">${UI_SVG.download}<span>SAVE</span></a>
-            </div>
+            ${safeImg
+              ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(msg.prompt || 'Render')}" class="image-result-img" onclick="openImageLightboxByIndex(${idx})" />
+                 <div class="image-result-meta">
+                   <span class="truncate mr-2">${escapeHtml(msg.prompt || '')}</span>
+                   <a href="${escapeHtml(safeImg)}" download="tungston-${Date.now()}.svg" class="inline-flex items-center gap-1 border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">${UI_SVG.download}<span>SAVE</span></a>
+                 </div>`
+              : '<div class="text-xs text-[#FF3B30] font-bold">Blocked invalid or corrupted image data.</div>'}
           </div>
         </div>
       `;
@@ -1632,13 +1656,14 @@ function renderProjectsModal() {
     const totalKb = (proj.files.reduce((s, f) => s + (f.sizeBytes || 0), 0) / 1024).toFixed(1);
     const card = document.createElement('div');
     card.className = 'member-card space-y-2';
+    const safeProjId = escapeHtml(proj.id);
     const filesHtml = proj.files.length
       ? proj.files
           .map(
             (f, idx) =>
               `<div class="flex items-center justify-between border border-current/20 px-2 py-1 text-[11px]">
                 <span class="truncate mr-2 font-bold">${escapeHtml(f.name)} (${(f.sizeBytes / 1024).toFixed(1)}KB)</span>
-                <button type="button" onclick="removeProjectFile('${proj.id}', ${idx})" class="text-[#FF3B30] font-black" title="Remove file">[X]</button>
+                <button type="button" data-action="rm-file" data-idx="${idx}" class="text-[#FF3B30] font-black" title="Remove file">[X]</button>
               </div>`
           )
           .join('')
@@ -1651,17 +1676,26 @@ function renderProjectsModal() {
           <span class="text-[10px] opacity-65 ml-1.5">(${proj.files.length}/${MAX_FILES_PER_PROJECT} · ${totalKb}/64KB)</span>
         </div>
         <div class="flex gap-1.5">
-          <button type="button" onclick="selectProject('${proj.id}')" class="subbar-btn ${isAct ? 'subbar-btn--accent' : ''}">${isAct ? 'ACTIVE' : 'ENGAGE'}</button>
-          <button type="button" onclick="deleteProject('${proj.id}')" class="btn-danger-outline px-2 inline-flex items-center" title="Delete workspace">${UI_SVG.trash}</button>
+          <button type="button" data-action="select-proj" class="subbar-btn ${isAct ? 'subbar-btn--accent' : ''}">${isAct ? 'ACTIVE' : 'ENGAGE'}</button>
+          <button type="button" data-action="del-proj" class="btn-danger-outline px-2 inline-flex items-center" title="Delete workspace">${UI_SVG.trash}</button>
         </div>
       </div>
       <div class="space-y-1">${filesHtml}</div>
       <div class="flex gap-1.5 pt-1">
-        <input type="file" id="proj-upload-${proj.id}" accept=".md,.txt,.json,.csv,.js,.ts,.py,text/markdown,text/plain" multiple class="hidden" onchange="handleProjectFileUpload('${proj.id}', this)" />
-        <button type="button" onclick="document.getElementById('proj-upload-${proj.id}').click()" class="subbar-btn" ${atLimit ? 'disabled style="opacity:0.45;cursor:not-allowed;" title="Max 5 files reached"' : ''}>+ UPLOAD .MD/.TXT</button>
-        <button type="button" onclick="openInlineSnippet('${proj.id}')" class="subbar-btn" ${atLimit ? 'disabled style="opacity:0.45;cursor:not-allowed;" title="Max 5 files reached"' : ''}>+ PASTE TEXT</button>
+        <input type="file" id="proj-upload-${safeProjId}" accept=".md,.txt,.json,.csv,.js,.ts,.py,text/markdown,text/plain" multiple class="hidden" />
+        <button type="button" data-action="trigger-upload" class="subbar-btn" ${atLimit ? 'disabled style="opacity:0.45;cursor:not-allowed;" title="Max 5 files reached"' : ''}>+ UPLOAD .MD/.TXT</button>
+        <button type="button" data-action="open-snippet" class="subbar-btn" ${atLimit ? 'disabled style="opacity:0.45;cursor:not-allowed;" title="Max 5 files reached"' : ''}>+ PASTE TEXT</button>
       </div>
     `;
+    const fileInput = card.querySelector('input[type="file"]');
+    fileInput?.addEventListener('change', () => handleProjectFileUpload(proj.id, fileInput));
+    card.querySelector('[data-action="select-proj"]')?.addEventListener('click', () => selectProject(proj.id));
+    card.querySelector('[data-action="del-proj"]')?.addEventListener('click', () => deleteProject(proj.id));
+    card.querySelector('[data-action="trigger-upload"]')?.addEventListener('click', () => fileInput?.click());
+    card.querySelector('[data-action="open-snippet"]')?.addEventListener('click', () => openInlineSnippet(proj.id));
+    card.querySelectorAll('[data-action="rm-file"]').forEach((btn) => {
+      btn.addEventListener('click', () => removeProjectFile(proj.id, Number(btn.dataset.idx)));
+    });
     list.appendChild(card);
   });
 }
@@ -1930,6 +1964,10 @@ function openImageLightboxByIndex(idx) {
 }
 
 function openImageLightbox(url) {
+  if (!isSafeImageDataUrl(url)) {
+    showToast('Blocked unsafe image source');
+    return;
+  }
   const modal = document.getElementById('image-lightbox-modal');
   const img = document.getElementById('lightbox-img');
   const dl = document.getElementById('lightbox-download');
@@ -1998,11 +2036,13 @@ const DEFAULT_APP_HTML = `<!DOCTYPE html>
       }
     }
     function resetTimer(m) { if (tid) clearInterval(tid); tid = null; left = m * 60; drawTime(); document.getElementById('toggle-btn').innerText = 'START'; }
-    let items = JSON.parse(localStorage.getItem('w74_tasks') || '["Test Groq LPU pool","Explore Tavily web search"]');
+    let items = ["Test Groq LPU pool", "Explore Tavily web search"];
+    try { items = JSON.parse(localStorage.getItem('w74_tasks') || 'null') || items; } catch (_) {}
+    function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     function render() {
       const ul = document.getElementById('tasks');
-      ul.innerHTML = items.map((t, i) => '<li class="flex justify-between border border-[#0B0C0D] bg-[#1A1C1F] px-3 py-1.5"><span>'+t+'</span><button onclick="del('+i+')" class="text-[#FF3B30] font-bold">×</button></li>').join('');
-      localStorage.setItem('w74_tasks', JSON.stringify(items));
+      ul.innerHTML = items.map((t, i) => '<li class="flex justify-between border border-[#0B0C0D] bg-[#1A1C1F] px-3 py-1.5"><span>'+esc(t)+'</span><button onclick="del('+i+')" class="text-[#FF3B30] font-bold">×</button></li>').join('');
+      try { localStorage.setItem('w74_tasks', JSON.stringify(items)); } catch (_) {}
     }
     function addTask() { const i = document.getElementById('task-inp'); if (!i.value.trim()) return; items.push(i.value.trim()); i.value=''; render(); }
     function del(i) { items.splice(i,1); render(); }
@@ -2190,9 +2230,16 @@ function updateCodeDisplayOnly(html) {
   if (pgBytes) pgBytes.textContent = `${bytes} bytes streamed`;
 }
 
+let lastRenderedIframeHtml = null;
+
 function renderIframe(html) {
   const iframe = document.getElementById('preview-iframe');
-  if (iframe) iframe.srcdoc = html;
+  if (iframe && html !== lastRenderedIframeHtml) {
+    lastRenderedIframeHtml = html;
+    const fresh = iframe.cloneNode(false);
+    fresh.srcdoc = html;
+    iframe.replaceWith(fresh);
+  }
   updateCodeDisplayOnly(html);
 }
 

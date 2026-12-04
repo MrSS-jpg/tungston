@@ -10,11 +10,50 @@ export const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZodWJkb3pseWpxcHZwcWNhY2R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0NTc2MzksImV4cCI6MjEwNzAzMzYzOX0.SJCXi2CLCcyz7NtOl9IVmJBbHVxKoGHa9jES4rThUFM';
 
 export const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Origin': 'https://tungston-hazel.vercel.app',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-byok-key, x-byok-provider, x-tavily-key',
   'Access-Control-Max-Age': '86400',
+  Vary: 'Origin',
 };
+
+const ALLOWED_ORIGIN_PATTERNS = [
+  /^https:\/\/tungston-hazel\.vercel\.app$/i,
+  /^https:\/\/tungston[a-z0-9-]*\.vercel\.app$/i,
+  /^http:\/\/localhost(?::\d+)?$/i,
+  /^http:\/\/127\.0\.0\.1(?::\d+)?$/i,
+];
+
+export function isOriginAllowed(req) {
+  const origin = req?.headers?.get('origin');
+  if (!origin) return true; // Same-origin navigations or direct non-browser CLI clients
+  return ALLOWED_ORIGIN_PATTERNS.some((rx) => rx.test(origin));
+}
+
+export function getCorsHeaders(req) {
+  const origin = req?.headers?.get('origin');
+  if (origin && isOriginAllowed(req)) {
+    return { ...CORS_HEADERS, 'Access-Control-Allow-Origin': origin };
+  }
+  const { 'Access-Control-Allow-Origin': _omit, ...noCorsOrigin } = CORS_HEADERS;
+  return noCorsOrigin;
+}
+
+const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras']);
+
+export function sanitizeHeaderToken(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 256) return undefined;
+  // Prevent CR/LF or non-printable HTTP header injection
+  if (/[\r\n\x00-\x1f\x7f]/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export function sanitizeByokProvider(raw) {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : 'groq';
+  return ALLOWED_BYOK_PROVIDERS.has(clean) ? clean : 'groq';
+}
 
 const groqCooldowns = new Map();
 const tavilyCooldowns = new Map();
@@ -25,13 +64,20 @@ let tavilyIdx = 0;
 const rateStore = new Map();
 
 export function getClientIp(req) {
-  return (
-    req.headers.get('x-vercel-ip') ||
-    req.headers.get('cf-connecting-ip') ||
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    req.headers.get('x-real-ip') ||
-    '127.0.0.1'
-  );
+  // Prefer Vercel-controlled edge IP headers; avoid trusting client-spoofable headers first
+  const vercelChain = req.headers.get('x-vercel-forwarded-for');
+  if (vercelChain) {
+    const first = vercelChain.split(',')[0]?.trim();
+    if (first) return first.slice(0, 64);
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp.slice(0, 64);
+  const xff = req.headers.get('x-forwarded-for');
+  if (xff) {
+    const tail = xff.split(',').pop()?.trim();
+    if (tail) return tail.slice(0, 64);
+  }
+  return '127.0.0.1';
 }
 
 export async function verifySupabaseUser(authHeader) {
@@ -60,6 +106,13 @@ export function checkRateLimit(clientId, tier = 'guest') {
   const limitMax = tier === 'authenticated' ? 100 : 25;
   const windowMs = tier === 'authenticated' ? 3_600_000 : 900_000;
   const minIntervalMs = 1200;
+
+  if (rateStore.size > 4000) {
+    for (const [k, v] of rateStore.entries()) {
+      if (!v.lastRequest || now - v.lastRequest > 3_600_000) rateStore.delete(k);
+    }
+    if (rateStore.size > 4000) rateStore.clear();
+  }
 
   let rec = rateStore.get(clientId);
   if (!rec) {
@@ -371,8 +424,8 @@ export async function streamCompletion(messages, system, options = {}) {
           break;
         }
 
-        const errText = await res.text().catch(() => '');
-        lastErr = `HTTP ${res.status}: ${errText.slice(0, 140)}`;
+        await res.text().catch(() => '');
+        lastErr = `Upstream model status ${res.status}`;
         if (res.status === 429) {
           groqCooldowns.set(keyToTry, Date.now() + 60_000);
           continue;

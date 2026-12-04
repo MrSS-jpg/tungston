@@ -1,37 +1,48 @@
 import {
-  CORS_HEADERS,
   checkRateLimit,
   extractDomain,
   formulateSearchQuery,
   getClientIp,
+  getCorsHeaders,
+  isOriginAllowed,
+  sanitizeHeaderToken,
   searchWithTavilyPool,
 } from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
 
 export default async function handler(req) {
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
-  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: CORS_HEADERS });
+  const cors = getCorsHeaders(req);
+  if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
 
   try {
     const ip = getClientIp(req);
-    const byokTavilyKey = req.headers.get('x-tavily-key')?.trim() || undefined;
+    const byokTavilyKey = sanitizeHeaderToken(req.headers.get('x-tavily-key'));
     if (!byokTavilyKey) {
       const limit = checkRateLimit(`search:${ip}`, 'guest');
       if (!limit.allowed) {
-        return Response.json({ error: `Search cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: CORS_HEADERS });
+        return Response.json({ error: `Search cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
       }
     }
 
-    const body = await req.json().catch(() => null);
-    const rawQuery = typeof body?.query === 'string' ? body.query.trim() : '';
+    const rawBody = await req.text();
+    if (rawBody.length > 8192) {
+      return Response.json({ error: 'Payload too large (max 8KB).' }, { status: 413, headers: cors });
+    }
+    let body = null;
+    try { body = JSON.parse(rawBody); } catch {}
+
+    const rawQuery = typeof body?.query === 'string' ? body.query.trim().slice(0, 400) : '';
     if (!rawQuery) {
-      return Response.json({ error: 'A search query is required.' }, { status: 400, headers: CORS_HEADERS });
+      return Response.json({ error: 'A search query is required.' }, { status: 400, headers: cors });
     }
 
     const query = body?.refine !== false ? await formulateSearchQuery(rawQuery) : rawQuery;
+    const maxResults = Math.min(Math.max(parseInt(body?.maxResults, 10) || 5, 1), 8);
     const searchRes = await searchWithTavilyPool(query, {
-      maxResults: Number(body?.maxResults) || 5,
+      maxResults,
       searchDepth: body?.depth === 'advanced' ? 'advanced' : 'basic',
       includeAnswer: true,
       byokTavilyKey,
@@ -50,9 +61,9 @@ export default async function handler(req) {
           publishedDate: r.published_date || null,
         })),
       },
-      { headers: CORS_HEADERS }
+      { headers: cors }
     );
   } catch (err) {
-    return Response.json({ error: err?.message || 'Web search failed.' }, { status: 500, headers: CORS_HEADERS });
+    return Response.json({ error: err?.message || 'Web search failed.' }, { status: 500, headers: cors });
   }
 }
