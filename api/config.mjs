@@ -1,11 +1,11 @@
 import {
   ACTIVE_GEMINI_MODELS,
   ACTIVE_GROQ_MODELS,
-  SUPABASE_ANON_KEY,
-  SUPABASE_URL,
   getCorsHeaders,
+  getD1,
   getGeminiKeys,
   getGroqKeys,
+  getSupabaseConfig,
   getTavilyKeys,
   isOriginAllowed,
 } from './_lib/pool.mjs';
@@ -17,6 +17,8 @@ export default async function handler(req) {
   if (!isOriginAllowed(req)) {
     return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
   }
+  const supa = getSupabaseConfig();
+  const d1Ready = Boolean(getD1());
   return Response.json(
     {
       provider: 'groq+gemini',
@@ -24,9 +26,11 @@ export default async function handler(req) {
       groqReady: getGroqKeys().length > 0,
       geminiReady: getGeminiKeys().length > 0,
       webSearch: getTavilyKeys().length > 0,
-      supabaseReady: Boolean(SUPABASE_URL && SUPABASE_ANON_KEY),
-      supabaseUrl: SUPABASE_URL || null,
-      supabaseAnonKey: SUPABASE_ANON_KEY || null,
+      supabaseReady: supa.ready,
+      d1AuthReady: d1Ready,
+      authProvider: supa.ready ? 'supabase' : d1Ready ? 'd1' : 'none',
+      supabaseUrl: supa.ready ? supa.url : null,
+      supabaseAnonKey: supa.ready ? supa.anonKey : null,
       models: [...ACTIVE_GROQ_MODELS, ...ACTIVE_GEMINI_MODELS].map((id) => ({ id })),
     },
     {

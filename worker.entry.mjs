@@ -1,0 +1,70 @@
+import { setRuntimeEnv } from './api/_lib/pool.mjs';
+import configHandler from './api/config.mjs';
+import chatHandler from './api/chat.mjs';
+import searchHandler from './api/search.mjs';
+import playgroundHandler from './api/playground/generate.mjs';
+import imageHandler from './api/image.mjs';
+import uploadHandler from './api/upload.mjs';
+import authHandler from './api/auth.mjs';
+import deleteAccountHandler from './api/account/delete.mjs';
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'X-XSS-Protection': '1; mode=block',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
+};
+
+function withSecurityHeaders(res) {
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    if (!headers.has(k)) headers.set(k, v);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    setRuntimeEnv(env);
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (path === '/api/config') return withSecurityHeaders(await configHandler(request));
+    if (path === '/api/chat') return withSecurityHeaders(await chatHandler(request));
+    if (path === '/api/search') return withSecurityHeaders(await searchHandler(request));
+    if (path === '/api/playground/generate') return withSecurityHeaders(await playgroundHandler(request));
+    if (path === '/api/image') return withSecurityHeaders(await imageHandler(request));
+    if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request));
+    if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request));
+    if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request));
+    if (path.startsWith('/api/')) {
+      return withSecurityHeaders(Response.json({ error: 'API route not found' }, { status: 404 }));
+    }
+
+    if (env.ASSETS) {
+      // Map clean extensionless routes to their HTML entrypoints
+      const cleanRoutes = {
+        '/ai': '/ai.html',
+        '/chat': '/chat.html',
+        '/playground': '/playground.html',
+        '/builder': '/builder.html',
+      };
+      const targetPath = cleanRoutes[path.toLowerCase()];
+      const assetReq = targetPath
+        ? new Request(new URL(targetPath, url.origin).toString(), request)
+        : request;
+      const res = await env.ASSETS.fetch(assetReq);
+      return withSecurityHeaders(res);
+    }
+
+    return new Response('Tungston Worker online — ASSETS binding not attached.', { status: 404 });
+  },
+};

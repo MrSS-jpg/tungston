@@ -200,23 +200,32 @@ window.addEventListener('popstate', syncViewFromLocation);
 // 4. SUPABASE AUTHENTICATION (FULL MEMBER + GUEST PASS FLOW)
 // ============================================================
 const CONFIG_API_ENDPOINT = '/api/config';
+const D1_SESSION_KEY = 'tungston:d1_session';
 
 let supabaseClient = null;
 let supabaseConfigured = false;
+let d1AuthConfigured = false;
+let authMode = 'none'; // 'supabase' | 'd1' | 'none'
 let currentAuthSession = null;
 let currentAuthUser = null;
 let authModalTab = 'signin'; // 'signin' | 'signup' | 'reset' | 'update-password'
 
 async function initSupabaseAuth() {
   const noticeEl = document.getElementById('auth-config-notice');
+  const titleSpan = document.querySelector('#auth-modal-title span');
+  const resetTabBtn = document.getElementById('tab-btn-reset');
   try {
     const cfgRes = await fetch(CONFIG_API_ENDPOINT, { cache: 'no-store' });
     const cfg = cfgRes.ok ? await cfgRes.json().catch(() => ({})) : {};
     const supaUrl = cfg?.supabaseUrl || '';
     const supaAnon = cfg?.supabaseAnonKey || '';
     supabaseConfigured = Boolean(cfg?.supabaseReady && supaUrl && supaAnon);
+    d1AuthConfigured = Boolean(cfg?.d1AuthReady);
 
     if (supabaseConfigured && window.supabase && typeof window.supabase.createClient === 'function') {
+      authMode = 'supabase';
+      if (titleSpan) titleSpan.textContent = 'IDENTITY // SUPABASE';
+      if (resetTabBtn) resetTabBtn.style.display = '';
       if (noticeEl) { noticeEl.textContent = ''; noticeEl.style.display = 'none'; }
       supabaseClient = window.supabase.createClient(supaUrl, supaAnon, {
         auth: {
@@ -255,12 +264,38 @@ async function initSupabaseAuth() {
       updateAuthUI();
       return;
     }
+
+    if (d1AuthConfigured) {
+      authMode = 'd1';
+      if (titleSpan) titleSpan.textContent = 'IDENTITY // CLOUDFLARE D1';
+      if (resetTabBtn) resetTabBtn.style.display = 'none';
+      if (noticeEl) { noticeEl.textContent = ''; noticeEl.style.display = 'none'; }
+      try {
+        const saved = JSON.parse(localStorage.getItem(D1_SESSION_KEY) || 'null');
+        if (saved?.access_token) {
+          const meRes = await fetch(`${API_BASE}/api/auth/me`, {
+            headers: { Authorization: `Bearer ${saved.access_token}` },
+          });
+          if (meRes.ok) {
+            const me = await meRes.json();
+            currentAuthSession = { access_token: saved.access_token };
+            currentAuthUser = me.user;
+          } else {
+            localStorage.removeItem(D1_SESSION_KEY);
+          }
+        }
+      } catch (_) {}
+      updateAuthUI();
+      return;
+    }
   } catch (_) {}
 
+  authMode = 'none';
   supabaseClient = null;
   supabaseConfigured = false;
+  d1AuthConfigured = false;
   if (noticeEl) {
-    noticeEl.textContent = 'Member auth requires an active Supabase project (SUPABASE_URL & SUPABASE_ANON_KEY in Vercel). Continue immediately with Free Guest Pass below.';
+    noticeEl.textContent = 'Member auth requires an active Supabase project or Cloudflare D1 binding. Continue immediately with Free Guest Pass below.';
     noticeEl.style.display = 'block';
   }
   updateAuthUI();
@@ -404,18 +439,37 @@ async function handleAuthSubmit(e) {
     return setAuthError('Password must be at least 6 characters.');
   }
 
-  if (!supabaseClient) {
+  if (authMode === 'none' || (authMode === 'supabase' && !supabaseClient)) {
     return setAuthError(
       supabaseConfigured
         ? 'Auth client failed to initialize. Reload or continue with Free Guest Pass.'
-        : 'Supabase project is not configured on this deployment yet. Use Free Guest Pass below or add SUPABASE_URL + SUPABASE_ANON_KEY in Vercel.'
+        : 'Auth service is not configured on this deployment yet. Use Free Guest Pass below.'
     );
   }
 
   if (btn) { btn.disabled = true; btn.style.opacity = '0.7'; }
 
   try {
-    if (authModalTab === 'signin') {
+    if (authMode === 'd1') {
+      if (authModalTab === 'signin' || authModalTab === 'signup') {
+        const endpoint = authModalTab === 'signup' ? '/api/auth/signup' : '/api/auth/signin';
+        const res = await fetch(`${API_BASE}${endpoint}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password })
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Authentication failed.');
+        currentAuthSession = { access_token: json.access_token };
+        currentAuthUser = json.user;
+        try { localStorage.setItem(D1_SESSION_KEY, JSON.stringify({ access_token: json.access_token })); } catch (_) {}
+        updateAuthUI();
+        closeAuthModal();
+        showToast(authModalTab === 'signup' ? 'Member account created & active!' : `Signed in: ${email}`);
+      } else {
+        setAuthError('Password recovery requires Supabase SMTP. Use Sign In or Purge Account.');
+      }
+    } else if (authModalTab === 'signin') {
       const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
       if (error) throw error;
       currentAuthSession = data.session;
@@ -479,6 +533,7 @@ async function handleSignOut() {
   if (supabaseClient) {
     try { await supabaseClient.auth.signOut(); } catch (_) {}
   }
+  try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
   currentAuthSession = null;
   currentAuthUser = null;
   updateAuthUI();
@@ -488,6 +543,7 @@ async function handleSignOut() {
 
 function activateGuestPass() {
   playMechanicalClick(650);
+  try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
   currentAuthSession = null;
   currentAuthUser = null;
   updateAuthUI();
@@ -521,6 +577,7 @@ async function confirmDeleteAccount() {
       if (!res.ok) throw new Error(json.error || 'Account purge failed.');
     }
 
+    localStorage.removeItem(D1_SESSION_KEY);
     localStorage.removeItem(CONVERSATIONS_KEY);
     localStorage.removeItem(PROJECTS_KEY);
     localStorage.removeItem(ACTIVE_PROJ_KEY);

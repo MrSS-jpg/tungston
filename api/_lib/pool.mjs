@@ -3,19 +3,34 @@
  * Shared Groq LPU Pool, Tavily Search Pool, Supabase Auth Verifier, & Sliding-Window Limiter
  */
 
-export const SUPABASE_URL = (
-  process.env.SUPABASE_URL ||
-  process.env.NEXT_PUBLIC_SUPABASE_URL ||
-  ''
-).trim();
-export const SUPABASE_ANON_KEY = (
-  process.env.SUPABASE_ANON_KEY ||
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  ''
-).trim();
+let runtimeEnv = null;
+
+export function setRuntimeEnv(env) {
+  runtimeEnv = env || null;
+}
+
+export function readEnv(key, envOverride) {
+  const src = envOverride || runtimeEnv;
+  if (src && src[key] !== undefined && src[key] !== null) return String(src[key]);
+  if (typeof process !== 'undefined' && process.env && process.env[key] !== undefined) {
+    return String(process.env[key]);
+  }
+  return '';
+}
+
+export function getD1(envOverride) {
+  const src = envOverride || runtimeEnv;
+  return src && src.DB && typeof src.DB.prepare === 'function' ? src.DB : null;
+}
+
+export function getSupabaseConfig(envOverride) {
+  const url = (readEnv('SUPABASE_URL', envOverride) || readEnv('NEXT_PUBLIC_SUPABASE_URL', envOverride)).trim();
+  const anonKey = (readEnv('SUPABASE_ANON_KEY', envOverride) || readEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', envOverride)).trim();
+  return { url, anonKey, ready: Boolean(url && anonKey) };
+}
 
 export const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': 'https://tungston-hazel.vercel.app',
+  'Access-Control-Allow-Origin': 'https://tungston.pages.dev',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-byok-key, x-byok-provider, x-tavily-key',
   'Access-Control-Max-Age': '86400',
@@ -23,6 +38,10 @@ export const CORS_HEADERS = {
 };
 
 const ALLOWED_ORIGIN_PATTERNS = [
+  /^https:\/\/tungston\.pages\.dev$/i,
+  /^https:\/\/[a-z0-9-]+\.tungston\.pages\.dev$/i,
+  /^https:\/\/tungston[a-z0-9-]*\.pages\.dev$/i,
+  /^https:\/\/tungston[a-z0-9-]*\.[a-z0-9-]+\.workers\.dev$/i,
   /^https:\/\/tungston-hazel\.vercel\.app$/i,
   /^https:\/\/tungston[a-z0-9-]*\.vercel\.app$/i,
   /^http:\/\/localhost(?::\d+)?$/i,
@@ -32,6 +51,9 @@ const ALLOWED_ORIGIN_PATTERNS = [
 export function isOriginAllowed(req) {
   const origin = req?.headers?.get('origin');
   if (!origin) return true; // Same-origin navigations or direct non-browser CLI clients
+  try {
+    if (req?.url && new URL(origin).origin === new URL(req.url).origin) return true;
+  } catch {}
   return ALLOWED_ORIGIN_PATTERNS.some((rx) => rx.test(origin));
 }
 
@@ -71,7 +93,11 @@ let geminiIdx = 0;
 const rateStore = new Map();
 
 export function getClientIp(req) {
-  // Prefer Vercel-controlled edge IP headers; avoid trusting client-spoofable headers first
+  // Prefer Cloudflare / Vercel edge-verified IP headers; avoid trusting client-spoofable headers first
+  if (req.headers.get('cf-ray')) {
+    const cfIp = req.headers.get('cf-connecting-ip')?.trim();
+    if (cfIp) return cfIp.slice(0, 64);
+  }
   const vercelChain = req.headers.get('x-vercel-forwarded-for');
   if (vercelChain) {
     const first = vercelChain.split(',')[0]?.trim();
@@ -87,26 +113,113 @@ export function getClientIp(req) {
   return '127.0.0.1';
 }
 
+function b64UrlEncode(bytes) {
+  let bin = '';
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64UrlDecode(str) {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export function getAuthSecret() {
+  return (
+    readEnv('AUTH_JWT_SECRET') ||
+    readEnv('SUPABASE_SERVICE_ROLE_KEY') ||
+    readEnv('GROQ_API_KEYS') ||
+    readEnv('GEMINI_API_KEYS') ||
+    ''
+  ).slice(0, 64);
+}
+
+export async function signD1Jwt(payload) {
+  const secret = getAuthSecret();
+  if (!secret) throw new Error('AUTH_JWT_SECRET not configured');
+  const headerB64 = b64UrlEncode(new TextEncoder().encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
+  const bodyB64 = b64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+  const data = `${headerB64}.${bodyB64}`;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data));
+  return `${data}.${b64UrlEncode(new Uint8Array(sig))}`;
+}
+
+export async function verifyD1Jwt(token) {
+  const secret = getAuthSecret();
+  if (!secret || !token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, bodyB64, sigB64] = parts;
+  try {
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const ok = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      b64UrlDecode(sigB64),
+      new TextEncoder().encode(`${headerB64}.${bodyB64}`)
+    );
+    if (!ok) return null;
+    const payload = JSON.parse(new TextDecoder().decode(b64UrlDecode(bodyB64)));
+    if (!payload?.sub || (payload.exp && Date.now() / 1000 > payload.exp)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
 export async function verifySupabaseUser(authHeader) {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
   if (!token || token === 'guest' || token === 'undefined') return null;
 
-  try {
-    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${token}`,
-      },
-      signal: AbortSignal.timeout(1500),
-    });
-    if (!res.ok) return null;
-    const user = await res.json();
-    return user?.id ? user : null;
-  } catch {
-    return null;
+  const supa = getSupabaseConfig();
+  if (supa.ready) {
+    try {
+      const res = await fetch(`${supa.url}/auth/v1/user`, {
+        headers: {
+          apikey: supa.anonKey,
+          Authorization: `Bearer ${token}`,
+        },
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!res.ok) return null;
+      const user = await res.json();
+      return user?.id ? { ...user, provider: 'supabase' } : null;
+    } catch {
+      return null;
+    }
   }
+
+  const db = getD1();
+  if (db) {
+    const claims = await verifyD1Jwt(token);
+    if (!claims?.sub) return null;
+    try {
+      const row = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(claims.sub).first();
+      return row?.id ? { id: row.id, email: row.email, email_confirmed_at: 'verified', provider: 'd1' } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 export function checkRateLimit(clientId, tier = 'guest') {
@@ -161,7 +274,7 @@ function parseKeys(combinedEnv, numberedPrefix, singleEnv, requiredPrefixes) {
   if (combinedEnv) {
     for (const part of combinedEnv.split(/[\s,;]+/)) raw.push(part);
   }
-  for (let i = 1; i <= 25; i++) raw.push(process.env[`${numberedPrefix}_${i}`]);
+  for (let i = 1; i <= 25; i++) raw.push(readEnv(`${numberedPrefix}_${i}`));
   raw.push(singleEnv);
 
   return Array.from(
@@ -174,18 +287,18 @@ function parseKeys(combinedEnv, numberedPrefix, singleEnv, requiredPrefixes) {
 }
 
 export function getGroqKeys() {
-  return parseKeys(process.env.GROQ_API_KEYS, 'GROQ_API_KEY', process.env.GROQ_API_KEY, 'gsk_');
+  return parseKeys(readEnv('GROQ_API_KEYS'), 'GROQ_API_KEY', readEnv('GROQ_API_KEY'), 'gsk_');
 }
 
 export function getTavilyKeys() {
-  return parseKeys(process.env.TAVILY_API_KEYS, 'TAVILY_API_KEY', process.env.TAVILY_API_KEY, 'tvly-');
+  return parseKeys(readEnv('TAVILY_API_KEYS'), 'TAVILY_API_KEY', readEnv('TAVILY_API_KEY'), 'tvly-');
 }
 
 export function getGeminiKeys() {
   return parseKeys(
-    process.env.GEMINI_API_KEYS || process.env.GOOGLE_API_KEYS,
+    readEnv('GEMINI_API_KEYS') || readEnv('GOOGLE_API_KEYS'),
     'GEMINI_API_KEY',
-    process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
+    readEnv('GEMINI_API_KEY') || readEnv('GOOGLE_API_KEY'),
     ['AIza', 'AQ.']
   );
 }

@@ -1,4 +1,13 @@
-import { SUPABASE_ANON_KEY, SUPABASE_URL, checkRateLimit, getClientIp, getCorsHeaders, isOriginAllowed, verifySupabaseUser } from '../_lib/pool.mjs';
+import {
+  checkRateLimit,
+  getClientIp,
+  getCorsHeaders,
+  getD1,
+  getSupabaseConfig,
+  isOriginAllowed,
+  readEnv,
+  verifySupabaseUser,
+} from '../_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
 
@@ -21,18 +30,26 @@ export default async function handler(req) {
       return Response.json({ error: 'Unauthorized: Invalid session token.' }, { status: 401, headers: cors });
     }
 
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!serviceRoleKey) {
+    if (user.provider === 'd1') {
+      const db = getD1();
+      if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 500, headers: cors });
+      await db.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+      return Response.json({ success: true, message: 'Account permanently deleted.' }, { headers: cors });
+    }
+
+    const supa = getSupabaseConfig();
+    const serviceRoleKey = readEnv('SUPABASE_SERVICE_ROLE_KEY');
+    if (!supa.ready || !serviceRoleKey) {
       return Response.json(
         { error: 'Account deletion is not configured on the server (missing SUPABASE_SERVICE_ROLE_KEY).' },
         { status: 501, headers: cors }
       );
     }
 
-    const delRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
+    const delRes = await fetch(`${supa.url}/auth/v1/admin/users/${encodeURIComponent(user.id)}`, {
       method: 'DELETE',
       headers: {
-        apikey: SUPABASE_ANON_KEY,
+        apikey: supa.anonKey,
         Authorization: `Bearer ${serviceRoleKey}`,
       },
     });

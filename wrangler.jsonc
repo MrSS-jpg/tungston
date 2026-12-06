@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tungston",
+  "compatibility_date": "2026-12-01",
+  "pages_build_output_dir": ".",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tungston-db",
+      "database_id": "452f497a-2d47-432f-9fa2-b4a688fc6935"
+    }
+  ]
+}

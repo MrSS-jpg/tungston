@@ -281,6 +281,8 @@ button { font-family: inherit; }
   letter-spacing: -0.03em;
   margin: 0;
   position: relative;
+  isolation: isolate;
+  z-index: 1;
   width: fit-content;
   max-width: 100%;
 }
@@ -510,13 +512,15 @@ button { font-family: inherit; }
 .subbar-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  height: 30px;
   border: var(--border-w) solid var(--line);
   background: var(--concrete);
   color: var(--ink);
   font-size: 0.7rem;
   font-weight: 800;
-  padding: 4px 9px;
+  padding: 0 9px;
   cursor: pointer;
   white-space: nowrap;
   box-shadow: 2px 2px 0 var(--shadow-col);
@@ -535,16 +539,21 @@ button { font-family: inherit; }
 }
 
 .model-select {
+  height: 30px;
   border: var(--border-w) solid var(--line);
   background: var(--concrete);
   color: var(--ink);
   font-family: inherit;
   font-size: 0.7rem;
   font-weight: 800;
-  padding: 4px 10px;
+  padding: 0 10px;
   cursor: pointer;
   outline: none;
   box-shadow: 2px 2px 0 var(--shadow-col);
+}
+.model-select option, .model-select optgroup {
+  background: var(--concrete);
+  color: var(--ink);
 }
 .model-select:hover, .model-select:focus { border-color: var(--filament); }
 
@@ -766,10 +775,12 @@ button { font-family: inherit; }
   padding: 10px 12px;
   font-size: 0.74rem;
   font-weight: 600;
+  text-align: left;
   cursor: pointer;
   box-shadow: 2px 2px 0 var(--shadow-col);
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 3px;
   transition: transform 0.1s ease, background 0.1s ease;
 }
@@ -1516,12 +1527,13 @@ body.canvas-focus-mode .playground-view { height: 100dvh !important; }
   .auth-btn { padding: 4px 6px; font-size: 0.6rem; gap: 4px; }
   .icon-btn-sm { width: 28px; height: 27px; }
   .hero { padding: 24px 14px 18px; }
-  .home-composer__input { padding: 11px 12px; font-size: 0.85rem; }
+  .home-composer__input { padding: 11px 12px; font-size: 16px; }
   .home-composer__btn { padding: 0 13px; font-size: 0.72rem; }
+  .quick-pill { padding: 5px 9px; font-size: 0.66rem; }
   .station { padding: 20px 14px; }
   .chat-subbar, .playground-subbar { padding: 0 8px; height: 42px; }
-  .subbar-btn { padding: 3px 7px; font-size: 0.64rem; }
-  .model-select { font-size: 0.62rem; padding: 3px 6px; max-width: 145px; }
+  .subbar-btn { height: 28px; padding: 0 7px; font-size: 0.64rem; }
+  .model-select { height: 28px; font-size: 0.62rem; padding: 0 6px; max-width: 148px; }
   .chat-scroll { padding: 10px; }
   .chat-welcome { padding: 14px; }
   .prompt-suggestions { grid-template-columns: 1fr; }
@@ -1536,7 +1548,6 @@ body.canvas-focus-mode .playground-view { height: 100dvh !important; }
   .composer-textarea { font-size: 16px; min-height: 32px; padding: 2px; }
   .btn-send, .btn-stop { padding: 5px 10px; font-size: 0.68rem; height: 28px; display: inline-flex; align-items: center; }
   .composer-footer { font-size: 0.58rem; }
-  .home-composer__input { padding: 11px 12px; font-size: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
