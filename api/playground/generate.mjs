@@ -87,7 +87,7 @@ export default async function handler(req) {
 
     const stream = await streamCompletion(messages, PLAYGROUND_SYSTEM_PROMPT, {
       userTier,
-      modelOverride: 'openai/gpt-oss-120b',
+      modelOverride: 'gemini-flash-lite-latest',
       byokApiKey: byokKey,
       byokProvider,
       temperature: 0.4,

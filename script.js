@@ -154,8 +154,12 @@ function applyViewChange(viewId, pushHistory = true) {
     const input = document.getElementById('chat-input');
     if (input && window.innerWidth >= 768) input.focus();
   } else if (viewId === 'playground') {
-    if (!currentHtml) currentHtml = DEFAULT_APP_HTML;
-    renderIframe(currentHtml);
+    if (!currentHtml) {
+      setPlaygroundMode('fresh', true);
+      renderIframe('');
+    } else {
+      renderIframe(currentHtml);
+    }
     if (window.innerWidth >= 1024) setDeskTab(playgroundDeskTab);
     else setMobilePlaygroundTab(playgroundMobileTab);
   }
@@ -2029,69 +2033,54 @@ function closeImageLightbox() {
 // ============================================================
 const PLAYGROUND_API = `${API_BASE}/api/playground/generate`;
 
-const DEFAULT_APP_HTML = `<!DOCTYPE html>
+const BLANK_CANVAS_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Tungston Focus Workbench</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <title>Tungston Playground — Blank Canvas</title>
   <style>
-    body { background: #1A1C1F; color: #F2EFE6; font-family: monospace; }
-    .shadow-hard { box-shadow: 4px 4px 0 #0B0C0D; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #141518;
+      color: #EEEEE6;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .canvas-card {
+      max-width: 440px;
+      width: 100%;
+      border: 2px solid #3D4249;
+      background: #1A1C1F;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 5px 5px 0 #000;
+    }
+    .tag {
+      display: inline-block;
+      background: #FFB800;
+      color: #0B0C0D;
+      font-weight: 900;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      padding: 3px 9px;
+      margin-bottom: 14px;
+    }
+    h1 { font-size: 18px; margin: 0 0 8px; letter-spacing: 0.02em; }
+    p { font-size: 12px; line-height: 1.6; color: #9A9B94; margin: 0; }
   </style>
 </head>
-<body class="p-6 min-h-screen flex items-center justify-center">
-  <div class="w-full max-w-md border-2 border-[#0B0C0D] bg-[#24272B] p-6 shadow-hard space-y-5">
-    <div class="flex items-center justify-between border-b-2 border-[#0B0C0D] pb-3">
-      <div class="flex items-center gap-2">
-        <span class="grid h-7 w-7 place-items-center bg-[#FFB800] text-[#0B0C0D] font-black">74</span>
-        <span class="font-bold tracking-tight">FOCUS WORKBENCH</span>
-      </div>
-      <span class="bg-[#1A1C1F] border border-[#0B0C0D] px-2 py-0.5 text-[10px] text-[#FFB800]">READY</span>
-    </div>
-    <div class="border-2 border-[#0B0C0D] bg-[#1A1C1F] p-5 text-center space-y-3">
-      <div id="timer" class="text-5xl font-black text-[#FFB800]">25:00</div>
-      <div class="flex justify-center gap-2">
-        <button id="toggle-btn" onclick="toggleTimer()" class="border-2 border-[#0B0C0D] bg-[#FFB800] text-[#0B0C0D] px-4 py-1.5 text-xs font-black">START</button>
-        <button onclick="resetTimer(25)" class="border-2 border-[#0B0C0D] bg-[#3A3F45] px-3 py-1.5 text-xs font-bold">25M</button>
-        <button onclick="resetTimer(5)" class="border-2 border-[#0B0C0D] bg-[#3A3F45] px-3 py-1.5 text-xs font-bold">5M</button>
-      </div>
-    </div>
-    <div class="space-y-2">
-      <div class="flex gap-2">
-        <input id="task-inp" type="text" placeholder="Add directive..." class="flex-1 border-2 border-[#0B0C0D] bg-[#1A1C1F] px-3 py-1.5 text-xs focus:outline-none focus:border-[#FFB800]" onkeydown="if(event.key==='Enter') addTask()">
-        <button onclick="addTask()" class="border-2 border-[#0B0C0D] bg-[#FFB800] text-[#0B0C0D] px-3 py-1.5 text-xs font-black">+</button>
-      </div>
-      <ul id="tasks" class="space-y-1.5 text-xs"></ul>
-    </div>
+<body>
+  <div class="canvas-card">
+    <span class="tag">W-74 // FRESH CANVAS</span>
+    <h1>BLANK WORKSPACE READY</h1>
+    <p>Describe any app, calculator, dashboard, or game in the prompt box — or pick a Blueprint — and click <strong>BUILD APP</strong>.</p>
   </div>
-  <script>
-    let left = 1500, tid = null;
-    function drawTime() {
-      document.getElementById('timer').innerText = String(Math.floor(left/60)).padStart(2,'0') + ':' + String(left%60).padStart(2,'0');
-    }
-    function toggleTimer() {
-      const btn = document.getElementById('toggle-btn');
-      if (tid) { clearInterval(tid); tid = null; btn.innerText = 'RESUME'; }
-      else {
-        tid = setInterval(() => { if (left > 0) { left--; drawTime(); } else { clearInterval(tid); tid = null; btn.innerText = 'START'; } }, 1000);
-        btn.innerText = 'PAUSE';
-      }
-    }
-    function resetTimer(m) { if (tid) clearInterval(tid); tid = null; left = m * 60; drawTime(); document.getElementById('toggle-btn').innerText = 'START'; }
-    let items = ["Test Groq LPU pool", "Explore Tavily web search"];
-    try { items = JSON.parse(localStorage.getItem('w74_tasks') || 'null') || items; } catch (_) {}
-    function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-    function render() {
-      const ul = document.getElementById('tasks');
-      ul.innerHTML = items.map((t, i) => '<li class="flex justify-between border border-[#0B0C0D] bg-[#1A1C1F] px-3 py-1.5"><span>'+esc(t)+'</span><button onclick="del('+i+')" class="text-[#FF3B30] font-bold">×</button></li>').join('');
-      try { localStorage.setItem('w74_tasks', JSON.stringify(items)); } catch (_) {}
-    }
-    function addTask() { const i = document.getElementById('task-inp'); if (!i.value.trim()) return; items.push(i.value.trim()); i.value=''; render(); }
-    function del(i) { items.splice(i,1); render(); }
-    render();
-  <\/script>
 </body>
 </html>`;
 
@@ -2104,12 +2093,12 @@ const BLUEPRINTS = [
   { icon: '06', title: 'Retro Canvas Game', desc: 'Keyboard arcade game + score saving', prompt: 'Build an interactive HTML5 canvas arcade game with Web Audio sound effects and high score tracker.' }
 ];
 
-let currentHtml = DEFAULT_APP_HTML;
+let currentHtml = '';
 let isPlaygroundGenerating = false;
-let playgroundGenerationMode = 'refine';
+let playgroundGenerationMode = 'fresh';
 let playgroundDeskTab = 'studio';
 let playgroundMobileTab = 'builder';
-let playgroundVersion = 1;
+let playgroundVersion = 0;
 let playgroundHistory = [];
 
 function initBlueprints() {
@@ -2131,11 +2120,16 @@ function initBlueprints() {
   });
 }
 
-function setPlaygroundMode(mode) {
+function setPlaygroundMode(mode, silent = false) {
   playgroundGenerationMode = mode;
-  playMechanicalClick(520);
+  if (!silent) playMechanicalClick(520);
   document.getElementById('mode-btn-refine')?.classList.toggle('active', mode === 'refine');
   document.getElementById('mode-btn-fresh')?.classList.toggle('active', mode === 'fresh');
+  if (!silent && mode === 'fresh' && currentHtml) {
+    currentHtml = '';
+    renderIframe('');
+    showToast('Fresh blank canvas ready');
+  }
 }
 
 function updatePromptUIState() {
@@ -2277,14 +2271,15 @@ function updateCodeDisplayOnly(html) {
 let lastRenderedIframeHtml = null;
 
 function renderIframe(html) {
+  const effectiveHtml = html && html.trim() ? html : BLANK_CANVAS_HTML;
   const iframe = document.getElementById('preview-iframe');
-  if (iframe && html !== lastRenderedIframeHtml) {
-    lastRenderedIframeHtml = html;
+  if (iframe && effectiveHtml !== lastRenderedIframeHtml) {
+    lastRenderedIframeHtml = effectiveHtml;
     const fresh = iframe.cloneNode(false);
-    fresh.srcdoc = html;
+    fresh.srcdoc = effectiveHtml;
     iframe.replaceWith(fresh);
   }
-  updateCodeDisplayOnly(html);
+  updateCodeDisplayOnly(html && html.trim() ? html : '<!-- Blank canvas: describe an app to generate standalone HTML5 -->');
 }
 
 async function handlePlaygroundGenerate(explicitPrompt = null) {
@@ -2305,7 +2300,7 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
   if (window.innerWidth < 1024) setMobilePlaygroundTab('preview');
 
   let accumulated = '';
-  const isRefine = playgroundGenerationMode === 'refine' && currentHtml;
+  const isRefine = playgroundGenerationMode === 'refine' && Boolean(currentHtml && currentHtml.trim());
 
   try {
     const headers = { 'Content-Type': 'application/json' };
@@ -2399,12 +2394,18 @@ function restoreRevisionSnapshot(idx) {
 }
 
 function copyPlaygroundHtml() {
-  if (!currentHtml) return;
+  if (!currentHtml) {
+    showToast('Build an app first to copy its HTML');
+    return;
+  }
   navigator.clipboard.writeText(currentHtml).then(() => showToast('HTML copied to clipboard'));
 }
 
 function exportPlaygroundHtml() {
-  if (!currentHtml) return;
+  if (!currentHtml) {
+    showToast('Build an app first to export');
+    return;
+  }
   downloadFile(`tungston-app-${Date.now()}.html`, currentHtml, 'text/html;charset=utf-8;');
   showToast('Exported standalone HTML5 file');
 }
