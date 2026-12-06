@@ -2602,3 +2602,59 @@ window.addEventListener('DOMContentLoaded', () => {
   renderIframe(currentHtml);
   initInitialRoute();
 });
+async function sharePlaygroundHtml() {
+  const btn = document.getElementById('share-app-btn');
+  const codeEl = document.getElementById('code-display');
+  const iframeEl = document.getElementById('preview-iframe');
+
+  const html =
+    (codeEl && codeEl.textContent && codeEl.textContent.trim()) ||
+    (iframeEl && iframeEl.getAttribute('srcdoc') && iframeEl.getAttribute('srcdoc').trim()) ||
+    '';
+
+  if (!html || html.length < 20) {
+    if (typeof showToast === 'function') showToast('Build an app in the Playground first.');
+    return;
+  }
+
+  const prevLabel = btn ? btn.textContent : 'SHARE LINK';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'SHARING...';
+  }
+
+  try {
+    const promptInput = document.getElementById('prompt-input');
+    const title = (promptInput && promptInput.value ? promptInput.value.trim().slice(0, 60) : '') || 'Tungston App';
+
+    const res = await fetch('/api/publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html, title }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url) {
+      throw new Error(data.error || 'Could not publish link.');
+    }
+
+    try {
+      await navigator.clipboard.writeText(data.url);
+    } catch (_) {}
+
+    if (typeof showToast === 'function') {
+      showToast(`Link copied: ${data.url}`);
+    }
+    if (btn) btn.textContent = 'COPIED!';
+    setTimeout(() => {
+      if (btn) btn.textContent = prevLabel;
+    }, 2500);
+  } catch (err) {
+    if (typeof showToast === 'function') {
+      showToast(err?.message || 'Failed to create share link.');
+    }
+    if (btn) btn.textContent = prevLabel;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
