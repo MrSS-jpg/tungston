@@ -3,6 +3,7 @@ import {
   getClientIp,
   getCorsHeaders,
   isOriginAllowed,
+  isValidByokKeyFormat,
   sanitizeByokProvider,
   sanitizeHeaderToken,
   streamCompletion,
@@ -40,22 +41,25 @@ export default async function handler(req) {
     const user = await verifySupabaseUser(req.headers.get('Authorization'));
     const userTier = user ? 'authenticated' : 'guest';
 
-    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
+    const rawByok = req.headers.get('x-byok-key');
+    const byokKey = sanitizeHeaderToken(rawByok);
     const byokProvider = sanitizeByokProvider(req.headers.get('x-byok-provider'));
 
-    if (!byokKey) {
-      const rateId = user ? `pg:usr:${user.id}` : `pg:ip:${ip}`;
-      const limit = checkRateLimit(rateId, userTier);
-      if (!limit.allowed) {
-        const errorMsg =
-          limit.reason === 'burst'
-            ? `Cooldown active: wait ${limit.reset}s before generating again.`
-            : `Playground quota reached (${limit.limit} builds / ${userTier === 'authenticated' ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
-        return Response.json(
-          { error: errorMsg, rate_limited: true, reset: limit.reset },
-          { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
-        );
-      }
+    if ((rawByok && !byokKey) || (byokKey && !isValidByokKeyFormat(byokKey, byokProvider))) {
+      return Response.json({ error: 'Invalid BYOK API key format.' }, { status: 400, headers: cors });
+    }
+
+    const rateId = byokKey ? `byok:pg:${ip}` : user ? `pg:usr:${user.id}` : `pg:ip:${ip}`;
+    const limit = checkRateLimit(rateId, byokKey ? 'authenticated' : userTier);
+    if (!limit.allowed) {
+      const errorMsg =
+        limit.reason === 'burst'
+          ? `Cooldown active: wait ${limit.reset}s before generating again.`
+          : `Playground quota reached (${limit.limit} builds / ${userTier === 'authenticated' || byokKey ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
+      return Response.json(
+        { error: errorMsg, rate_limited: true, reset: limit.reset },
+        { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
+      );
     }
 
     const rawBody = await req.text();
@@ -102,6 +106,9 @@ export default async function handler(req) {
       },
     });
   } catch (err) {
-    return Response.json({ error: err?.message || 'Playground generation failed.' }, { status: 500, headers: cors });
+    const safeMsg = /All .* exhausted/i.test(err?.message || '')
+      ? 'Playground engine busy; please retry in a moment.'
+      : 'Playground generation failed.';
+    return Response.json({ error: safeMsg }, { status: 500, headers: cors });
   }
 }

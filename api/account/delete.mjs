@@ -61,7 +61,7 @@ export default async function handler(req) {
       { success: true, message: 'Account permanently deleted.' },
       { headers: cors }
     );
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Account deletion failed' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Account deletion failed.' }, { status: 500, headers: cors });
   }
 }
