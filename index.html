@@ -177,9 +177,16 @@
           </button>
 
           <select id="chat-model-select" class="model-select" onchange="setChatModel(this.value)" aria-label="AI Model">
-            <option value="qwen/qwen3.8-27b">SMART · QWEN 27B</option>
-            <option value="openai/gpt-oss-20b">FAST · GPT 20B</option>
-            <option value="openai/gpt-oss-120b">DEEP · GPT 120B</option>
+            <optgroup label="GROQ LPU">
+              <option value="qwen/qwen3.8-27b">SMART · QWEN 27B</option>
+              <option value="openai/gpt-oss-20b">FAST · GPT 20B</option>
+              <option value="openai/gpt-oss-120b">DEEP · GPT 120B</option>
+            </optgroup>
+            <optgroup label="GOOGLE GEMINI (FREE TIER + VISION)">
+              <option value="gemini-3-flash-preview">GOOGLE · GEMINI 3 FLASH</option>
+              <option value="gemini-flash-lite-latest">GOOGLE · GEMINI FLASH LITE</option>
+              <option value="gemini-flash-latest">GOOGLE · GEMINI FLASH</option>
+            </optgroup>
           </select>
         </div>
 
@@ -511,6 +518,7 @@
 
       <!-- Guest / Auth Form View -->
       <div id="auth-modal-logged-out" class="modal-content space-y-3">
+        <div id="auth-config-notice" class="form-info" style="display:none;"></div>
         <div class="tab-strip">
           <button type="button" id="tab-btn-signin" onclick="setAuthModalTab('signin')" class="tab-btn active">SIGN IN</button>
           <button type="button" id="tab-btn-signup" onclick="setAuthModalTab('signup')" class="tab-btn">SIGN UP</button>
@@ -615,13 +623,14 @@
         <!-- Tab 1: BYOK API Keys -->
         <div id="settings-pane-keys" class="space-y-3">
           <p class="text-xs opacity-80 leading-relaxed">
-            Tungston includes a shared Groq LPU &amp; 16-key Tavily Web Search pool. Optionally override them with your own keys stored strictly in your browser <code class="inline-code">localStorage</code>.
+            Tungston includes a shared Groq LPU, Google Gemini &amp; 16-key Tavily Web Search pool. Optionally override them with your own keys stored strictly in your browser <code class="inline-code">localStorage</code>.
           </p>
 
           <div class="field-group">
             <label for="byok-provider-select" class="field-label">INFERENCE PROVIDER</label>
             <select id="byok-provider-select" class="field-input">
               <option value="groq">Groq (Ultra-Low Latency LPUs)</option>
+              <option value="gemini">Google Gemini (Free Tier &amp; Vision)</option>
               <option value="openrouter">OpenRouter (Multi-Model Hub)</option>
               <option value="cerebras">Cerebras (Fast Inference)</option>
             </select>

@@ -1,4 +1,4 @@
-import { checkRateLimit, getClientIp, getCorsHeaders, getGroqKeys, isOriginAllowed, sanitizeHeaderToken } from './_lib/pool.mjs';
+import { checkRateLimit, getClientIp, getCorsHeaders, getGeminiKeys, getGroqKeys, isOriginAllowed, sanitizeHeaderToken } from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
 
@@ -40,12 +40,12 @@ export default async function handler(req) {
     }
     const cleanPrompt = prompt.trim().slice(0, 800);
 
-    // Optional Gemini Imagen/Image key if configured
-    const geminiKey = byokKey?.startsWith('AIza') ? byokKey : process.env.GEMINI_API_KEY;
-    if (geminiKey) {
+    // Optional Gemini Imagen/Image key pool if configured
+    const geminiKeys = (byokKey?.startsWith('AIza') || byokKey?.startsWith('AQ.')) ? [byokKey] : getGeminiKeys();
+    for (const geminiKey of geminiKeys.slice(0, 3)) {
       try {
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${geminiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(geminiKey)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

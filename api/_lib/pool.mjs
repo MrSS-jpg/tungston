@@ -3,11 +3,16 @@
  * Shared Groq LPU Pool, Tavily Search Pool, Supabase Auth Verifier, & Sliding-Window Limiter
  */
 
-export const SUPABASE_URL =
-  process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://vhubdozlyjqpvpqcacdv.supabase.co';
-export const SUPABASE_ANON_KEY =
+export const SUPABASE_URL = (
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  ''
+).trim();
+export const SUPABASE_ANON_KEY = (
+  process.env.SUPABASE_ANON_KEY ||
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZodWJkb3pseWpxcHZwcWNhY2R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0NTc2MzksImV4cCI6MjEwNzAzMzYzOX0.SJCXi2CLCcyz7NtOl9IVmJBbHVxKoGHa9jES4rThUFM';
+  ''
+).trim();
 
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': 'https://tungston-hazel.vercel.app',
@@ -39,7 +44,7 @@ export function getCorsHeaders(req) {
   return noCorsOrigin;
 }
 
-const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras']);
+const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras', 'gemini']);
 
 export function sanitizeHeaderToken(raw) {
   if (typeof raw !== 'string') return undefined;
@@ -57,8 +62,10 @@ export function sanitizeByokProvider(raw) {
 
 const groqCooldowns = new Map();
 const tavilyCooldowns = new Map();
+const geminiCooldowns = new Map();
 let groqIdx = 0;
 let tavilyIdx = 0;
+let geminiIdx = 0;
 
 // In-memory sliding-window burst + quota store
 const rateStore = new Map();
@@ -81,6 +88,7 @@ export function getClientIp(req) {
 }
 
 export async function verifySupabaseUser(authHeader) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
   if (!token || token === 'guest' || token === 'undefined') return null;
@@ -147,19 +155,20 @@ export function checkRateLimit(clientId, tier = 'guest') {
   return { allowed: true, limit: limitMax, remaining: limitMax - rec.timestamps.length, reset: 0 };
 }
 
-function parseKeys(combinedEnv, numberedPrefix, singleEnv, requiredPrefix) {
+function parseKeys(combinedEnv, numberedPrefix, singleEnv, requiredPrefixes) {
+  const prefixes = Array.isArray(requiredPrefixes) ? requiredPrefixes : [requiredPrefixes];
   const raw = [];
   if (combinedEnv) {
     for (const part of combinedEnv.split(/[\s,;]+/)) raw.push(part);
   }
-  for (let i = 1; i <= 20; i++) raw.push(process.env[`${numberedPrefix}_${i}`]);
+  for (let i = 1; i <= 25; i++) raw.push(process.env[`${numberedPrefix}_${i}`]);
   raw.push(singleEnv);
 
   return Array.from(
     new Set(
       raw
         .map((k) => k?.trim())
-        .filter((k) => Boolean(k && k.startsWith(requiredPrefix) && k.length > 16))
+        .filter((k) => Boolean(k && k.length > 16 && prefixes.some((p) => k.startsWith(p))))
     )
   );
 }
@@ -172,14 +181,23 @@ export function getTavilyKeys() {
   return parseKeys(process.env.TAVILY_API_KEYS, 'TAVILY_API_KEY', process.env.TAVILY_API_KEY, 'tvly-');
 }
 
-function getOrderedKeys(keys, cooldownMap, isGroq) {
+export function getGeminiKeys() {
+  return parseKeys(
+    process.env.GEMINI_API_KEYS || process.env.GOOGLE_API_KEYS,
+    'GEMINI_API_KEY',
+    process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
+    ['AIza', 'AQ.']
+  );
+}
+
+function getOrderedKeys(keys, cooldownMap, poolType) {
   if (!keys.length) return [];
   const now = Date.now();
   for (const [k, exp] of cooldownMap.entries()) {
     if (now > exp) cooldownMap.delete(k);
   }
 
-  const idx = isGroq ? groqIdx++ : tavilyIdx++;
+  const idx = poolType === 'groq' ? groqIdx++ : poolType === 'gemini' ? geminiIdx++ : tavilyIdx++;
   const start = idx % keys.length;
   const ordered = [];
   for (let i = 0; i < keys.length; i++) ordered.push(keys[(start + i) % keys.length]);
@@ -190,6 +208,11 @@ function getOrderedKeys(keys, cooldownMap, isGroq) {
 }
 
 export const ACTIVE_GROQ_MODELS = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'];
+export const ACTIVE_GEMINI_MODELS = [
+  'gemini-3-flash-preview',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+];
 
 const MODEL_ALIASES = {
   'qwen-2.5-72b': 'qwen/qwen3.8-27b',
@@ -201,13 +224,37 @@ const MODEL_ALIASES = {
   'openai/gpt-oss-120b': 'openai/gpt-oss-120b',
   'gpt-20b': 'openai/gpt-oss-20b',
   'openai/gpt-oss-20b': 'openai/gpt-oss-20b',
+  'gemini-2.5-flash': 'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite': 'gemini-flash-lite-latest',
+  'gemini-3-flash': 'gemini-3-flash-preview',
+  'gemini-3-flash-preview': 'gemini-3-flash-preview',
+  'gemini-flash-lite': 'gemini-flash-lite-latest',
+  'gemini-flash-lite-latest': 'gemini-flash-lite-latest',
+  'gemini-flash': 'gemini-flash-latest',
+  'gemini-flash-latest': 'gemini-flash-latest',
 };
+
+export function isGeminiModel(requested) {
+  if (!requested) return false;
+  const trimmed = requested.trim().toLowerCase();
+  return trimmed.startsWith('gemini');
+}
 
 export function resolveGroqModel(requested, fallback = 'qwen/qwen3.8-27b') {
   if (!requested) return fallback;
   const trimmed = requested.trim();
-  if (MODEL_ALIASES[trimmed]) return MODEL_ALIASES[trimmed];
+  const mapped = MODEL_ALIASES[trimmed];
+  if (mapped && ACTIVE_GROQ_MODELS.includes(mapped)) return mapped;
   if (ACTIVE_GROQ_MODELS.includes(trimmed)) return trimmed;
+  return fallback;
+}
+
+export function resolveGeminiModel(requested, fallback = 'gemini-3-flash-preview') {
+  if (!requested) return fallback;
+  const trimmed = requested.trim();
+  const mapped = MODEL_ALIASES[trimmed];
+  if (mapped && ACTIVE_GEMINI_MODELS.includes(mapped)) return mapped;
+  if (ACTIVE_GEMINI_MODELS.includes(trimmed)) return trimmed;
   return fallback;
 }
 
@@ -223,7 +270,7 @@ export async function formulateSearchQuery(userPrompt, history = [], byokGroqKey
   const cleanDirect = userPrompt.replace(/^\/search\s+/i, '').trim().slice(0, 280);
   if (cleanDirect.length <= 4) return cleanDirect;
 
-  const keys = byokGroqKey ? [byokGroqKey] : getOrderedKeys(getGroqKeys(), groqCooldowns, true);
+  const keys = byokGroqKey ? [byokGroqKey] : getOrderedKeys(getGroqKeys(), groqCooldowns, 'groq');
   if (!keys.length) return cleanDirect;
 
   const recentUserCtx = history
@@ -277,7 +324,7 @@ export async function searchWithTavilyPool(query, options = {}) {
   const customKey = options.byokTavilyKey?.trim();
   const keys = customKey && customKey.startsWith('tvly-')
     ? [customKey]
-    : getOrderedKeys(getTavilyKeys(), tavilyCooldowns, false);
+    : getOrderedKeys(getTavilyKeys(), tavilyCooldowns, 'tavily');
 
   if (!keys.length) {
     throw new Error('NO_TAVILY_KEYS: Add TAVILY_API_KEYS in Vercel Environment Variables.');
@@ -341,7 +388,7 @@ function toOpenAIMessages(messages, supportsVision = false) {
     if (!imgs.length) return { role: m.role, content: m.content };
     if (!supportsVision) {
       const names = imgs.map((a) => a.name || a.mimeType || 'image').join(', ');
-      const note = `\n\n[Attached image file(s): ${names}. Note: Active default Groq models are text-only and cannot inspect pixel contents directly; switch to OpenRouter vision BYOK in Settings for image analysis.]`;
+      const note = `\n\n[Attached image file(s): ${names}. Note: Active default Groq models are text-only and cannot inspect pixel contents directly; switch to a Google Gemini model in the selector or OpenRouter vision BYOK in Settings for image analysis.]`;
       return { role: m.role, content: `${m.content || ''}${note}`.trim() };
     }
     const validVisionImgs = imgs.filter((a) => a.dataUrl && a.mimeType?.startsWith('image/'));
@@ -356,13 +403,133 @@ function toOpenAIMessages(messages, supportsVision = false) {
   });
 }
 
+function toGeminiContents(messages) {
+  return messages
+    .filter((m) => m.role !== 'system')
+    .map((m) => {
+      const parts = [];
+      if (m.content) parts.push({ text: m.content });
+      const imgs = (m.attachments || []).filter((a) => a?.dataUrl && a?.mimeType?.startsWith('image/'));
+      for (const img of imgs) {
+        const match = String(img.dataUrl).match(/^data:([^;]+);base64,(.+)$/);
+        if (match) {
+          parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+        }
+      }
+      if (!parts.length) parts.push({ text: ' ' });
+      return { role: m.role === 'assistant' ? 'model' : 'user', parts };
+    });
+}
+
+async function streamGeminiCompletion(messages, system, options = {}) {
+  const byokKey = options.byokApiKey?.trim();
+  const candidateKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
+  if (!candidateKeys.length) {
+    throw new Error('No Gemini API keys configured in Vercel Environment Variables (GEMINI_API_KEYS).');
+  }
+
+  const chosen = resolveGeminiModel(options.modelOverride, 'gemini-3-flash-preview');
+  const candidateModels = [chosen, ...ACTIVE_GEMINI_MODELS.filter((x) => x !== chosen)];
+  const contents = toGeminiContents(messages);
+
+  let activeRes = null;
+  let lastErr = '';
+
+  for (const modelToTry of candidateModels) {
+    for (const keyToTry of candidateKeys) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelToTry)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(keyToTry)}`;
+        const payload = {
+          contents,
+          generationConfig: {
+            temperature: options.temperature ?? 0.6,
+            maxOutputTokens: options.max_tokens ?? 4096,
+          },
+        };
+        if (system) payload.systemInstruction = { parts: [{ text: system }] };
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+
+        if (res.ok && res.body) {
+          activeRes = res;
+          break;
+        }
+
+        await res.text().catch(() => '');
+        lastErr = `Gemini model status ${res.status}`;
+        if (res.status === 429 || res.status === 503) {
+          geminiCooldowns.set(keyToTry, Date.now() + 60_000);
+          continue;
+        }
+        if (res.status === 401 || res.status === 403) {
+          geminiCooldowns.set(keyToTry, Date.now() + 3_600_000);
+          continue;
+        }
+        if (res.status === 404 || res.status === 400) break;
+      } catch (err) {
+        lastErr = err?.message || 'Upstream Gemini error';
+        continue;
+      }
+    }
+    if (activeRes) break;
+  }
+
+  if (!activeRes?.body) {
+    throw new Error(lastErr || 'All Gemini key pool accounts exhausted.');
+  }
+
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    async start(controller) {
+      const reader = activeRes.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const jsonStr = line.slice(6).trim();
+            if (!jsonStr || jsonStr === '[DONE]') continue;
+            try {
+              const data = JSON.parse(jsonStr);
+              const parts = data?.candidates?.[0]?.content?.parts || [];
+              for (const part of parts) {
+                if (!part?.thought && typeof part?.text === 'string' && part.text) {
+                  controller.enqueue(encoder.encode(part.text));
+                }
+              }
+            } catch {}
+          }
+        }
+      } catch (err) {
+        controller.enqueue(encoder.encode(`\n\n[stream error: ${err?.message || 'interrupted'}]`));
+      } finally {
+        controller.close();
+      }
+    },
+  });
+}
+
 export async function streamCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
   const byokProvider = (options.byokProvider || 'groq').toLowerCase();
   const hasImages = messages.some((m) => (m.attachments || []).some((a) => a?.dataUrl && a?.mimeType?.startsWith('image/')));
 
+  if ((byokKey && byokProvider === 'gemini') || (!byokKey && isGeminiModel(options.modelOverride))) {
+    return streamGeminiCompletion(messages, system, options);
+  }
+
   let baseUrl = 'https://api.groq.com/openai/v1/chat/completions';
-  let candidateKeys = getOrderedKeys(getGroqKeys(), groqCooldowns, true);
+  let candidateKeys = getOrderedKeys(getGroqKeys(), groqCooldowns, 'groq');
   let candidateModels = [];
   const extraHeaders = {};
 

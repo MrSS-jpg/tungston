@@ -161,9 +161,18 @@ function applyViewChange(viewId, pushHistory = true) {
   }
 }
 
+function isSupabaseCallbackHash(rawHash = window.location.hash) {
+  return /(access_token=|refresh_token=|error_description=|type=recovery|type=signup)/i.test(rawHash || '');
+}
+
 function initInitialRoute() {
   const path = window.location.pathname.toLowerCase();
-  const hash = window.location.hash.toLowerCase().replace('#', '');
+  const rawHash = window.location.hash || '';
+  if (isSupabaseCallbackHash(rawHash)) {
+    applyViewChange('ai', false);
+    return;
+  }
+  const hash = rawHash.toLowerCase().replace('#', '');
   if (hash === 'playground' || path.includes('playground') || path.includes('builder')) {
     applyViewChange('playground', false);
   } else if (hash === 'ai' || hash === 'chat' || path.includes('/ai') || path.includes('/chat')) {
@@ -174,7 +183,9 @@ function initInitialRoute() {
 }
 
 function syncViewFromLocation() {
-  const hash = window.location.hash.toLowerCase().replace('#', '');
+  const rawHash = window.location.hash || '';
+  if (isSupabaseCallbackHash(rawHash)) return;
+  const hash = rawHash.toLowerCase().replace('#', '');
   const target = ['ai', 'playground', 'dashboard'].includes(hash) ? hash : 'dashboard';
   if (target !== currentView) applyViewChange(target, false);
 }
@@ -184,27 +195,32 @@ window.addEventListener('popstate', syncViewFromLocation);
 // ============================================================
 // 4. SUPABASE AUTHENTICATION (FULL MEMBER + GUEST PASS FLOW)
 // ============================================================
-const SUPABASE_URL = 'https://vhubdozlyjqpvpqcacdv.supabase.co';
-const SUPABASE_ANON_KEY =
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZodWJkb3pseWpxcHZwcWNhY2R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0NTc2MzksImV4cCI6MjEwNzAzMzYzOX0.SJCXi2CLCcyz7NtOl9IVmJBbHVxKoGHa9jES4rThUFM';
+const CONFIG_API_ENDPOINT = '/api/config';
 
 let supabaseClient = null;
+let supabaseConfigured = false;
 let currentAuthSession = null;
 let currentAuthUser = null;
 let authModalTab = 'signin'; // 'signin' | 'signup' | 'reset' | 'update-password'
 
-function initSupabaseAuth() {
+async function initSupabaseAuth() {
+  const noticeEl = document.getElementById('auth-config-notice');
   try {
-    if (window.supabase && typeof window.supabase.createClient === 'function') {
-      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const cfgRes = await fetch(CONFIG_API_ENDPOINT, { cache: 'no-store' });
+    const cfg = cfgRes.ok ? await cfgRes.json().catch(() => ({})) : {};
+    const supaUrl = cfg?.supabaseUrl || '';
+    const supaAnon = cfg?.supabaseAnonKey || '';
+    supabaseConfigured = Boolean(cfg?.supabaseReady && supaUrl && supaAnon);
 
-      supabaseClient.auth.getSession().then(({ data, error }) => {
-        if (!error && data?.session) {
-          currentAuthSession = data.session;
-          currentAuthUser = data.session.user;
-        }
-        updateAuthUI();
-      }).catch(() => updateAuthUI());
+    if (supabaseConfigured && window.supabase && typeof window.supabase.createClient === 'function') {
+      if (noticeEl) { noticeEl.textContent = ''; noticeEl.style.display = 'none'; }
+      supabaseClient = window.supabase.createClient(supaUrl, supaAnon, {
+        auth: {
+          detectSessionInUrl: true,
+          persistSession: true,
+          autoRefreshToken: true,
+        },
+      });
 
       supabaseClient.auth.onAuthStateChange((event, session) => {
         currentAuthSession = session || null;
@@ -213,6 +229,7 @@ function initSupabaseAuth() {
 
         if (event === 'PASSWORD_RECOVERY') {
           authModalTab = 'update-password';
+          setAuthModalTab('update-password');
           openAuthModal();
           setAuthInfo('Recovery active — enter your new password below.');
         } else if (event === 'SIGNED_IN') {
@@ -222,12 +239,27 @@ function initSupabaseAuth() {
           showToast('Signed out. Free Guest Pass active.');
         }
       });
-    } else {
+
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (!error && data?.session) {
+        currentAuthSession = data.session;
+        currentAuthUser = data.session.user;
+      }
+      if (isSupabaseCallbackHash()) {
+        try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+      }
       updateAuthUI();
+      return;
     }
-  } catch (_) {
-    updateAuthUI();
+  } catch (_) {}
+
+  supabaseClient = null;
+  supabaseConfigured = false;
+  if (noticeEl) {
+    noticeEl.textContent = 'Member auth requires an active Supabase project (SUPABASE_URL & SUPABASE_ANON_KEY in Vercel). Continue immediately with Free Guest Pass below.';
+    noticeEl.style.display = 'block';
   }
+  updateAuthUI();
 }
 
 function updateAuthUI() {
@@ -255,7 +287,7 @@ function updateAuthUI() {
     if (unverifiedBanner) unverifiedBanner.style.display = isVerified ? 'none' : 'flex';
     if (unverifiedEmail) unverifiedEmail.textContent = currentAuthUser.email;
     if (welcomeStatus) {
-      welcomeStatus.textContent = `Member authenticated (${currentAuthUser.email}). Groq LPU cluster + Tavily live web search active.`;
+      welcomeStatus.textContent = `Member authenticated (${currentAuthUser.email}). Groq + Google Gemini + Tavily live web search active.`;
     }
   } else {
     if (dotEl) dotEl.className = 'auth-dot guest';
@@ -264,7 +296,7 @@ function updateAuthUI() {
     if (loggedOutView) loggedOutView.style.display = 'block';
     if (unverifiedBanner) unverifiedBanner.style.display = 'none';
     if (welcomeStatus) {
-      welcomeStatus.textContent = 'Free Guest Pass active. Groq LPU reasoning + Tavily live web search ready — no signup needed.';
+      welcomeStatus.textContent = 'Free Guest Pass active. Groq + Google Gemini + Tavily live web search ready — no signup needed.';
     }
   }
 }
@@ -369,7 +401,11 @@ async function handleAuthSubmit(e) {
   }
 
   if (!supabaseClient) {
-    return setAuthError('Auth service unavailable. Click Continue with Free Guest Pass.');
+    return setAuthError(
+      supabaseConfigured
+        ? 'Auth client failed to initialize. Reload or continue with Free Guest Pass.'
+        : 'Supabase project is not configured on this deployment yet. Use Free Guest Pass below or add SUPABASE_URL + SUPABASE_ANON_KEY in Vercel.'
+    );
   }
 
   if (btn) { btn.disabled = true; btn.style.opacity = '0.7'; }
@@ -563,7 +599,15 @@ try {
   if (Array.isArray(savedProjects)) projects = savedProjects;
   activeProjectId = localStorage.getItem(ACTIVE_PROJ_KEY) || null;
   const savedModel = localStorage.getItem(MODEL_KEY);
-  if (savedModel && ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'].includes(savedModel)) {
+  const allowedModels = [
+    'openai/gpt-oss-20b',
+    'qwen/qwen3.8-27b',
+    'openai/gpt-oss-120b',
+    'gemini-3-flash-preview',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest'
+  ];
+  if (savedModel && allowedModels.includes(savedModel)) {
     currentChatModel = savedModel;
   }
   const savedWs = localStorage.getItem(WEB_SEARCH_KEY);
