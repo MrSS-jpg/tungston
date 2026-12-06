@@ -1583,7 +1583,209 @@ async function __HANDLER__(req) {
 
 return __HANDLER__;
 })();
+const publishAppHandler = (() => {
+  const MAX_HTML_BYTES = 512 * 1024; // 512KB cap per shared app
+  const SLUG_RE = /^[a-z0-9_-]{4,24}$/i;
 
+  async function ensurePublishedAppsTable(db) {
+    await db
+      .prepare(
+        'CREATE TABLE IF NOT EXISTS published_apps (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT \'Tungston App\', html_code TEXT NOT NULL, created_at INTEGER NOT NULL);'
+      )
+      .run();
+  }
+
+  function makeSlug() {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    const bytes = crypto.getRandomValues(new Uint8Array(7));
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) {
+      out += chars[bytes[i] % chars.length];
+    }
+    return out;
+  }
+
+  function escapeHtmlAttr(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function renderViewerPage(appRow, origin) {
+    const safeTitle = escapeHtmlAttr(appRow.title || 'Tungston App');
+    // Encode HTML safely inside a JSON script tag so </script> inside user code cannot break the page
+    const safeJsonHtml = JSON.stringify(String(appRow.html_code || '')).replace(/</g, '\\u003c');
+    const safeOrigin = escapeHtmlAttr(origin || '/');
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle} — Tungston</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; background: #0b0c0d; color: #eeeee6; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+    .shell { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+    iframe { flex: 1; width: 100%; height: 100%; border: none; background: #ffffff; }
+    .bar {
+      height: 40px;
+      background: #0b0c0d;
+      border-top: 2px solid #26292e;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+    }
+    .brand { display: flex; align-items: center; gap: 8px; color: #eeeee6; font-weight: 700; }
+    .badge { background: #ffb800; color: #0b0c0d; padding: 2px 6px; font-weight: 800; font-size: 10px; }
+    .cta {
+      color: #ffb800;
+      text-decoration: none;
+      font-weight: 700;
+      border: 1px solid #ffb800;
+      padding: 4px 10px;
+    }
+    .cta:hover { background: #ffb800; color: #0b0c0d; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <iframe id="appFrame" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+    <div class="bar">
+      <div class="brand">
+        <span class="badge">W-74</span>
+        <span>${safeTitle}</span>
+      </div>
+      <a class="cta" href="${safeOrigin}/playground">MAKE YOUR OWN ON TUNGSTON →</a>
+    </div>
+  </div>
+  <script id="tungstonAppData" type="application/json">${safeJsonHtml}</script>
+  <script>
+    const rawHtml = JSON.parse(document.getElementById('tungstonAppData').textContent || '""');
+    document.getElementById('appFrame').srcdoc = rawHtml;
+  </script>
+</body>
+</html>`;
+  }
+
+  return async function handlePublishOrView(request, path) {
+    const cors = getCorsHeaders(request);
+
+    // 1. POST /api/publish -> saves HTML to D1 and returns a shareable link
+    if (path === '/api/publish') {
+      if (!isOriginAllowed(request)) {
+        return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+      }
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: cors });
+      }
+      if (request.method !== 'POST') {
+        return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+      }
+
+      const db = getD1();
+      if (!db) {
+        return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
+      }
+
+      const ip = getClientIp(request);
+      const limit = checkRateLimit(`pub:${ip}`, 'guest');
+      if (!limit.allowed) {
+        return Response.json(
+          { error: `Publish cooldown active. Retry in ${limit.reset}s.` },
+          { status: 429, headers: cors }
+        );
+      }
+
+      const rawBody = await request.text();
+      if (rawBody.length > MAX_HTML_BYTES + 4096) {
+        return Response.json({ error: 'App code too large (max 512KB).' }, { status: 413, headers: cors });
+      }
+
+      let body = null;
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        return Response.json({ error: 'Invalid JSON body.' }, { status: 400, headers: cors });
+      }
+
+      const htmlCode = typeof body?.html === 'string' ? body.html.trim() : typeof body?.html_code === 'string' ? body.html_code.trim() : '';
+      if (!htmlCode || htmlCode.length < 20) {
+        return Response.json({ error: 'Missing HTML code to publish.' }, { status: 400, headers: cors });
+      }
+      if (htmlCode.length > MAX_HTML_BYTES) {
+        return Response.json({ error: 'HTML exceeds 512KB limit.' }, { status: 413, headers: cors });
+      }
+
+      const rawTitle = typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : 'Tungston App';
+
+      await ensurePublishedAppsTable(db);
+
+      let slug = makeSlug();
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const exists = await db.prepare('SELECT id FROM published_apps WHERE id = ?').bind(slug).first();
+        if (!exists) break;
+        slug = makeSlug();
+      }
+
+      await db
+        .prepare('INSERT INTO published_apps (id, title, html_code, created_at) VALUES (?, ?, ?, ?)')
+        .bind(slug, rawTitle, htmlCode, Date.now())
+        .run();
+
+      const origin = new URL(request.url).origin;
+      const shareUrl = `${origin}/app/${slug}`;
+
+      return Response.json(
+        { id: slug, url: shareUrl, title: rawTitle },
+        { status: 201, headers: { ...cors, 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    // 2. GET /app/:id -> renders the saved app in a sandboxed iframe
+    const match = path.match(/^\/app\/([a-z0-9_-]{4,24})$/i);
+    if (match) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405 });
+      }
+      const id = match[1];
+      if (!SLUG_RE.test(id)) {
+        return new Response('Invalid app link.', { status: 400 });
+      }
+
+      const db = getD1();
+      if (!db) {
+        return new Response('Database not bound.', { status: 503 });
+      }
+
+      await ensurePublishedAppsTable(db);
+      const row = await db.prepare('SELECT id, title, html_code FROM published_apps WHERE id = ?').bind(id).first();
+
+      if (!row) {
+        return new Response(
+          '<!DOCTYPE html><html><body style="background:#0b0c0d;color:#eeeee6;font-family:sans-serif;padding:40px;"><h2>App not found</h2><p>This shared Tungston link does not exist or was removed.</p><a href="/" style="color:#ffb800;">Back to Tungston</a></body></html>',
+          { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      }
+
+      const origin = new URL(request.url).origin;
+      return new Response(renderViewerPage(row, origin), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=60',
+        },
+      });
+    }
+
+    return null;
+  };
+})();
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
@@ -1621,6 +1823,10 @@ export default {
     if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request));
     if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request));
     if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request));
+    if (path === '/api/publish' || /^\/app\/[^/]+$/i.test(path)) {
+  const appRes = await publishAppHandler(request, path);
+  if (appRes) return withSecurityHeaders(appRes);
+}
     if (path.startsWith('/api/')) {
       return withSecurityHeaders(Response.json({ error: 'API route not found' }, { status: 404 }));
     }
