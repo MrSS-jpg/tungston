@@ -50,18 +50,18 @@ export default {
     }
 
     if (env.ASSETS) {
-      // Map clean extensionless routes to their HTML entrypoints
-      const cleanRoutes = {
-        '/ai': '/ai.html',
-        '/chat': '/chat.html',
-        '/playground': '/playground.html',
-        '/builder': '/builder.html',
-      };
-      const targetPath = cleanRoutes[path.toLowerCase()];
-      const assetReq = targetPath
-        ? new Request(new URL(targetPath, url.origin).toString(), request)
+      // Cloudflare Pages serves *.html at extensionless paths and 308-redirects *.html -> extensionless.
+      // Fetch extensionless routes directly so Pretty URLs does not trigger a self-redirect loop.
+      const lower = path.toLowerCase();
+      const targetReq = path !== lower
+        ? new Request(new URL(`${lower}${url.search}`, url.origin).toString(), request)
         : request;
-      const res = await env.ASSETS.fetch(assetReq);
+      let res = await env.ASSETS.fetch(targetReq);
+      if (res.status === 404 && ['/ai', '/chat', '/playground', '/builder'].includes(lower)) {
+        res = await env.ASSETS.fetch(
+          new Request(new URL(`${lower}.html${url.search}`, url.origin).toString(), request)
+        );
+      }
       return withSecurityHeaders(res);
     }
 
