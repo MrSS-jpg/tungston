@@ -709,7 +709,43 @@
     </div>
   </div>
 
-  <!-- 5. Global Toast Container -->
+  <!-- 5. Published App & Admin Links Modal -->
+  <div id="publish-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="publish-modal-title">
+    <div class="brutalist-modal max-w-lg">
+      <div class="modal-header">
+        <span id="publish-modal-title" class="modal-title">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span>APP PUBLISHED // LIVE LINKS</span>
+        </span>
+        <button type="button" class="modal-close" onclick="closePublishModal()" aria-label="Close">[X]</button>
+      </div>
+      <div class="modal-content space-y-4">
+        <div class="field-group">
+          <label for="publish-public-url" class="field-label">PUBLIC MINI-APP LINK (COPIED)</label>
+          <div class="flex gap-2">
+            <input id="publish-public-url" type="text" readonly class="field-input flex-1 text-xs" />
+            <button type="button" onclick="copyPublishField('publish-public-url', 'Public link copied')" class="btn-primary-inline">COPY</button>
+            <a id="publish-public-open" href="#" target="_blank" rel="noopener noreferrer" class="subbar-btn subbar-btn--accent">OPEN ↗</a>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="publish-admin-url" class="field-label">CREATOR ADMIN DASHBOARD (VIEW, FILTER &amp; EXPORT RECORDS)</label>
+          <div class="flex gap-2">
+            <input id="publish-admin-url" type="text" readonly class="field-input flex-1 text-xs" />
+            <button type="button" onclick="copyPublishField('publish-admin-url', 'Admin link copied')" class="btn-primary-inline">COPY</button>
+            <a id="publish-admin-open" href="#" target="_blank" rel="noopener noreferrer" class="subbar-btn">ADMIN ↗</a>
+          </div>
+        </div>
+
+        <div class="form-info text-[11px] leading-relaxed">
+          Built-in D1 database active: <code class="inline-code">await Tungston.save(collection, data)</code> and <code class="inline-code">await Tungston.load(collection)</code> work inside your published app, and your admin key is saved in this browser.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Global Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script src="script.js"></script>

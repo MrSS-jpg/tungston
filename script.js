@@ -2402,18 +2402,89 @@ function updateCodeDisplayOnly(html) {
   if (pgBytes) pgBytes.textContent = `${bytes} bytes streamed`;
 }
 
+const PREVIEW_DB_PREFIX = 'tungston:preview_db:';
+
+const TUNGSTON_PREVIEW_SHIM = `<script>(function(){var p=new Map(),s=0;window.addEventListener('message',function(e){var m=e&&e.data;if(!m||m.__tungston_db_res!==true)return;var entry=p.get(m.reqId);if(!entry)return;p.delete(m.reqId);clearTimeout(entry.t);if(m.ok)entry.res(m.result);else entry.rej(new Error(m.error||'Tungston DB error'));});function callHost(action,col,data,opts){return new Promise(function(resolve,reject){if(typeof col!=='string'||!col.trim()){reject(new Error('Collection name must be a non-empty string.'));return;}var cleanCol=col.trim();var payloadData=undefined;if(action==='save'){if(data===undefined){reject(new Error('Tungston.save requires data to save.'));return;}try{payloadData=data===null?null:JSON.parse(JSON.stringify(data));}catch(err){reject(new Error('Data must be JSON-serializable.'));return;}}if(!window.parent||window.parent===window){reject(new Error('Tungston host unavailable.'));return;}var reqId='tdb_'+(++s)+'_'+Math.random().toString(36).slice(2,7);var t=setTimeout(function(){if(p.has(reqId)){p.delete(reqId);reject(new Error('Tungston DB request timed out.'));}},15000);p.set(reqId,{res:resolve,rej:reject,t:t});window.parent.postMessage({__tungston_db:true,reqId:reqId,action:action,collection:cleanCol,data:payloadData,options:opts||null},'*');});}window.Tungston={save:function(collection,data){return callHost('save',collection,data);},load:function(collection,options){return callHost('load',collection,undefined,options);}};})();<\/script>`;
+
+function injectPreviewTungstonShim(htmlCode) {
+  const html = String(htmlCode || '');
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (m) => m + TUNGSTON_PREVIEW_SHIM);
+  }
+  if (/<html\b[^>]*>/i.test(html)) {
+    return html.replace(/<html\b[^>]*>/i, (m) => m + TUNGSTON_PREVIEW_SHIM);
+  }
+  if (/<!doctype\b[^>]*>/i.test(html)) {
+    return html.replace(/<!doctype\b[^>]*>/i, (m) => m + TUNGSTON_PREVIEW_SHIM);
+  }
+  return TUNGSTON_PREVIEW_SHIM + html;
+}
+
+window.addEventListener('message', (ev) => {
+  const previewFrame = document.getElementById('preview-iframe');
+  if (!previewFrame || ev.source !== previewFrame.contentWindow) return;
+  const msg = ev.data;
+  if (!msg || msg.__tungston_db !== true || !msg.reqId) return;
+
+  const reply = (ok, result, error) => {
+    try {
+      previewFrame.contentWindow.postMessage(
+        { __tungston_db_res: true, reqId: msg.reqId, ok, result, error },
+        '*'
+      );
+    } catch (_) {}
+  };
+
+  try {
+    const col = typeof msg.collection === 'string' ? msg.collection.trim() : '';
+    if (!col) return reply(false, null, 'Collection name is required.');
+    const storageKey = `${PREVIEW_DB_PREFIX}${col}`;
+    let list = [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      if (Array.isArray(parsed)) list = parsed;
+    } catch (_) {}
+
+    if (msg.action === 'save') {
+      const rec = {
+        id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        collection: col,
+        data: msg.data,
+        created_at: Date.now()
+      };
+      list.unshift(rec);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(list.slice(0, 500)));
+      } catch (_) {}
+      return reply(true, rec);
+    }
+
+    if (msg.action === 'load') {
+      const order = msg.options?.order === 'asc' ? 'asc' : 'desc';
+      const limit = Math.min(Math.max(Number(msg.options?.limit) || 200, 1), 500);
+      const out = (order === 'asc' ? [...list].reverse() : list).slice(0, limit);
+      return reply(true, out);
+    }
+
+    return reply(false, null, 'Unsupported Tungston DB action.');
+  } catch (err) {
+    return reply(false, null, err?.message || 'Preview database error.');
+  }
+});
+
 let lastRenderedIframeHtml = null;
 
 function renderIframe(html) {
-  const effectiveHtml = html && html.trim() ? html : BLANK_CANVAS_HTML;
+  const hasAppHtml = Boolean(html && html.trim());
+  const effectiveHtml = hasAppHtml ? html : BLANK_CANVAS_HTML;
   const iframe = document.getElementById('preview-iframe');
   if (iframe && effectiveHtml !== lastRenderedIframeHtml) {
     lastRenderedIframeHtml = effectiveHtml;
     const fresh = iframe.cloneNode(false);
-    fresh.srcdoc = effectiveHtml;
+    fresh.srcdoc = hasAppHtml ? injectPreviewTungstonShim(effectiveHtml) : effectiveHtml;
     iframe.replaceWith(fresh);
   }
-  updateCodeDisplayOnly(html && html.trim() ? html : '<!-- Blank canvas: describe an app to generate standalone HTML5 -->');
+  updateCodeDisplayOnly(hasAppHtml ? html : '<!-- Blank canvas: describe an app to generate standalone HTML5 -->');
 }
 
 async function handlePlaygroundGenerate(explicitPrompt = null) {
@@ -2548,7 +2619,7 @@ function exportPlaygroundHtml() {
 // 11. EVENT LISTENERS & BOOTSTRAP
 // ============================================================
 window.addEventListener('click', (e) => {
-  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal'].forEach((id) => {
+  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el && e.target === el) el.classList.remove('open');
   });
@@ -2557,7 +2628,7 @@ window.addEventListener('click', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (document.body.classList.contains('canvas-focus-mode')) toggleFocusMode();
-    ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal'].forEach((id) => {
+    ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal'].forEach((id) => {
       document.getElementById(id)?.classList.remove('open');
     });
   }
@@ -2602,14 +2673,40 @@ window.addEventListener('DOMContentLoaded', () => {
   renderIframe(currentHtml);
   initInitialRoute();
 });
+function openPublishModal(data) {
+  const modal = document.getElementById('publish-modal');
+  const pubInp = document.getElementById('publish-public-url');
+  const pubOpen = document.getElementById('publish-public-open');
+  const admInp = document.getElementById('publish-admin-url');
+  const admOpen = document.getElementById('publish-admin-open');
+
+  const publicUrl = data?.url || '';
+  const adminUrl = data?.adminUrl || (publicUrl ? `${publicUrl}/admin` : '');
+
+  if (pubInp) pubInp.value = publicUrl;
+  if (pubOpen && publicUrl) pubOpen.href = publicUrl;
+  if (admInp) admInp.value = adminUrl;
+  if (admOpen && adminUrl) admOpen.href = adminUrl;
+  modal?.classList.add('open');
+}
+
+function closePublishModal() {
+  document.getElementById('publish-modal')?.classList.remove('open');
+}
+
+function copyPublishField(inputId, toastMsg) {
+  const inp = document.getElementById(inputId);
+  if (!inp?.value) return;
+  navigator.clipboard.writeText(inp.value).then(() => showToast(toastMsg || 'Copied to clipboard')).catch(() => {});
+}
+
 async function sharePlaygroundHtml() {
   const btn = document.getElementById('share-app-btn');
   const codeEl = document.getElementById('code-display');
-  const iframeEl = document.getElementById('preview-iframe');
 
   const html =
-    (codeEl && codeEl.textContent && codeEl.textContent.trim()) ||
-    (iframeEl && iframeEl.getAttribute('srcdoc') && iframeEl.getAttribute('srcdoc').trim()) ||
+    (currentHtml && currentHtml.trim()) ||
+    (codeEl && codeEl.textContent && !codeEl.textContent.startsWith('<!-- Blank canvas') && codeEl.textContent.trim()) ||
     '';
 
   if (!html || html.length < 20) {
@@ -2626,10 +2723,12 @@ async function sharePlaygroundHtml() {
   try {
     const promptInput = document.getElementById('prompt-input');
     const title = (promptInput && promptInput.value ? promptInput.value.trim().slice(0, 60) : '') || 'Tungston App';
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
 
     const res = await fetch('/api/publish', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ html, title }),
     });
 
@@ -2638,9 +2737,15 @@ async function sharePlaygroundHtml() {
       throw new Error(data.error || 'Could not publish link.');
     }
 
+    if (data.id && data.adminKey) {
+      try { localStorage.setItem(`tungston:app_admin:${data.id}`, data.adminKey); } catch (_) {}
+    }
+
     try {
       await navigator.clipboard.writeText(data.url);
     } catch (_) {}
+
+    openPublishModal(data);
 
     if (typeof showToast === 'function') {
       showToast(`Link copied: ${data.url}`);
