@@ -40,20 +40,35 @@ export const CORS_HEADERS = {
 const ALLOWED_ORIGIN_PATTERNS = [
   /^https:\/\/tungston\.pages\.dev$/i,
   /^https:\/\/[a-z0-9-]+\.tungston\.pages\.dev$/i,
-  /^https:\/\/tungston[a-z0-9-]*\.pages\.dev$/i,
-  /^https:\/\/tungston[a-z0-9-]*\.[a-z0-9-]+\.workers\.dev$/i,
+  /^https:\/\/tungston\.saisaran-llt723\.workers\.dev$/i,
   /^https:\/\/tungston-hazel\.vercel\.app$/i,
-  /^https:\/\/tungston[a-z0-9-]*\.vercel\.app$/i,
-  /^http:\/\/localhost(?::\d+)?$/i,
-  /^http:\/\/127\.0\.0\.1(?::\d+)?$/i,
 ];
+
+function isLoopbackHost(hostname) {
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
 
 export function isOriginAllowed(req) {
   const origin = req?.headers?.get('origin');
-  if (!origin) return true; // Same-origin navigations or direct non-browser CLI clients
+  const secFetchSite = (req?.headers?.get('sec-fetch-site') || '').toLowerCase();
+  if (!origin) {
+    // Reject cross-site browser requests that omit Origin
+    if (secFetchSite === 'cross-site') return false;
+    return true;
+  }
   try {
-    if (req?.url && new URL(origin).origin === new URL(req.url).origin) return true;
-  } catch {}
+    const oUrl = new URL(origin);
+    if (req?.url) {
+      const rUrl = new URL(req.url);
+      if (oUrl.origin === rUrl.origin) return true;
+      // Only trust loopback browser origins when the request itself targets loopback dev
+      if (oUrl.protocol === 'http:' && isLoopbackHost(oUrl.hostname) && isLoopbackHost(rUrl.hostname)) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
   return ALLOWED_ORIGIN_PATTERNS.some((rx) => rx.test(origin));
 }
 
@@ -77,6 +92,14 @@ export function sanitizeHeaderToken(raw) {
   return trimmed;
 }
 
+export function isValidByokKeyFormat(key, provider) {
+  if (!key || typeof key !== 'string' || /\s/.test(key) || key.length < 20 || key.length > 256) return false;
+  if (provider === 'groq') return key.startsWith('gsk_') && key.length >= 24;
+  if (provider === 'gemini') return (key.startsWith('AIza') || key.startsWith('AQ.')) && key.length >= 24;
+  if (provider === 'tavily') return key.startsWith('tvly-') && key.length >= 20;
+  return true;
+}
+
 export function sanitizeByokProvider(raw) {
   const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : 'groq';
   return ALLOWED_BYOK_PROVIDERS.has(clean) ? clean : 'groq';
@@ -92,23 +115,29 @@ let geminiIdx = 0;
 // In-memory sliding-window burst + quota store
 const rateStore = new Map();
 
+function cleanIpCandidate(raw) {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed.length > 64) return '';
+  return /^[0-9a-fA-F:.%]+$/.test(trimmed) ? trimmed : '';
+}
+
 export function getClientIp(req) {
-  // Prefer Cloudflare / Vercel edge-verified IP headers; avoid trusting client-spoofable headers first
-  if (req.headers.get('cf-ray')) {
-    const cfIp = req.headers.get('cf-connecting-ip')?.trim();
-    if (cfIp) return cfIp.slice(0, 64);
+  // Prefer Cloudflare / Vercel edge-verified IP headers; never trust spoofable X-Real-IP over edge headers
+  if (req.headers.get('cf-ray') || getD1()) {
+    const cfIp = cleanIpCandidate(req.headers.get('cf-connecting-ip'));
+    if (cfIp) return cfIp;
   }
   const vercelChain = req.headers.get('x-vercel-forwarded-for');
   if (vercelChain) {
-    const first = vercelChain.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const first = cleanIpCandidate(vercelChain.split(',')[0]);
+    if (first) return first;
   }
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp.slice(0, 64);
+  const realIp = cleanIpCandidate(req.headers.get('x-real-ip'));
+  if (realIp) return realIp;
   const xff = req.headers.get('x-forwarded-for');
   if (xff) {
-    const tail = xff.split(',').pop()?.trim();
-    if (tail) return tail.slice(0, 64);
+    const tail = cleanIpCandidate(xff.split(',').pop());
+    if (tail) return tail;
   }
   return '127.0.0.1';
 }
@@ -129,13 +158,13 @@ function b64UrlDecode(str) {
 }
 
 export function getAuthSecret() {
+  // Never fall back to third-party AI provider API keys for JWT HMAC signing
   return (
     readEnv('AUTH_JWT_SECRET') ||
+    readEnv('SUPABASE_JWT_SECRET') ||
     readEnv('SUPABASE_SERVICE_ROLE_KEY') ||
-    readEnv('GROQ_API_KEYS') ||
-    readEnv('GEMINI_API_KEYS') ||
     ''
-  ).slice(0, 64);
+  ).slice(0, 128);
 }
 
 export async function signD1Jwt(payload) {
@@ -157,11 +186,14 @@ export async function signD1Jwt(payload) {
 
 export async function verifyD1Jwt(token) {
   const secret = getAuthSecret();
-  if (!secret || !token) return null;
+  if (!secret || !token || typeof token !== 'string' || token.length > 2048) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [headerB64, bodyB64, sigB64] = parts;
   try {
+    const header = JSON.parse(new TextDecoder().decode(b64UrlDecode(headerB64)));
+    if (header?.alg !== 'HS256' || header?.typ !== 'JWT') return null;
+
     const key = await crypto.subtle.importKey(
       'raw',
       new TextEncoder().encode(secret),
@@ -177,11 +209,32 @@ export async function verifyD1Jwt(token) {
     );
     if (!ok) return null;
     const payload = JSON.parse(new TextDecoder().decode(b64UrlDecode(bodyB64)));
-    if (!payload?.sub || (payload.exp && Date.now() / 1000 > payload.exp)) return null;
+    if (
+      !payload?.sub ||
+      typeof payload.sub !== 'string' ||
+      typeof payload.exp !== 'number' ||
+      !Number.isFinite(payload.exp) ||
+      Date.now() / 1000 > payload.exp
+    ) {
+      return null;
+    }
     return payload;
   } catch {
     return null;
   }
+}
+
+export async function revokeD1Token(jti, exp) {
+  const db = getD1();
+  if (!db || !jti) return;
+  try {
+    await db
+      .prepare('CREATE TABLE IF NOT EXISTS revoked_tokens (jti TEXT PRIMARY KEY, exp INTEGER NOT NULL);')
+      .run();
+    const safeExp = typeof exp === 'number' && Number.isFinite(exp) ? Math.floor(exp) : Math.floor(Date.now() / 1000) + 1209600;
+    await db.prepare('INSERT OR REPLACE INTO revoked_tokens (jti, exp) VALUES (?, ?)').bind(String(jti).slice(0, 128), safeExp).run();
+    await db.prepare('DELETE FROM revoked_tokens WHERE exp < ?').bind(Math.floor(Date.now() / 1000)).run();
+  } catch {}
 }
 
 export async function verifySupabaseUser(authHeader) {
@@ -212,8 +265,16 @@ export async function verifySupabaseUser(authHeader) {
     const claims = await verifyD1Jwt(token);
     if (!claims?.sub) return null;
     try {
+      if (claims.jti) {
+        try {
+          const rev = await db.prepare('SELECT jti FROM revoked_tokens WHERE jti = ?').bind(claims.jti).first();
+          if (rev) return null;
+        } catch {}
+      }
       const row = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(claims.sub).first();
-      return row?.id ? { id: row.id, email: row.email, email_confirmed_at: 'verified', provider: 'd1' } : null;
+      return row?.id
+        ? { id: row.id, email: row.email, email_confirmed_at: 'verified', provider: 'd1', jti: claims.jti || null, exp: claims.exp }
+        : null;
     } catch {
       return null;
     }
@@ -440,7 +501,7 @@ export async function searchWithTavilyPool(query, options = {}) {
     : getOrderedKeys(getTavilyKeys(), tavilyCooldowns, 'tavily');
 
   if (!keys.length) {
-    throw new Error('NO_TAVILY_KEYS: Add TAVILY_API_KEYS in Vercel Environment Variables.');
+    throw new Error('NO_TAVILY_KEYS: Search service keys are not configured.');
   }
 
   let lastErr = '';
@@ -495,6 +556,8 @@ export async function searchWithTavilyPool(query, options = {}) {
   throw new Error(`All Tavily keys exhausted or unreachable. ${lastErr}`);
 }
 
+const RASTER_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
+
 function toOpenAIMessages(messages, supportsVision = false) {
   return messages.map((m) => {
     const imgs = (m.attachments || []).filter((a) => a && (a.dataUrl || a.mimeType?.startsWith('image/')));
@@ -504,7 +567,7 @@ function toOpenAIMessages(messages, supportsVision = false) {
       const note = `\n\n[Attached image file(s): ${names}. Note: Active default Groq models are text-only and cannot inspect pixel contents directly; switch to a Google Gemini model in the selector or OpenRouter vision BYOK in Settings for image analysis.]`;
       return { role: m.role, content: `${m.content || ''}${note}`.trim() };
     }
-    const validVisionImgs = imgs.filter((a) => a.dataUrl && a.mimeType?.startsWith('image/'));
+    const validVisionImgs = imgs.filter((a) => RASTER_DATA_URL_RE.test(String(a.dataUrl || '')));
     if (!validVisionImgs.length) return { role: m.role, content: m.content };
     return {
       role: m.role,
@@ -522,9 +585,9 @@ function toGeminiContents(messages) {
     .map((m) => {
       const parts = [];
       if (m.content) parts.push({ text: m.content });
-      const imgs = (m.attachments || []).filter((a) => a?.dataUrl && a?.mimeType?.startsWith('image/'));
+      const imgs = (m.attachments || []).filter((a) => a?.dataUrl);
       for (const img of imgs) {
-        const match = String(img.dataUrl).match(/^data:([^;]+);base64,(.+)$/);
+        const match = String(img.dataUrl).match(RASTER_DATA_URL_RE);
         if (match) {
           parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
         }
@@ -538,7 +601,7 @@ async function streamGeminiCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
   const candidateKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
   if (!candidateKeys.length) {
-    throw new Error('No Gemini API keys configured in Vercel Environment Variables (GEMINI_API_KEYS).');
+    throw new Error('Gemini API keys are not configured.');
   }
 
   const chosen = resolveGeminiModel(options.modelOverride, 'gemini-3-flash-preview');
@@ -669,7 +732,7 @@ export async function streamCompletion(messages, system, options = {}) {
   }
 
   if (!candidateKeys.length) {
-    throw new Error('No Groq API keys configured in Vercel Environment Variables (GROQ_API_KEYS or GROQ_API_KEY_1..4).');
+    throw new Error('Groq API keys are not configured.');
   }
 
   const supportsVision = Boolean(byokKey && byokProvider === 'openrouter');

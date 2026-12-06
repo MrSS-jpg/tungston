@@ -11,6 +11,26 @@ function sanitizeFileName(name) {
   return String(name || 'file').replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
 }
 
+function hasValidImageMagic(bytes, mime) {
+  if (!bytes || bytes.byteLength < 12) return false;
+  if (mime === 'image/png') {
+    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (mime === 'image/jpeg') {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mime === 'image/gif') {
+    return bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38;
+  }
+  if (mime === 'image/webp') {
+    return (
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    );
+  }
+  return false;
+}
+
 function arrayBufferToBase64(buffer) {
   let binary = '';
   const bytes = new Uint8Array(buffer);
@@ -73,6 +93,9 @@ export default async function handler(req) {
 
       const safeMime = isAllowedRaster ? rawType : 'text/plain';
       const buf = await file.arrayBuffer();
+      if (isAllowedRaster && !hasValidImageMagic(new Uint8Array(buf), safeMime)) {
+        return Response.json({ error: `File "${safeName}" failed image signature check.` }, { status: 415, headers: cors });
+      }
       const dataUrl = `data:${safeMime};base64,${arrayBufferToBase64(buf)}`;
       attachments.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -84,7 +107,7 @@ export default async function handler(req) {
     }
 
     return Response.json({ attachments, ...attachments[0] }, { headers: cors });
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Upload failed' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Upload failed' }, { status: 500, headers: cors });
   }
 }

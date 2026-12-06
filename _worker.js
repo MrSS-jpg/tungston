@@ -41,20 +41,35 @@ const CORS_HEADERS = {
 const ALLOWED_ORIGIN_PATTERNS = [
   /^https:\/\/tungston\.pages\.dev$/i,
   /^https:\/\/[a-z0-9-]+\.tungston\.pages\.dev$/i,
-  /^https:\/\/tungston[a-z0-9-]*\.pages\.dev$/i,
-  /^https:\/\/tungston[a-z0-9-]*\.[a-z0-9-]+\.workers\.dev$/i,
+  /^https:\/\/tungston\.saisaran-llt723\.workers\.dev$/i,
   /^https:\/\/tungston-hazel\.vercel\.app$/i,
-  /^https:\/\/tungston[a-z0-9-]*\.vercel\.app$/i,
-  /^http:\/\/localhost(?::\d+)?$/i,
-  /^http:\/\/127\.0\.0\.1(?::\d+)?$/i,
 ];
+
+function isLoopbackHost(hostname) {
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
 
 function isOriginAllowed(req) {
   const origin = req?.headers?.get('origin');
-  if (!origin) return true; // Same-origin navigations or direct non-browser CLI clients
+  const secFetchSite = (req?.headers?.get('sec-fetch-site') || '').toLowerCase();
+  if (!origin) {
+    // Reject cross-site browser requests that omit Origin
+    if (secFetchSite === 'cross-site') return false;
+    return true;
+  }
   try {
-    if (req?.url && new URL(origin).origin === new URL(req.url).origin) return true;
-  } catch {}
+    const oUrl = new URL(origin);
+    if (req?.url) {
+      const rUrl = new URL(req.url);
+      if (oUrl.origin === rUrl.origin) return true;
+      // Only trust loopback browser origins when the request itself targets loopback dev
+      if (oUrl.protocol === 'http:' && isLoopbackHost(oUrl.hostname) && isLoopbackHost(rUrl.hostname)) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
   return ALLOWED_ORIGIN_PATTERNS.some((rx) => rx.test(origin));
 }
 
@@ -78,6 +93,14 @@ function sanitizeHeaderToken(raw) {
   return trimmed;
 }
 
+function isValidByokKeyFormat(key, provider) {
+  if (!key || typeof key !== 'string' || /\s/.test(key) || key.length < 20 || key.length > 256) return false;
+  if (provider === 'groq') return key.startsWith('gsk_') && key.length >= 24;
+  if (provider === 'gemini') return (key.startsWith('AIza') || key.startsWith('AQ.')) && key.length >= 24;
+  if (provider === 'tavily') return key.startsWith('tvly-') && key.length >= 20;
+  return true;
+}
+
 function sanitizeByokProvider(raw) {
   const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : 'groq';
   return ALLOWED_BYOK_PROVIDERS.has(clean) ? clean : 'groq';
@@ -93,23 +116,29 @@ let geminiIdx = 0;
 // In-memory sliding-window burst + quota store
 const rateStore = new Map();
 
+function cleanIpCandidate(raw) {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed.length > 64) return '';
+  return /^[0-9a-fA-F:.%]+$/.test(trimmed) ? trimmed : '';
+}
+
 function getClientIp(req) {
-  // Prefer Cloudflare / Vercel edge-verified IP headers; avoid trusting client-spoofable headers first
-  if (req.headers.get('cf-ray')) {
-    const cfIp = req.headers.get('cf-connecting-ip')?.trim();
-    if (cfIp) return cfIp.slice(0, 64);
+  // Prefer Cloudflare / Vercel edge-verified IP headers; never trust spoofable X-Real-IP over edge headers
+  if (req.headers.get('cf-ray') || getD1()) {
+    const cfIp = cleanIpCandidate(req.headers.get('cf-connecting-ip'));
+    if (cfIp) return cfIp;
   }
   const vercelChain = req.headers.get('x-vercel-forwarded-for');
   if (vercelChain) {
-    const first = vercelChain.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const first = cleanIpCandidate(vercelChain.split(',')[0]);
+    if (first) return first;
   }
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp.slice(0, 64);
+  const realIp = cleanIpCandidate(req.headers.get('x-real-ip'));
+  if (realIp) return realIp;
   const xff = req.headers.get('x-forwarded-for');
   if (xff) {
-    const tail = xff.split(',').pop()?.trim();
-    if (tail) return tail.slice(0, 64);
+    const tail = cleanIpCandidate(xff.split(',').pop());
+    if (tail) return tail;
   }
   return '127.0.0.1';
 }
@@ -130,13 +159,13 @@ function b64UrlDecode(str) {
 }
 
 function getAuthSecret() {
+  // Never fall back to third-party AI provider API keys for JWT HMAC signing
   return (
     readEnv('AUTH_JWT_SECRET') ||
+    readEnv('SUPABASE_JWT_SECRET') ||
     readEnv('SUPABASE_SERVICE_ROLE_KEY') ||
-    readEnv('GROQ_API_KEYS') ||
-    readEnv('GEMINI_API_KEYS') ||
     ''
-  ).slice(0, 64);
+  ).slice(0, 128);
 }
 
 async function signD1Jwt(payload) {
@@ -158,11 +187,14 @@ async function signD1Jwt(payload) {
 
 async function verifyD1Jwt(token) {
   const secret = getAuthSecret();
-  if (!secret || !token) return null;
+  if (!secret || !token || typeof token !== 'string' || token.length > 2048) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [headerB64, bodyB64, sigB64] = parts;
   try {
+    const header = JSON.parse(new TextDecoder().decode(b64UrlDecode(headerB64)));
+    if (header?.alg !== 'HS256' || header?.typ !== 'JWT') return null;
+
     const key = await crypto.subtle.importKey(
       'raw',
       new TextEncoder().encode(secret),
@@ -178,11 +210,32 @@ async function verifyD1Jwt(token) {
     );
     if (!ok) return null;
     const payload = JSON.parse(new TextDecoder().decode(b64UrlDecode(bodyB64)));
-    if (!payload?.sub || (payload.exp && Date.now() / 1000 > payload.exp)) return null;
+    if (
+      !payload?.sub ||
+      typeof payload.sub !== 'string' ||
+      typeof payload.exp !== 'number' ||
+      !Number.isFinite(payload.exp) ||
+      Date.now() / 1000 > payload.exp
+    ) {
+      return null;
+    }
     return payload;
   } catch {
     return null;
   }
+}
+
+async function revokeD1Token(jti, exp) {
+  const db = getD1();
+  if (!db || !jti) return;
+  try {
+    await db
+      .prepare('CREATE TABLE IF NOT EXISTS revoked_tokens (jti TEXT PRIMARY KEY, exp INTEGER NOT NULL);')
+      .run();
+    const safeExp = typeof exp === 'number' && Number.isFinite(exp) ? Math.floor(exp) : Math.floor(Date.now() / 1000) + 1209600;
+    await db.prepare('INSERT OR REPLACE INTO revoked_tokens (jti, exp) VALUES (?, ?)').bind(String(jti).slice(0, 128), safeExp).run();
+    await db.prepare('DELETE FROM revoked_tokens WHERE exp < ?').bind(Math.floor(Date.now() / 1000)).run();
+  } catch {}
 }
 
 async function verifySupabaseUser(authHeader) {
@@ -213,8 +266,16 @@ async function verifySupabaseUser(authHeader) {
     const claims = await verifyD1Jwt(token);
     if (!claims?.sub) return null;
     try {
+      if (claims.jti) {
+        try {
+          const rev = await db.prepare('SELECT jti FROM revoked_tokens WHERE jti = ?').bind(claims.jti).first();
+          if (rev) return null;
+        } catch {}
+      }
       const row = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(claims.sub).first();
-      return row?.id ? { id: row.id, email: row.email, email_confirmed_at: 'verified', provider: 'd1' } : null;
+      return row?.id
+        ? { id: row.id, email: row.email, email_confirmed_at: 'verified', provider: 'd1', jti: claims.jti || null, exp: claims.exp }
+        : null;
     } catch {
       return null;
     }
@@ -441,7 +502,7 @@ async function searchWithTavilyPool(query, options = {}) {
     : getOrderedKeys(getTavilyKeys(), tavilyCooldowns, 'tavily');
 
   if (!keys.length) {
-    throw new Error('NO_TAVILY_KEYS: Add TAVILY_API_KEYS in Vercel Environment Variables.');
+    throw new Error('NO_TAVILY_KEYS: Search service keys are not configured.');
   }
 
   let lastErr = '';
@@ -496,6 +557,8 @@ async function searchWithTavilyPool(query, options = {}) {
   throw new Error(`All Tavily keys exhausted or unreachable. ${lastErr}`);
 }
 
+const RASTER_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
+
 function toOpenAIMessages(messages, supportsVision = false) {
   return messages.map((m) => {
     const imgs = (m.attachments || []).filter((a) => a && (a.dataUrl || a.mimeType?.startsWith('image/')));
@@ -505,7 +568,7 @@ function toOpenAIMessages(messages, supportsVision = false) {
       const note = `\n\n[Attached image file(s): ${names}. Note: Active default Groq models are text-only and cannot inspect pixel contents directly; switch to a Google Gemini model in the selector or OpenRouter vision BYOK in Settings for image analysis.]`;
       return { role: m.role, content: `${m.content || ''}${note}`.trim() };
     }
-    const validVisionImgs = imgs.filter((a) => a.dataUrl && a.mimeType?.startsWith('image/'));
+    const validVisionImgs = imgs.filter((a) => RASTER_DATA_URL_RE.test(String(a.dataUrl || '')));
     if (!validVisionImgs.length) return { role: m.role, content: m.content };
     return {
       role: m.role,
@@ -523,9 +586,9 @@ function toGeminiContents(messages) {
     .map((m) => {
       const parts = [];
       if (m.content) parts.push({ text: m.content });
-      const imgs = (m.attachments || []).filter((a) => a?.dataUrl && a?.mimeType?.startsWith('image/'));
+      const imgs = (m.attachments || []).filter((a) => a?.dataUrl);
       for (const img of imgs) {
-        const match = String(img.dataUrl).match(/^data:([^;]+);base64,(.+)$/);
+        const match = String(img.dataUrl).match(RASTER_DATA_URL_RE);
         if (match) {
           parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
         }
@@ -539,7 +602,7 @@ async function streamGeminiCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
   const candidateKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
   if (!candidateKeys.length) {
-    throw new Error('No Gemini API keys configured in Vercel Environment Variables (GEMINI_API_KEYS).');
+    throw new Error('Gemini API keys are not configured.');
   }
 
   const chosen = resolveGeminiModel(options.modelOverride, 'gemini-3-flash-preview');
@@ -670,7 +733,7 @@ async function streamCompletion(messages, system, options = {}) {
   }
 
   if (!candidateKeys.length) {
-    throw new Error('No Groq API keys configured in Vercel Environment Variables (GROQ_API_KEYS or GROQ_API_KEY_1..4).');
+    throw new Error('Groq API keys are not configured.');
   }
 
   const supportsVision = Boolean(byokKey && byokProvider === 'openrouter');
@@ -839,23 +902,34 @@ async function __HANDLER__(req) {
     const user = await verifySupabaseUser(req.headers.get('Authorization'));
     const userTier = user ? 'authenticated' : 'guest';
 
-    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
+    const rawByokHeader = req.headers.get('x-byok-key');
+    const byokKey = sanitizeHeaderToken(rawByokHeader);
     const byokProvider = sanitizeByokProvider(req.headers.get('x-byok-provider'));
-    const byokTavilyKey = sanitizeHeaderToken(req.headers.get('x-tavily-key'));
+    const rawTavilyHeader = req.headers.get('x-tavily-key');
+    const byokTavilyKey = sanitizeHeaderToken(rawTavilyHeader);
 
-    if (!byokKey) {
-      const rateId = user ? `usr:${user.id}` : `ip:${ip}`;
-      const limit = checkRateLimit(rateId, userTier);
-      if (!limit.allowed) {
-        const errorMsg =
-          limit.reason === 'burst'
-            ? `Cooldown active: wait ${limit.reset}s before sending another message.`
-            : `Rate limit reached (${limit.limit} msgs / ${userTier === 'authenticated' ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
-        return Response.json(
-          { error: errorMsg, rate_limited: true, reset: limit.reset },
-          { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
-        );
-      }
+    if ((rawByokHeader && !byokKey) || (byokKey && !isValidByokKeyFormat(byokKey, byokProvider))) {
+      return Response.json({ error: 'Invalid BYOK API key format.' }, { status: 400, headers: cors });
+    }
+    if ((rawTavilyHeader && !byokTavilyKey) || (byokTavilyKey && !isValidByokKeyFormat(byokTavilyKey, 'tavily'))) {
+      return Response.json({ error: 'Invalid Tavily API key format.' }, { status: 400, headers: cors });
+    }
+
+    const rateId = byokKey
+      ? `byok:chat:${ip}`
+      : user
+        ? `usr:${user.id}`
+        : `ip:${ip}`;
+    const limit = checkRateLimit(rateId, byokKey ? 'authenticated' : userTier);
+    if (!limit.allowed) {
+      const errorMsg =
+        limit.reason === 'burst'
+          ? `Cooldown active: wait ${limit.reset}s before sending another message.`
+          : `Rate limit reached (${limit.limit} msgs / ${userTier === 'authenticated' || byokKey ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
+      return Response.json(
+        { error: errorMsg, rate_limited: true, reset: limit.reset },
+        { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
+      );
     }
 
     const rawBody = await req.text();
@@ -875,12 +949,25 @@ async function __HANDLER__(req) {
       return Response.json({ error: 'No messages provided.' }, { status: 400, headers: cors });
     }
 
-    // Never allow client messages to forge 'system' role instructions
-    const sanitizedMessages = messages.slice(-MAX_HISTORY_MESSAGES).map((m) => ({
-      role: m?.role === 'assistant' ? 'assistant' : 'user',
-      content: typeof m?.content === 'string' ? m.content.slice(0, MAX_MSG_CHARS) : '',
-      attachments: Array.isArray(m?.attachments) ? m.attachments.slice(0, 5) : undefined,
-    }));
+    // Never allow client messages to forge 'system' role instructions or arbitrary attachment payloads
+    const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]{1,450000}$/;
+    const sanitizedMessages = messages.slice(-MAX_HISTORY_MESSAGES).map((m) => {
+      const cleanAtts = Array.isArray(m?.attachments)
+        ? m.attachments
+            .slice(0, 5)
+            .filter((a) => a && typeof a === 'object' && typeof a.dataUrl === 'string' && RASTER_DATA_URL_RE.test(a.dataUrl))
+            .map((a) => ({
+              name: String(a.name || 'image').replace(/[^\w.\- ]+/g, '_').slice(0, 120),
+              mimeType: String(a.mimeType || 'image/png').slice(0, 40),
+              dataUrl: a.dataUrl,
+            }))
+        : undefined;
+      return {
+        role: m?.role === 'assistant' ? 'assistant' : 'user',
+        content: typeof m?.content === 'string' ? m.content.slice(0, MAX_MSG_CHARS) : '',
+        attachments: cleanAtts?.length ? cleanAtts : undefined,
+      };
+    });
 
     let effectiveSystemPrompt = SYSTEM_PROMPT;
     if (typeof body.projectContext === 'string' && body.projectContext.trim()) {
@@ -900,48 +987,58 @@ async function __HANDLER__(req) {
 
     let preamblePacket = '';
     if ((forceSearch || autoSearch) && lastUserText.trim()) {
-      try {
-        const refinedQuery = await formulateSearchQuery(
-          lastUserText,
-          sanitizedMessages,
-          byokProvider === 'groq' ? byokKey : undefined
-        );
-        const searchRes = await searchWithTavilyPool(refinedQuery, {
-          maxResults: 5,
-          searchDepth: forceSearch ? 'advanced' : 'basic',
-          includeAnswer: true,
-          byokTavilyKey,
-          timeoutMs: 7500,
-        });
-
-        if (searchRes.results.length > 0) {
-          const sourcesPayload = {
-            query: searchRes.query,
-            results: searchRes.results.map((r, i) => ({
-              index: i + 1,
-              title: r.title,
-              url: r.url,
-              domain: extractDomain(r.url),
-              snippet: r.content.slice(0, 220),
-            })),
-          };
-          preamblePacket = `[[TUNGSTON_SOURCES]]${JSON.stringify(sourcesPayload)}[[/TUNGSTON_SOURCES]]\n`;
-
-          const todayIso = new Date().toISOString().slice(0, 10);
-          let searchCtx = `\n\n=== LIVE TAVILY WEB SEARCH RESULTS (UTC DATE: ${todayIso} | QUERY: "${searchRes.query}") ===\n`;
-          if (searchRes.answer) searchCtx += `Tavily Synthesis: ${searchRes.answer}\n\n`;
-          searchRes.results.forEach((r, i) => {
-            searchCtx += `[${i + 1}] ${r.title} (${r.url})${r.published_date ? ` [${r.published_date}]` : ''}\n${r.content}\n\n`;
-          });
-          searchCtx += '========================================\nCite facts strictly using [1], [2], etc.';
-          effectiveSystemPrompt += searchCtx;
-        }
-      } catch (searchErr) {
+      const searchLimit = !byokTavilyKey ? checkRateLimit(`search:${ip}`, userTier) : { allowed: true };
+      if (!searchLimit.allowed) {
         if (forceSearch) {
-          const msg = searchErr?.message?.includes('NO_TAVILY_KEYS')
-            ? 'Web search keys (TAVILY_API_KEYS) are not yet configured in Vercel environment variables; answering from model knowledge.'
-            : 'Live web lookup temporarily unavailable; answering from base intelligence.';
-          preamblePacket = `[[TUNGSTON_WARN]]${msg}[[/TUNGSTON_WARN]]\n`;
+          preamblePacket = `[[TUNGSTON_WARN]]Web search rate limit reached (${searchLimit.reset}s); answering from base intelligence.[[/TUNGSTON_WARN]]\n`;
+        }
+      } else {
+        try {
+          const canRefineWithGroq = !byokKey || byokProvider === 'groq';
+          const refinedQuery = canRefineWithGroq
+            ? await formulateSearchQuery(
+                lastUserText,
+                sanitizedMessages,
+                byokProvider === 'groq' ? byokKey : undefined
+              )
+            : lastUserText.replace(/^\/search\s+/i, '').trim().slice(0, 280);
+          const searchRes = await searchWithTavilyPool(refinedQuery, {
+            maxResults: 5,
+            searchDepth: forceSearch ? 'advanced' : 'basic',
+            includeAnswer: true,
+            byokTavilyKey,
+            timeoutMs: 7500,
+          });
+
+          if (searchRes.results.length > 0) {
+            const sourcesPayload = {
+              query: searchRes.query,
+              results: searchRes.results.map((r, i) => ({
+                index: i + 1,
+                title: r.title,
+                url: r.url,
+                domain: extractDomain(r.url),
+                snippet: r.content.slice(0, 220),
+              })),
+            };
+            preamblePacket = `[[TUNGSTON_SOURCES]]${JSON.stringify(sourcesPayload)}[[/TUNGSTON_SOURCES]]\n`;
+
+            const todayIso = new Date().toISOString().slice(0, 10);
+            let searchCtx = `\n\n=== LIVE TAVILY WEB SEARCH RESULTS (UTC DATE: ${todayIso} | QUERY: "${searchRes.query}") ===\n`;
+            if (searchRes.answer) searchCtx += `Tavily Synthesis: ${searchRes.answer}\n\n`;
+            searchRes.results.forEach((r, i) => {
+              searchCtx += `[${i + 1}] ${r.title} (${r.url})${r.published_date ? ` [${r.published_date}]` : ''}\n${r.content}\n\n`;
+            });
+            searchCtx += '========================================\nCite facts strictly using [1], [2], etc.';
+            effectiveSystemPrompt += searchCtx;
+          }
+        } catch (searchErr) {
+          if (forceSearch) {
+            const msg = searchErr?.message?.includes('NO_TAVILY_KEYS')
+              ? 'Web search keys are not configured; answering from model knowledge.'
+              : 'Live web lookup temporarily unavailable; answering from base intelligence.';
+            preamblePacket = `[[TUNGSTON_WARN]]${msg}[[/TUNGSTON_WARN]]\n`;
+          }
         }
       }
     }
@@ -980,8 +1077,11 @@ async function __HANDLER__(req) {
       },
     });
   } catch (err) {
+    const safeMsg = /All .* exhausted/i.test(err?.message || '')
+      ? 'AI capacity temporarily busy; please retry in a moment.'
+      : 'Chat inference failed.';
     return Response.json(
-      { error: err?.message || 'Chat inference failed.' },
+      { error: safeMsg },
       { status: 500, headers: cors }
     );
   }
@@ -1001,12 +1101,15 @@ async function __HANDLER__(req) {
 
   try {
     const ip = getClientIp(req);
-    const byokTavilyKey = sanitizeHeaderToken(req.headers.get('x-tavily-key'));
-    if (!byokTavilyKey) {
-      const limit = checkRateLimit(`search:${ip}`, 'guest');
-      if (!limit.allowed) {
-        return Response.json({ error: `Search cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
-      }
+    const rawTavilyHeader = req.headers.get('x-tavily-key');
+    const byokTavilyKey = sanitizeHeaderToken(rawTavilyHeader);
+    if ((rawTavilyHeader && !byokTavilyKey) || (byokTavilyKey && !isValidByokKeyFormat(byokTavilyKey, 'tavily'))) {
+      return Response.json({ error: 'Invalid Tavily API key format.' }, { status: 400, headers: cors });
+    }
+
+    const limit = checkRateLimit(byokTavilyKey ? `byok:search:${ip}` : `search:${ip}`, byokTavilyKey ? 'authenticated' : 'guest');
+    if (!limit.allowed) {
+      return Response.json({ error: `Search cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }
 
     const rawBody = await req.text();
@@ -1021,7 +1124,8 @@ async function __HANDLER__(req) {
       return Response.json({ error: 'A search query is required.' }, { status: 400, headers: cors });
     }
 
-    const query = body?.refine !== false ? await formulateSearchQuery(rawQuery) : rawQuery;
+    const query =
+      body?.refine !== false && !byokTavilyKey ? await formulateSearchQuery(rawQuery) : rawQuery;
     const maxResults = Math.min(Math.max(parseInt(body?.maxResults, 10) || 5, 1), 8);
     const searchRes = await searchWithTavilyPool(query, {
       maxResults,
@@ -1045,8 +1149,8 @@ async function __HANDLER__(req) {
       },
       { headers: cors }
     );
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Web search failed.' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Web search failed.' }, { status: 500, headers: cors });
   }
 }
 
@@ -1085,22 +1189,25 @@ async function __HANDLER__(req) {
     const user = await verifySupabaseUser(req.headers.get('Authorization'));
     const userTier = user ? 'authenticated' : 'guest';
 
-    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
+    const rawByok = req.headers.get('x-byok-key');
+    const byokKey = sanitizeHeaderToken(rawByok);
     const byokProvider = sanitizeByokProvider(req.headers.get('x-byok-provider'));
 
-    if (!byokKey) {
-      const rateId = user ? `pg:usr:${user.id}` : `pg:ip:${ip}`;
-      const limit = checkRateLimit(rateId, userTier);
-      if (!limit.allowed) {
-        const errorMsg =
-          limit.reason === 'burst'
-            ? `Cooldown active: wait ${limit.reset}s before generating again.`
-            : `Playground quota reached (${limit.limit} builds / ${userTier === 'authenticated' ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
-        return Response.json(
-          { error: errorMsg, rate_limited: true, reset: limit.reset },
-          { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
-        );
-      }
+    if ((rawByok && !byokKey) || (byokKey && !isValidByokKeyFormat(byokKey, byokProvider))) {
+      return Response.json({ error: 'Invalid BYOK API key format.' }, { status: 400, headers: cors });
+    }
+
+    const rateId = byokKey ? `byok:pg:${ip}` : user ? `pg:usr:${user.id}` : `pg:ip:${ip}`;
+    const limit = checkRateLimit(rateId, byokKey ? 'authenticated' : userTier);
+    if (!limit.allowed) {
+      const errorMsg =
+        limit.reason === 'burst'
+          ? `Cooldown active: wait ${limit.reset}s before generating again.`
+          : `Playground quota reached (${limit.limit} builds / ${userTier === 'authenticated' || byokKey ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
+      return Response.json(
+        { error: errorMsg, rate_limited: true, reset: limit.reset },
+        { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
+      );
     }
 
     const rawBody = await req.text();
@@ -1147,7 +1254,10 @@ async function __HANDLER__(req) {
       },
     });
   } catch (err) {
-    return Response.json({ error: err?.message || 'Playground generation failed.' }, { status: 500, headers: cors });
+    const safeMsg = /All .* exhausted/i.test(err?.message || '')
+      ? 'Playground engine busy; please retry in a moment.'
+      : 'Playground generation failed.';
+    return Response.json({ error: safeMsg }, { status: 500, headers: cors });
   }
 }
 
@@ -1157,13 +1267,24 @@ return __HANDLER__;
 const imageHandler = (() => {
 
 
+const DANGEROUS_SVG_TAGS_RE = /<\s*(script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|animatecolor|set|handler|listener|use|image|feimage|a|audio|video|meta|link)\b[\s\S]*?(?:<\s*\/\s*\1\b[^>]*>|\/\s*>|$)/gi;
+const DANGEROUS_SVG_SELF_RE = /<\/?\s*(?:script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|animatecolor|set|handler|listener|use|image|feimage|a|audio|video|meta|link)\b[^>]*>/gi;
+
 function sanitizeSvg(svgRaw) {
-  let s = String(svgRaw || '');
-  s = s.replace(/<script\b[\s\S]*?<\/script>/gi, '');
-  s = s.replace(/<script\b[^>]*\/?>/gi, '');
-  s = s.replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '');
-  s = s.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  s = s.replace(/(href|xlink:href)\s*=\s*(?:"\s*(?:javascript:|data:text\/html|https?:\/\/)[^"]*"|'\s*(?:javascript:|data:text\/html|https?:\/\/)[^']*')/gi, '$1="#"');
+  let s = String(svgRaw || '')
+    .replace(/<\?[\s\S]*?\?>/g, '')
+    .replace(/<!(?:DOCTYPE|ENTITY|ELEMENT|ATTLIST)[\s\S]*?>/gi, '');
+  // Loop until fixed point to defeat nested tag reassembly like <scr<script>ipt>
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(DANGEROUS_SVG_TAGS_RE, '');
+    s = s.replace(DANGEROUS_SVG_SELF_RE, '');
+  } while (s !== prev);
+
+  s = s.replace(/\s+on[a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  s = s.replace(/\s+(?:xlink:)?href\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  s = s.replace(/\s+style\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
   return s;
 }
 
@@ -1175,12 +1296,18 @@ async function __HANDLER__(req) {
 
   try {
     const ip = getClientIp(req);
-    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
-    if (!byokKey) {
-      const limit = checkRateLimit(`img:${ip}`, 'guest');
-      if (!limit.allowed) {
-        return Response.json({ error: `Image cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
-      }
+    const rawByok = req.headers.get('x-byok-key');
+    const byokKey = sanitizeHeaderToken(rawByok);
+    const isByokGemini = Boolean(byokKey && isValidByokKeyFormat(byokKey, 'gemini'));
+    const isByokGroq = Boolean(byokKey && isValidByokKeyFormat(byokKey, 'groq'));
+
+    if (rawByok && !isByokGemini && !isByokGroq) {
+      return Response.json({ error: 'Invalid BYOK key format for visual synthesis.' }, { status: 400, headers: cors });
+    }
+
+    const limit = checkRateLimit(byokKey ? `byok:img:${ip}` : `img:${ip}`, byokKey ? 'authenticated' : 'guest');
+    if (!limit.allowed) {
+      return Response.json({ error: `Image cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }
 
     const rawBody = await req.text();
@@ -1195,8 +1322,8 @@ async function __HANDLER__(req) {
     }
     const cleanPrompt = prompt.trim().slice(0, 800);
 
-    // Optional Gemini Imagen/Image key pool if configured
-    const geminiKeys = (byokKey?.startsWith('AIza') || byokKey?.startsWith('AQ.')) ? [byokKey] : getGeminiKeys();
+    // Strictly isolate BYOK keys: never fall back to server keys when caller supplies BYOK
+    const geminiKeys = isByokGemini ? [byokKey] : isByokGroq ? [] : getGeminiKeys();
     for (const geminiKey of geminiKeys.slice(0, 3)) {
       try {
         const res = await fetch(
@@ -1222,9 +1349,9 @@ async function __HANDLER__(req) {
       } catch {}
     }
 
-    const groqKeys = byokKey?.startsWith('gsk_') ? [byokKey] : getGroqKeys();
+    const groqKeys = isByokGroq ? [byokKey] : isByokGemini ? [] : getGroqKeys();
     if (!groqKeys.length) {
-      return Response.json({ error: 'No Groq API keys configured in Vercel Environment Variables.' }, { status: 500, headers: cors });
+      return Response.json({ error: 'Visual synthesis engines unavailable.' }, { status: 503, headers: cors });
     }
 
     const svgPrompt =
@@ -1266,8 +1393,8 @@ async function __HANDLER__(req) {
     }
 
     return Response.json({ error: 'Visual synthesis engines temporarily busy.' }, { status: 500, headers: cors });
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Image synthesis failed.' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Image synthesis failed.' }, { status: 500, headers: cors });
   }
 }
 
@@ -1284,6 +1411,26 @@ const ALLOWED_TEXT_EXT_RE = /\.(md|txt|json|csv|js|ts|tsx|py|html|css)$/i;
 
 function sanitizeFileName(name) {
   return String(name || 'file').replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'file';
+}
+
+function hasValidImageMagic(bytes, mime) {
+  if (!bytes || bytes.byteLength < 12) return false;
+  if (mime === 'image/png') {
+    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (mime === 'image/jpeg') {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mime === 'image/gif') {
+    return bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38;
+  }
+  if (mime === 'image/webp') {
+    return (
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    );
+  }
+  return false;
 }
 
 function arrayBufferToBase64(buffer) {
@@ -1348,6 +1495,9 @@ async function __HANDLER__(req) {
 
       const safeMime = isAllowedRaster ? rawType : 'text/plain';
       const buf = await file.arrayBuffer();
+      if (isAllowedRaster && !hasValidImageMagic(new Uint8Array(buf), safeMime)) {
+        return Response.json({ error: `File "${safeName}" failed image signature check.` }, { status: 415, headers: cors });
+      }
       const dataUrl = `data:${safeMime};base64,${arrayBufferToBase64(buf)}`;
       attachments.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -1359,8 +1509,8 @@ async function __HANDLER__(req) {
     }
 
     return Response.json({ attachments, ...attachments[0] }, { headers: cors });
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Upload failed' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Upload failed' }, { status: 500, headers: cors });
   }
 }
 
@@ -1370,7 +1520,8 @@ return __HANDLER__;
 const authHandler = (() => {
 
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+const DUMMY_SALT = new Uint8Array([11, 22, 33, 44, 55, 66, 77, 88, 99, 100, 111, 122, 133, 144, 155, 166]);
 
 function toHex(bytes) {
   return Array.from(bytes)
@@ -1407,12 +1558,52 @@ async function hashPassword(password, saltBytes) {
   return new Uint8Array(bits);
 }
 
-async function ensureUsersTable(db) {
+async function ensureAuthTables(db) {
   await db
     .prepare(
       'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, salt TEXT NOT NULL, created_at INTEGER NOT NULL);'
     )
     .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS auth_lockouts (key TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL);'
+    )
+    .run();
+}
+
+async function checkD1Lockout(db, key) {
+  try {
+    const now = Date.now();
+    const row = await db.prepare('SELECT fails, window_start, locked_until FROM auth_lockouts WHERE key = ?').bind(key).first();
+    if (!row) return { blocked: false, reset: 0 };
+    if (row.locked_until && now < row.locked_until) {
+      return { blocked: true, reset: Math.max(1, Math.ceil((row.locked_until - now) / 1000)) };
+    }
+    return { blocked: false, reset: 0 };
+  } catch {
+    return { blocked: false, reset: 0 };
+  }
+}
+
+async function recordD1AuthFailure(db, key, maxFails = 8, lockMs = 900_000) {
+  try {
+    const now = Date.now();
+    const row = await db.prepare('SELECT fails, window_start, locked_until FROM auth_lockouts WHERE key = ?').bind(key).first();
+    const windowExpired = !row || now - row.window_start > lockMs;
+    const fails = windowExpired ? 1 : row.fails + 1;
+    const windowStart = windowExpired ? now : row.window_start;
+    const lockedUntil = fails >= maxFails ? now + lockMs : 0;
+    await db
+      .prepare('INSERT OR REPLACE INTO auth_lockouts (key, fails, window_start, locked_until) VALUES (?, ?, ?, ?)')
+      .bind(key, fails, windowStart, lockedUntil)
+      .run();
+  } catch {}
+}
+
+async function clearD1Lockout(db, key) {
+  try {
+    await db.prepare('DELETE FROM auth_lockouts WHERE key = ?').bind(key).run();
+  } catch {}
 }
 
 async function __HANDLER__(req) {
@@ -1426,11 +1617,22 @@ async function __HANDLER__(req) {
   if (req.method === 'GET' && action === 'me') {
     const user = await verifySupabaseUser(req.headers.get('Authorization'));
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: cors });
-    return Response.json({ user }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+    return Response.json(
+      { user: { id: user.id, email: user.email, email_confirmed_at: user.email_confirmed_at, provider: user.provider } },
+      { headers: { ...cors, 'Cache-Control': 'no-store' } }
+    );
   }
 
   if (req.method !== 'POST') {
     return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+  }
+
+  if (action === 'signout') {
+    const user = await verifySupabaseUser(req.headers.get('Authorization'));
+    if (user?.provider === 'd1' && user.jti) {
+      await revokeD1Token(user.jti, user.exp);
+    }
+    return Response.json({ success: true }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
   }
 
   const db = getD1();
@@ -1454,18 +1656,26 @@ async function __HANDLER__(req) {
     const email = String(body?.email || '').trim().toLowerCase();
     const password = String(body?.password || '');
 
-    if (!EMAIL_RE.test(email) || email.length > 160) {
+    if (!EMAIL_RE.test(email) || email.length > 160 || /[\x00-\x1f\x7f]/.test(email)) {
       return Response.json({ error: 'Enter a valid email address.' }, { status: 400, headers: cors });
     }
+    if (password.includes('\0') || password.length > 128) {
+      return Response.json({ error: 'Invalid credential format.' }, { status: 400, headers: cors });
+    }
 
-    await ensureUsersTable(db);
+    await ensureAuthTables(db);
 
     if (action === 'signup') {
-      if (password.length < 8 || password.length > 128) {
+      const ipLock = await checkD1Lockout(db, `signup:${ip}`);
+      if (ipLock.blocked) {
+        return Response.json({ error: `Too many signup attempts. Retry in ${ipLock.reset}s.` }, { status: 429, headers: cors });
+      }
+      if (password.length < 8) {
         return Response.json({ error: 'Password must be 8–128 characters.' }, { status: 400, headers: cors });
       }
       const existing = await db.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
       if (existing) {
+        await recordD1AuthFailure(db, `signup:${ip}`, 12, 900_000);
         return Response.json({ error: 'An account with this email already exists.' }, { status: 409, headers: cors });
       }
 
@@ -1477,10 +1687,13 @@ async function __HANDLER__(req) {
         .bind(id, email, toHex(hash), toHex(salt), Date.now())
         .run();
 
+      const nowSec = Math.floor(Date.now() / 1000);
       const access_token = await signD1Jwt({
         sub: id,
         email,
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 14,
+        jti: crypto.randomUUID(),
+        iat: nowSec,
+        exp: nowSec + 60 * 60 * 24 * 14,
       });
       return Response.json(
         { access_token, user: { id, email, email_confirmed_at: 'verified' } },
@@ -1489,7 +1702,13 @@ async function __HANDLER__(req) {
     }
 
     if (action === 'signin') {
+      const lockKey = `signin:${ip}:${email}`;
+      const lock = await checkD1Lockout(db, lockKey);
+      if (lock.blocked) {
+        return Response.json({ error: `Too many failed sign-in attempts. Retry in ${lock.reset}s.` }, { status: 429, headers: cors });
+      }
       if (password.length < 6) {
+        await recordD1AuthFailure(db, lockKey);
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
       const row = await db
@@ -1497,16 +1716,24 @@ async function __HANDLER__(req) {
         .bind(email)
         .first();
       if (!row) {
+        // Equal PBKDF2 work prevents email existence timing side-channel
+        await hashPassword(password, DUMMY_SALT);
+        await recordD1AuthFailure(db, lockKey);
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
       const computed = await hashPassword(password, fromHex(row.salt));
       if (!timingSafeEqual(computed, fromHex(row.password_hash))) {
+        await recordD1AuthFailure(db, lockKey);
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
+      await clearD1Lockout(db, lockKey);
+      const nowSec = Math.floor(Date.now() / 1000);
       const access_token = await signD1Jwt({
         sub: row.id,
         email: row.email,
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 14,
+        jti: crypto.randomUUID(),
+        iat: nowSec,
+        exp: nowSec + 60 * 60 * 24 * 14,
       });
       return Response.json(
         { access_token, user: { id: row.id, email: row.email, email_confirmed_at: 'verified' } },
@@ -1515,8 +1742,8 @@ async function __HANDLER__(req) {
     }
 
     return Response.json({ error: 'Unknown auth action.' }, { status: 404, headers: cors });
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Authentication failed.' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Authentication service error.' }, { status: 500, headers: cors });
   }
 }
 
@@ -1576,8 +1803,8 @@ async function __HANDLER__(req) {
       { success: true, message: 'Account permanently deleted.' },
       { headers: cors }
     );
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Account deletion failed' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Account deletion failed.' }, { status: 500, headers: cors });
   }
 }
 
@@ -1790,17 +2017,22 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
   'X-XSS-Protection': '1; mode=block',
+  'X-Permitted-Cross-Domain-Policies': 'none',
+  'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
 };
 
-function withSecurityHeaders(res) {
+function withSecurityHeaders(res, noStore = false) {
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     if (!headers.has(k)) headers.set(k, v);
+  }
+  if (noStore && !headers.has('Cache-Control')) {
+    headers.set('Cache-Control', 'no-store');
   }
   return new Response(res.body, {
     status: res.status,
@@ -1815,20 +2047,20 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (path === '/api/config') return withSecurityHeaders(await configHandler(request));
-    if (path === '/api/chat') return withSecurityHeaders(await chatHandler(request));
-    if (path === '/api/search') return withSecurityHeaders(await searchHandler(request));
-    if (path === '/api/playground/generate') return withSecurityHeaders(await playgroundHandler(request));
-    if (path === '/api/image') return withSecurityHeaders(await imageHandler(request));
-    if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request));
-    if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request));
-    if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request));
-    if (path === '/api/publish' || /^\/app\/[^/]+$/i.test(path)) {
-  const appRes = await publishAppHandler(request, path);
-  if (appRes) return withSecurityHeaders(appRes);
-}
+if (path === '/api/config') return withSecurityHeaders(await configHandler(request), true);
+  if (path === '/api/chat') return withSecurityHeaders(await chatHandler(request), true);
+  if (path === '/api/search') return withSecurityHeaders(await searchHandler(request), true);
+  if (path === '/api/playground/generate') return withSecurityHeaders(await playgroundHandler(request), true);
+  if (path === '/api/image') return withSecurityHeaders(await imageHandler(request), true);
+  if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request), true);
+  if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request), true);
+  if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request), true);
+  if (path === '/api/publish' || /^\/app\/[^/]+$/.test(path)) {
+    const appRes = await publishAppHandler(request, path);
+    if (appRes) return withSecurityHeaders(appRes, true);
+  }
     if (path.startsWith('/api/')) {
-      return withSecurityHeaders(Response.json({ error: 'API route not found' }, { status: 404 }));
+      return withSecurityHeaders(Response.json({ error: 'API route not found' }, { status: 404 }), true);
     }
 
     if (env.ASSETS) {

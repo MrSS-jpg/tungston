@@ -530,6 +530,14 @@ async function handleResendVerification() {
 
 async function handleSignOut() {
   playMechanicalClick(460);
+  if (authMode === 'd1' && currentAuthSession?.access_token) {
+    try {
+      await fetch(`${API_BASE}/api/auth/signout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${currentAuthSession.access_token}` }
+      });
+    } catch (_) {}
+  }
   if (supabaseClient) {
     try { await supabaseClient.auth.signOut(); } catch (_) {}
   }
@@ -982,12 +990,20 @@ function renderStagedAttachments() {
     return;
   }
   bar.style.display = 'flex';
-  bar.innerHTML = stagedAttachments
-    .map(
-      (a) =>
-        `<div class="staged-chip"><span>${escapeHtml(a.name)}</span><button type="button" onclick="removeStagedAttachment('${a.id}')">×</button></div>`
-    )
-    .join('');
+  bar.innerHTML = '';
+  stagedAttachments.forEach((a) => {
+    const chip = document.createElement('div');
+    chip.className = 'staged-chip';
+    const label = document.createElement('span');
+    label.textContent = a.name || 'file';
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.textContent = '×';
+    rmBtn.addEventListener('click', () => removeStagedAttachment(a.id));
+    chip.appendChild(label);
+    chip.appendChild(rmBtn);
+    bar.appendChild(chip);
+  });
 }
 
 // ============================================================
@@ -1014,30 +1030,73 @@ function isSafeHref(url) {
   );
 }
 
+const SAFE_MD_TAGS = new Set([
+  'P', 'BR', 'HR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'CODE',
+  'STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'MARK', 'KBD', 'SUB', 'SUP',
+  'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TH', 'TD',
+  'DIV', 'SPAN', 'A', 'IMG', 'INPUT'
+]);
+const SAFE_MD_ATTRS = new Set(['href', 'title', 'alt', 'src', 'class', 'colspan', 'rowspan', 'start', 'type', 'checked', 'disabled']);
+const SAFE_MD_CLASS_RE = /^(?:language-[a-z0-9_-]+|contains-task-list|task-list-item|task-list-item-checkbox)$/i;
+
+function isSafeMarkdownImgSrc(url) {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  return isSafeImageDataUrl(trimmed, false);
+}
+
 function sanitizeRenderedHtml(rawHtml, sources = null) {
   const tpl = document.createElement('template');
   tpl.innerHTML = rawHtml;
 
-  tpl.content.querySelectorAll('script, style, iframe, object, embed, link, meta, form').forEach((el) => el.remove());
+  // Enforce strict tag allowlist to block svg/math/style/base/noscript/template/form/iframe mXSS vectors
+  const nodes = Array.from(tpl.content.querySelectorAll('*'));
+  for (const el of nodes) {
+    if (!tpl.content.contains(el)) continue;
+    const tag = el.tagName.toUpperCase();
+    if (!SAFE_MD_TAGS.has(tag)) {
+      el.remove();
+      continue;
+    }
+    if (tag === 'INPUT') {
+      if ((el.getAttribute('type') || '').toLowerCase() !== 'checkbox') {
+        el.remove();
+        continue;
+      }
+      el.setAttribute('type', 'checkbox');
+      el.setAttribute('disabled', '');
+    }
 
-  tpl.content.querySelectorAll('*').forEach((el) => {
     Array.from(el.attributes).forEach((attr) => {
       const name = attr.name.toLowerCase();
-      if (name.startsWith('on')) {
+      if (!SAFE_MD_ATTRS.has(name) || name.startsWith('on')) {
         el.removeAttribute(attr.name);
-      } else if ((name === 'href' || name === 'src') && !isSafeHref(attr.value)) {
-        if (name === 'href') el.setAttribute('href', '#');
-        else el.removeAttribute('src');
+        return;
+      }
+      if (name === 'class') {
+        const cleanClasses = attr.value
+          .split(/\s+/)
+          .filter((cls) => SAFE_MD_CLASS_RE.test(cls))
+          .join(' ');
+        if (cleanClasses) el.setAttribute('class', cleanClasses);
+        else el.removeAttribute('class');
+      } else if (name === 'href') {
+        if (tag !== 'A' || !isSafeHref(attr.value)) el.setAttribute('href', '#');
+      } else if (name === 'src') {
+        if (tag !== 'IMG' || !isSafeMarkdownImgSrc(attr.value)) el.removeAttribute('src');
       }
     });
-    if (el.tagName === 'A') {
+
+    if (tag === 'A') {
       const href = el.getAttribute('href') || '';
       if (href.startsWith('http://') || href.startsWith('https://')) {
         el.setAttribute('target', '_blank');
         el.setAttribute('rel', 'noopener noreferrer');
       }
     }
-  });
+  }
 
   if (sources && Array.isArray(sources.results) && sources.results.length) {
     const sourceMap = new Map(sources.results.map((s) => [String(s.index), s]));
@@ -1080,9 +1139,23 @@ function sanitizeRenderedHtml(rawHtml, sources = null) {
   return tpl.innerHTML;
 }
 
-function isSafeImageDataUrl(url) {
+function isSafeImageDataUrl(url, allowSvg = true) {
   if (typeof url !== 'string') return false;
-  return /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(url.trim());
+  const m = url.trim().match(/^data:(image\/(?:png|jpeg|webp|gif|svg\+xml));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!m) return false;
+  const mime = m[1].toLowerCase();
+  if (mime === 'image/svg+xml') {
+    if (!allowSvg) return false;
+    try {
+      const decoded = atob(m[2]);
+      if (/<\s*(?:script|foreignobject|iframe|object|embed|style|animate|set|handler|listener|use|image|feimage)\b|\bon[a-z0-9_-]*\s*=|(?:javascript|vbscript):/i.test(decoded)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 function extractProtectedMath(rawText) {
@@ -1160,7 +1233,7 @@ function renderSourcesHtml(sources) {
     .map(
       (s) =>
         `<a href="${escapeHtml(isSafeHref(s.url) ? s.url : '#')}" target="_blank" rel="noopener noreferrer" class="source-chip" title="${escapeHtml(s.title)}">
-          <span class="source-num">[${s.index}]</span>
+          <span class="source-num">[${Number.isFinite(Number(s.index)) ? Number(s.index) : 0}]</span>
           <span class="source-label">${escapeHtml(s.domain || s.title)}</span>
         </a>`
     )
@@ -1190,7 +1263,7 @@ function decorateCodeBlocks(container) {
     wrap.className = 'code-block-wrap';
     wrap.innerHTML = `
       <div class="code-block-head">
-        <div><span class="code-lang-tag">${lang}</span><span class="code-lines-tag">${lineCount}L</span></div>
+        <div><span class="code-lang-tag">${escapeHtml(lang)}</span><span class="code-lines-tag">${lineCount}L</span></div>
         <button type="button" class="code-copy-btn">COPY CODE</button>
       </div>
     `;
@@ -1249,25 +1322,29 @@ function renderChatUI() {
       row.innerHTML = `
         ${attHtml}
         <div class="msg-bubble-user">
-          <div class="msg-header"><span>YOU</span><span>${msg.time || ''}</span></div>
+          <div class="msg-header"><span>YOU</span><span>${escapeHtml(msg.time || '')}</span></div>
           <div class="whitespace-pre-wrap">${escapeHtml(msg.content)}</div>
         </div>
       `;
     } else if (msg.isImage) {
       const safeImg = isSafeImageDataUrl(msg.imageUrl) ? msg.imageUrl : '';
+      const dlExt = safeImg.startsWith('data:image/png') ? 'png'
+        : safeImg.startsWith('data:image/jpeg') ? 'jpg'
+          : safeImg.startsWith('data:image/webp') ? 'webp'
+            : safeImg.startsWith('data:image/gif') ? 'gif' : 'svg';
       row.className = 'msg-item msg-item--assistant';
       row.innerHTML = `
         <div class="msg-bubble-assistant">
           <div class="msg-header">
             <span class="msg-tag-assistant"><span class="dot"></span>W-74 // VISUAL SYNTHESIS</span>
-            <span>${msg.time || ''}</span>
+            <span>${escapeHtml(msg.time || '')}</span>
           </div>
           <div class="image-result-card">
             ${safeImg
               ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(msg.prompt || 'Render')}" class="image-result-img" onclick="openImageLightboxByIndex(${idx})" />
                  <div class="image-result-meta">
                    <span class="truncate mr-2">${escapeHtml(msg.prompt || '')}</span>
-                   <a href="${escapeHtml(safeImg)}" download="tungston-${Date.now()}.svg" class="inline-flex items-center gap-1 border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">${UI_SVG.download}<span>SAVE</span></a>
+                   <a href="${escapeHtml(safeImg)}" download="tungston-${Date.now()}.${dlExt}" class="inline-flex items-center gap-1 border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">${UI_SVG.download}<span>SAVE</span></a>
                  </div>`
               : '<div class="text-xs text-[#FF3B30] font-bold">Blocked invalid or corrupted image data.</div>'}
           </div>
@@ -2165,7 +2242,7 @@ function initBlueprints() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'bp-card';
-    btn.innerHTML = `<div class="font-bold text-xs"><span class="bg-[#0B0C0D] text-[#FFB800] px-1 mr-1">${b.icon}</span> ${b.title}</div><div class="text-[11px] opacity-70 mt-1">${b.desc}</div>`;
+    btn.innerHTML = `<div class="font-bold text-xs"><span class="bg-[#0B0C0D] text-[#FFB800] px-1 mr-1">${escapeHtml(b.icon)}</span> ${escapeHtml(b.title)}</div><div class="text-[11px] opacity-70 mt-1">${escapeHtml(b.desc)}</div>`;
     btn.onclick = () => {
       const inp = document.getElementById('prompt-input');
       if (inp) inp.value = b.prompt;
@@ -2422,7 +2499,7 @@ function renderRevisionsList() {
     .map(
       (r, idx) =>
         `<div class="bp-card space-y-1.5">
-          <div class="flex justify-between text-[10px] font-bold"><span>v${r.version}</span><span>${r.mode.toUpperCase()}</span></div>
+          <div class="flex justify-between text-[10px] font-bold"><span>v${escapeHtml(r.version)}</span><span>${escapeHtml(String(r.mode || '').toUpperCase())}</span></div>
           <div class="text-xs truncate">${escapeHtml(r.prompt)}</div>
           <div class="flex gap-1.5 pt-0.5">
             <button type="button" onclick="restoreRevisionSnapshot(${idx})" class="subbar-btn subbar-btn--accent text-[10px]">RESTORE</button>

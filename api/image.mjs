@@ -1,14 +1,34 @@
-import { checkRateLimit, getClientIp, getCorsHeaders, getGeminiKeys, getGroqKeys, isOriginAllowed, sanitizeHeaderToken } from './_lib/pool.mjs';
+import {
+  checkRateLimit,
+  getClientIp,
+  getCorsHeaders,
+  getGeminiKeys,
+  getGroqKeys,
+  isOriginAllowed,
+  isValidByokKeyFormat,
+  sanitizeHeaderToken,
+} from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
 
+const DANGEROUS_SVG_TAGS_RE = /<\s*(script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|animatecolor|set|handler|listener|use|image|feimage|a|audio|video|meta|link)\b[\s\S]*?(?:<\s*\/\s*\1\b[^>]*>|\/\s*>|$)/gi;
+const DANGEROUS_SVG_SELF_RE = /<\/?\s*(?:script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|animatecolor|set|handler|listener|use|image|feimage|a|audio|video|meta|link)\b[^>]*>/gi;
+
 function sanitizeSvg(svgRaw) {
-  let s = String(svgRaw || '');
-  s = s.replace(/<script\b[\s\S]*?<\/script>/gi, '');
-  s = s.replace(/<script\b[^>]*\/?>/gi, '');
-  s = s.replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '');
-  s = s.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  s = s.replace(/(href|xlink:href)\s*=\s*(?:"\s*(?:javascript:|data:text\/html|https?:\/\/)[^"]*"|'\s*(?:javascript:|data:text\/html|https?:\/\/)[^']*')/gi, '$1="#"');
+  let s = String(svgRaw || '')
+    .replace(/<\?[\s\S]*?\?>/g, '')
+    .replace(/<!(?:DOCTYPE|ENTITY|ELEMENT|ATTLIST)[\s\S]*?>/gi, '');
+  // Loop until fixed point to defeat nested tag reassembly like <scr<script>ipt>
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(DANGEROUS_SVG_TAGS_RE, '');
+    s = s.replace(DANGEROUS_SVG_SELF_RE, '');
+  } while (s !== prev);
+
+  s = s.replace(/\s+on[a-z0-9_-]*\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  s = s.replace(/\s+(?:xlink:)?href\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  s = s.replace(/\s+style\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
   return s;
 }
 
@@ -20,12 +40,18 @@ export default async function handler(req) {
 
   try {
     const ip = getClientIp(req);
-    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
-    if (!byokKey) {
-      const limit = checkRateLimit(`img:${ip}`, 'guest');
-      if (!limit.allowed) {
-        return Response.json({ error: `Image cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
-      }
+    const rawByok = req.headers.get('x-byok-key');
+    const byokKey = sanitizeHeaderToken(rawByok);
+    const isByokGemini = Boolean(byokKey && isValidByokKeyFormat(byokKey, 'gemini'));
+    const isByokGroq = Boolean(byokKey && isValidByokKeyFormat(byokKey, 'groq'));
+
+    if (rawByok && !isByokGemini && !isByokGroq) {
+      return Response.json({ error: 'Invalid BYOK key format for visual synthesis.' }, { status: 400, headers: cors });
+    }
+
+    const limit = checkRateLimit(byokKey ? `byok:img:${ip}` : `img:${ip}`, byokKey ? 'authenticated' : 'guest');
+    if (!limit.allowed) {
+      return Response.json({ error: `Image cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }
 
     const rawBody = await req.text();
@@ -40,8 +66,8 @@ export default async function handler(req) {
     }
     const cleanPrompt = prompt.trim().slice(0, 800);
 
-    // Optional Gemini Imagen/Image key pool if configured
-    const geminiKeys = (byokKey?.startsWith('AIza') || byokKey?.startsWith('AQ.')) ? [byokKey] : getGeminiKeys();
+    // Strictly isolate BYOK keys: never fall back to server keys when caller supplies BYOK
+    const geminiKeys = isByokGemini ? [byokKey] : isByokGroq ? [] : getGeminiKeys();
     for (const geminiKey of geminiKeys.slice(0, 3)) {
       try {
         const res = await fetch(
@@ -67,9 +93,9 @@ export default async function handler(req) {
       } catch {}
     }
 
-    const groqKeys = byokKey?.startsWith('gsk_') ? [byokKey] : getGroqKeys();
+    const groqKeys = isByokGroq ? [byokKey] : isByokGemini ? [] : getGroqKeys();
     if (!groqKeys.length) {
-      return Response.json({ error: 'No Groq API keys configured in Vercel Environment Variables.' }, { status: 500, headers: cors });
+      return Response.json({ error: 'Visual synthesis engines unavailable.' }, { status: 503, headers: cors });
     }
 
     const svgPrompt =
@@ -111,7 +137,7 @@ export default async function handler(req) {
     }
 
     return Response.json({ error: 'Visual synthesis engines temporarily busy.' }, { status: 500, headers: cors });
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Image synthesis failed.' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Image synthesis failed.' }, { status: 500, headers: cors });
   }
 }

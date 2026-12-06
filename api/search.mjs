@@ -5,6 +5,7 @@ import {
   getClientIp,
   getCorsHeaders,
   isOriginAllowed,
+  isValidByokKeyFormat,
   sanitizeHeaderToken,
   searchWithTavilyPool,
 } from './_lib/pool.mjs';
@@ -19,12 +20,15 @@ export default async function handler(req) {
 
   try {
     const ip = getClientIp(req);
-    const byokTavilyKey = sanitizeHeaderToken(req.headers.get('x-tavily-key'));
-    if (!byokTavilyKey) {
-      const limit = checkRateLimit(`search:${ip}`, 'guest');
-      if (!limit.allowed) {
-        return Response.json({ error: `Search cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
-      }
+    const rawTavilyHeader = req.headers.get('x-tavily-key');
+    const byokTavilyKey = sanitizeHeaderToken(rawTavilyHeader);
+    if ((rawTavilyHeader && !byokTavilyKey) || (byokTavilyKey && !isValidByokKeyFormat(byokTavilyKey, 'tavily'))) {
+      return Response.json({ error: 'Invalid Tavily API key format.' }, { status: 400, headers: cors });
+    }
+
+    const limit = checkRateLimit(byokTavilyKey ? `byok:search:${ip}` : `search:${ip}`, byokTavilyKey ? 'authenticated' : 'guest');
+    if (!limit.allowed) {
+      return Response.json({ error: `Search cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }
 
     const rawBody = await req.text();
@@ -39,7 +43,8 @@ export default async function handler(req) {
       return Response.json({ error: 'A search query is required.' }, { status: 400, headers: cors });
     }
 
-    const query = body?.refine !== false ? await formulateSearchQuery(rawQuery) : rawQuery;
+    const query =
+      body?.refine !== false && !byokTavilyKey ? await formulateSearchQuery(rawQuery) : rawQuery;
     const maxResults = Math.min(Math.max(parseInt(body?.maxResults, 10) || 5, 1), 8);
     const searchRes = await searchWithTavilyPool(query, {
       maxResults,
@@ -63,7 +68,7 @@ export default async function handler(req) {
       },
       { headers: cors }
     );
-  } catch (err) {
-    return Response.json({ error: err?.message || 'Web search failed.' }, { status: 500, headers: cors });
+  } catch {
+    return Response.json({ error: 'Web search failed.' }, { status: 500, headers: cors });
   }
 }

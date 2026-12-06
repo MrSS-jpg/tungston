@@ -12,17 +12,22 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
   'X-XSS-Protection': '1; mode=block',
+  'X-Permitted-Cross-Domain-Policies': 'none',
+  'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
 };
 
-function withSecurityHeaders(res) {
+function withSecurityHeaders(res, noStore = false) {
   const headers = new Headers(res.headers);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     if (!headers.has(k)) headers.set(k, v);
+  }
+  if (noStore && !headers.has('Cache-Control')) {
+    headers.set('Cache-Control', 'no-store');
   }
   return new Response(res.body, {
     status: res.status,
@@ -37,16 +42,16 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
-    if (path === '/api/config') return withSecurityHeaders(await configHandler(request));
-    if (path === '/api/chat') return withSecurityHeaders(await chatHandler(request));
-    if (path === '/api/search') return withSecurityHeaders(await searchHandler(request));
-    if (path === '/api/playground/generate') return withSecurityHeaders(await playgroundHandler(request));
-    if (path === '/api/image') return withSecurityHeaders(await imageHandler(request));
-    if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request));
-    if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request));
-    if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request));
+    if (path === '/api/config') return withSecurityHeaders(await configHandler(request), true);
+    if (path === '/api/chat') return withSecurityHeaders(await chatHandler(request), true);
+    if (path === '/api/search') return withSecurityHeaders(await searchHandler(request), true);
+    if (path === '/api/playground/generate') return withSecurityHeaders(await playgroundHandler(request), true);
+    if (path === '/api/image') return withSecurityHeaders(await imageHandler(request), true);
+    if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request), true);
+    if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request), true);
+    if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request), true);
     if (path.startsWith('/api/')) {
-      return withSecurityHeaders(Response.json({ error: 'API route not found' }, { status: 404 }));
+      return withSecurityHeaders(Response.json({ error: 'API route not found' }, { status: 404 }), true);
     }
 
     if (env.ASSETS) {

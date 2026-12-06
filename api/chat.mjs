@@ -5,6 +5,7 @@ import {
   getClientIp,
   getCorsHeaders,
   isOriginAllowed,
+  isValidByokKeyFormat,
   sanitizeByokProvider,
   sanitizeHeaderToken,
   searchWithTavilyPool,
@@ -54,23 +55,34 @@ export default async function handler(req) {
     const user = await verifySupabaseUser(req.headers.get('Authorization'));
     const userTier = user ? 'authenticated' : 'guest';
 
-    const byokKey = sanitizeHeaderToken(req.headers.get('x-byok-key'));
+    const rawByokHeader = req.headers.get('x-byok-key');
+    const byokKey = sanitizeHeaderToken(rawByokHeader);
     const byokProvider = sanitizeByokProvider(req.headers.get('x-byok-provider'));
-    const byokTavilyKey = sanitizeHeaderToken(req.headers.get('x-tavily-key'));
+    const rawTavilyHeader = req.headers.get('x-tavily-key');
+    const byokTavilyKey = sanitizeHeaderToken(rawTavilyHeader);
 
-    if (!byokKey) {
-      const rateId = user ? `usr:${user.id}` : `ip:${ip}`;
-      const limit = checkRateLimit(rateId, userTier);
-      if (!limit.allowed) {
-        const errorMsg =
-          limit.reason === 'burst'
-            ? `Cooldown active: wait ${limit.reset}s before sending another message.`
-            : `Rate limit reached (${limit.limit} msgs / ${userTier === 'authenticated' ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
-        return Response.json(
-          { error: errorMsg, rate_limited: true, reset: limit.reset },
-          { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
-        );
-      }
+    if ((rawByokHeader && !byokKey) || (byokKey && !isValidByokKeyFormat(byokKey, byokProvider))) {
+      return Response.json({ error: 'Invalid BYOK API key format.' }, { status: 400, headers: cors });
+    }
+    if ((rawTavilyHeader && !byokTavilyKey) || (byokTavilyKey && !isValidByokKeyFormat(byokTavilyKey, 'tavily'))) {
+      return Response.json({ error: 'Invalid Tavily API key format.' }, { status: 400, headers: cors });
+    }
+
+    const rateId = byokKey
+      ? `byok:chat:${ip}`
+      : user
+        ? `usr:${user.id}`
+        : `ip:${ip}`;
+    const limit = checkRateLimit(rateId, byokKey ? 'authenticated' : userTier);
+    if (!limit.allowed) {
+      const errorMsg =
+        limit.reason === 'burst'
+          ? `Cooldown active: wait ${limit.reset}s before sending another message.`
+          : `Rate limit reached (${limit.limit} msgs / ${userTier === 'authenticated' || byokKey ? 'hr' : '15m'}). Resets in ${limit.reset}s.`;
+      return Response.json(
+        { error: errorMsg, rate_limited: true, reset: limit.reset },
+        { status: 429, headers: { ...cors, 'Retry-After': String(limit.reset) } }
+      );
     }
 
     const rawBody = await req.text();
@@ -90,12 +102,25 @@ export default async function handler(req) {
       return Response.json({ error: 'No messages provided.' }, { status: 400, headers: cors });
     }
 
-    // Never allow client messages to forge 'system' role instructions
-    const sanitizedMessages = messages.slice(-MAX_HISTORY_MESSAGES).map((m) => ({
-      role: m?.role === 'assistant' ? 'assistant' : 'user',
-      content: typeof m?.content === 'string' ? m.content.slice(0, MAX_MSG_CHARS) : '',
-      attachments: Array.isArray(m?.attachments) ? m.attachments.slice(0, 5) : undefined,
-    }));
+    // Never allow client messages to forge 'system' role instructions or arbitrary attachment payloads
+    const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]{1,450000}$/;
+    const sanitizedMessages = messages.slice(-MAX_HISTORY_MESSAGES).map((m) => {
+      const cleanAtts = Array.isArray(m?.attachments)
+        ? m.attachments
+            .slice(0, 5)
+            .filter((a) => a && typeof a === 'object' && typeof a.dataUrl === 'string' && RASTER_DATA_URL_RE.test(a.dataUrl))
+            .map((a) => ({
+              name: String(a.name || 'image').replace(/[^\w.\- ]+/g, '_').slice(0, 120),
+              mimeType: String(a.mimeType || 'image/png').slice(0, 40),
+              dataUrl: a.dataUrl,
+            }))
+        : undefined;
+      return {
+        role: m?.role === 'assistant' ? 'assistant' : 'user',
+        content: typeof m?.content === 'string' ? m.content.slice(0, MAX_MSG_CHARS) : '',
+        attachments: cleanAtts?.length ? cleanAtts : undefined,
+      };
+    });
 
     let effectiveSystemPrompt = SYSTEM_PROMPT;
     if (typeof body.projectContext === 'string' && body.projectContext.trim()) {
@@ -115,48 +140,58 @@ export default async function handler(req) {
 
     let preamblePacket = '';
     if ((forceSearch || autoSearch) && lastUserText.trim()) {
-      try {
-        const refinedQuery = await formulateSearchQuery(
-          lastUserText,
-          sanitizedMessages,
-          byokProvider === 'groq' ? byokKey : undefined
-        );
-        const searchRes = await searchWithTavilyPool(refinedQuery, {
-          maxResults: 5,
-          searchDepth: forceSearch ? 'advanced' : 'basic',
-          includeAnswer: true,
-          byokTavilyKey,
-          timeoutMs: 7500,
-        });
-
-        if (searchRes.results.length > 0) {
-          const sourcesPayload = {
-            query: searchRes.query,
-            results: searchRes.results.map((r, i) => ({
-              index: i + 1,
-              title: r.title,
-              url: r.url,
-              domain: extractDomain(r.url),
-              snippet: r.content.slice(0, 220),
-            })),
-          };
-          preamblePacket = `[[TUNGSTON_SOURCES]]${JSON.stringify(sourcesPayload)}[[/TUNGSTON_SOURCES]]\n`;
-
-          const todayIso = new Date().toISOString().slice(0, 10);
-          let searchCtx = `\n\n=== LIVE TAVILY WEB SEARCH RESULTS (UTC DATE: ${todayIso} | QUERY: "${searchRes.query}") ===\n`;
-          if (searchRes.answer) searchCtx += `Tavily Synthesis: ${searchRes.answer}\n\n`;
-          searchRes.results.forEach((r, i) => {
-            searchCtx += `[${i + 1}] ${r.title} (${r.url})${r.published_date ? ` [${r.published_date}]` : ''}\n${r.content}\n\n`;
-          });
-          searchCtx += '========================================\nCite facts strictly using [1], [2], etc.';
-          effectiveSystemPrompt += searchCtx;
-        }
-      } catch (searchErr) {
+      const searchLimit = !byokTavilyKey ? checkRateLimit(`search:${ip}`, userTier) : { allowed: true };
+      if (!searchLimit.allowed) {
         if (forceSearch) {
-          const msg = searchErr?.message?.includes('NO_TAVILY_KEYS')
-            ? 'Web search keys (TAVILY_API_KEYS) are not yet configured in Vercel environment variables; answering from model knowledge.'
-            : 'Live web lookup temporarily unavailable; answering from base intelligence.';
-          preamblePacket = `[[TUNGSTON_WARN]]${msg}[[/TUNGSTON_WARN]]\n`;
+          preamblePacket = `[[TUNGSTON_WARN]]Web search rate limit reached (${searchLimit.reset}s); answering from base intelligence.[[/TUNGSTON_WARN]]\n`;
+        }
+      } else {
+        try {
+          const canRefineWithGroq = !byokKey || byokProvider === 'groq';
+          const refinedQuery = canRefineWithGroq
+            ? await formulateSearchQuery(
+                lastUserText,
+                sanitizedMessages,
+                byokProvider === 'groq' ? byokKey : undefined
+              )
+            : lastUserText.replace(/^\/search\s+/i, '').trim().slice(0, 280);
+          const searchRes = await searchWithTavilyPool(refinedQuery, {
+            maxResults: 5,
+            searchDepth: forceSearch ? 'advanced' : 'basic',
+            includeAnswer: true,
+            byokTavilyKey,
+            timeoutMs: 7500,
+          });
+
+          if (searchRes.results.length > 0) {
+            const sourcesPayload = {
+              query: searchRes.query,
+              results: searchRes.results.map((r, i) => ({
+                index: i + 1,
+                title: r.title,
+                url: r.url,
+                domain: extractDomain(r.url),
+                snippet: r.content.slice(0, 220),
+              })),
+            };
+            preamblePacket = `[[TUNGSTON_SOURCES]]${JSON.stringify(sourcesPayload)}[[/TUNGSTON_SOURCES]]\n`;
+
+            const todayIso = new Date().toISOString().slice(0, 10);
+            let searchCtx = `\n\n=== LIVE TAVILY WEB SEARCH RESULTS (UTC DATE: ${todayIso} | QUERY: "${searchRes.query}") ===\n`;
+            if (searchRes.answer) searchCtx += `Tavily Synthesis: ${searchRes.answer}\n\n`;
+            searchRes.results.forEach((r, i) => {
+              searchCtx += `[${i + 1}] ${r.title} (${r.url})${r.published_date ? ` [${r.published_date}]` : ''}\n${r.content}\n\n`;
+            });
+            searchCtx += '========================================\nCite facts strictly using [1], [2], etc.';
+            effectiveSystemPrompt += searchCtx;
+          }
+        } catch (searchErr) {
+          if (forceSearch) {
+            const msg = searchErr?.message?.includes('NO_TAVILY_KEYS')
+              ? 'Web search keys are not configured; answering from model knowledge.'
+              : 'Live web lookup temporarily unavailable; answering from base intelligence.';
+            preamblePacket = `[[TUNGSTON_WARN]]${msg}[[/TUNGSTON_WARN]]\n`;
+          }
         }
       }
     }
@@ -195,8 +230,11 @@ export default async function handler(req) {
       },
     });
   } catch (err) {
+    const safeMsg = /All .* exhausted/i.test(err?.message || '')
+      ? 'AI capacity temporarily busy; please retry in a moment.'
+      : 'Chat inference failed.';
     return Response.json(
-      { error: err?.message || 'Chat inference failed.' },
+      { error: safeMsg },
       { status: 500, headers: cors }
     );
   }
