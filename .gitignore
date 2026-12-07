@@ -5,3 +5,6 @@ node_modules/
 .env.*
 .env*
 dist/
+.local-tungston.sqlite*
+.local-dev.*
+_reaper.js

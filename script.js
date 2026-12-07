@@ -2619,18 +2619,20 @@ function exportPlaygroundHtml() {
 // 11. EVENT LISTENERS & BOOTSTRAP
 // ============================================================
 window.addEventListener('click', (e) => {
-  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal'].forEach((id) => {
+  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el && e.target === el) el.classList.remove('open');
   });
+  if (!document.getElementById('drop-modal')?.classList.contains('open')) stopDropCountdown();
 });
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (document.body.classList.contains('canvas-focus-mode')) toggleFocusMode();
-    ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal'].forEach((id) => {
+    ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal'].forEach((id) => {
       document.getElementById(id)?.classList.remove('open');
     });
+    stopDropCountdown();
   }
 });
 
@@ -2761,5 +2763,263 @@ async function sharePlaygroundHtml() {
     if (btn) btn.textContent = prevLabel;
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+// ============================================================
+// 12. TUNGSTON DROP (3-HOUR EPHEMERAL WEBSITE SLOTS)
+// ============================================================
+let dropPoolCache = [];
+let dropSimulatorMode = false;
+let dropRequiresAuth = false;
+let dropAuthenticated = false;
+let dropCountdownTimer = null;
+
+function formatRemainingHms(ms) {
+  const totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function stopDropCountdown() {
+  if (dropCountdownTimer) {
+    clearInterval(dropCountdownTimer);
+    dropCountdownTimer = null;
+  }
+}
+
+function startDropCountdown() {
+  stopDropCountdown();
+  dropCountdownTimer = setInterval(() => {
+    if (!document.getElementById('drop-modal')?.classList.contains('open')) {
+      stopDropCountdown();
+      return;
+    }
+    const now = Date.now();
+    let expiredAny = false;
+    dropPoolCache.forEach((s) => {
+      if (s.status === 'active' && s.expires_at && s.expires_at <= now) expiredAny = true;
+    });
+    if (expiredAny) {
+      fetchDropSlots();
+    } else {
+      renderDropSlots();
+    }
+  }, 1000);
+}
+
+function buildDropAuthHeaders(json = true) {
+  const headers = {};
+  if (json) headers['Content-Type'] = 'application/json';
+  if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
+  return headers;
+}
+
+function renderDropSlots() {
+  const box = document.getElementById('drop-slots-container');
+  const summary = document.getElementById('drop-pool-summary');
+  const simAllBtn = document.getElementById('drop-sim-expire-all');
+  const authBanner = document.getElementById('drop-auth-notice');
+  if (simAllBtn) simAllBtn.classList.toggle('hidden', !dropSimulatorMode);
+  if (authBanner) authBanner.classList.toggle('hidden', !(dropRequiresAuth && !dropAuthenticated));
+
+  const freeCount = dropPoolCache.filter((s) => s.status !== 'active').length;
+  if (summary) summary.textContent = `${freeCount} / ${dropPoolCache.length} BLANK & READY`;
+  if (!box) return;
+
+  if (!dropPoolCache.length) {
+    box.innerHTML = '<div class="empty-box text-xs">No slots registered.</div>';
+    return;
+  }
+
+  const now = Date.now();
+  box.innerHTML = dropPoolCache
+    .map((slot) => {
+      const remMs = slot.status === 'active' && slot.expires_at ? Math.max(0, slot.expires_at - now) : 0;
+      const isActive = slot.status === 'active' && remMs > 0;
+      const safeUrl = /^https?:\/\//i.test(String(slot.url || '')) ? slot.url : '#';
+      const badgeCls = isActive
+        ? 'bg-[#FFB800] text-[#0B0C0D]'
+        : 'bg-[#16A34A] text-white';
+      const statusText = isActive ? `LIVE · ${formatRemainingHms(remMs)} LEFT` : 'BLANK · READY';
+      const titleText = isActive ? (slot.app_title || 'Deployed App') : 'Empty blank website awaiting drop';
+      const canWipe = slot.owned_by_me || dropSimulatorMode;
+
+      return `<div class="bp-card flex flex-col gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="px-1.5 py-0.5 text-[10px] font-black ${badgeCls}">${statusText}</span>
+            <span class="text-xs font-bold truncate">${escapeHtml(slot.label)}</span>
+          </div>
+          <a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="subbar-btn subbar-btn--accent text-[10px]">OPEN SITE ↗</a>
+        </div>
+        <div class="text-[11px] opacity-80 truncate">${escapeHtml(titleText)} — <span class="opacity-70">${escapeHtml(safeUrl)}</span></div>
+        ${
+          isActive && (canWipe || dropSimulatorMode)
+            ? `<div class="flex flex-wrap gap-1.5 pt-0.5">
+                ${canWipe ? `<button type="button" class="subbar-btn text-[10px]" data-drop-action="release" data-slot-id="${escapeHtml(slot.slot_id)}">WIPE BACK TO BLANK</button>` : ''}
+                ${
+                  dropSimulatorMode
+                    ? `<button type="button" class="subbar-btn text-[10px]" data-drop-action="expire" data-slot-id="${escapeHtml(slot.slot_id)}">TEST: EXPIRE 3H NOW</button>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+      </div>`;
+    })
+    .join('');
+
+  box.querySelectorAll('[data-drop-action="release"]').forEach((el) => {
+    el.addEventListener('click', () => releaseDropSlot(el.dataset.slotId));
+  });
+  box.querySelectorAll('[data-drop-action="expire"]').forEach((el) => {
+    el.addEventListener('click', () => simulateDropExpiry(el.dataset.slotId));
+  });
+}
+
+async function fetchDropSlots() {
+  try {
+    const res = await fetch('/api/drop/slots', {
+      headers: buildDropAuthHeaders(false),
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not load slot pool.');
+    dropPoolCache = Array.isArray(data.slots) ? data.slots : [];
+    dropSimulatorMode = Boolean(data.simulator);
+    dropRequiresAuth = Boolean(data.requiresAuth);
+    dropAuthenticated = Boolean(data.authenticated);
+    renderDropSlots();
+  } catch (err) {
+    const box = document.getElementById('drop-slots-container');
+    if (box) box.innerHTML = `<div class="empty-box text-xs">${escapeHtml(err?.message || 'Pool unavailable')}</div>`;
+  }
+}
+
+function openDropModal() {
+  const modal = document.getElementById('drop-modal');
+  const promptEl = document.getElementById('prompt-input');
+  const dropPromptEl = document.getElementById('drop-prompt-input');
+  if (dropPromptEl && !dropPromptEl.value.trim() && promptEl?.value?.trim()) {
+    dropPromptEl.value = promptEl.value.trim();
+  }
+  modal?.classList.add('open');
+  fetchDropSlots().then(startDropCountdown);
+}
+
+function closeDropModal() {
+  document.getElementById('drop-modal')?.classList.remove('open');
+  stopDropCountdown();
+}
+
+async function deployHtmlToBlankSlot(html, title) {
+  const res = await fetch('/api/drop/deploy', {
+    method: 'POST',
+    headers: buildDropAuthHeaders(true),
+    body: JSON.stringify({ html, title }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.requiresAuth) {
+    dropRequiresAuth = true;
+    dropAuthenticated = false;
+    renderDropSlots();
+    openAuthModal();
+    throw new Error(data.error || 'Sign in required to claim a temporary Vercel site.');
+  }
+  if (!res.ok || !data.slot) {
+    throw new Error(data.error || 'Failed to deploy onto blank slot.');
+  }
+  dropPoolCache = Array.isArray(data.slots) ? data.slots : dropPoolCache;
+  renderDropSlots();
+  try { await navigator.clipboard.writeText(data.slot.url); } catch (_) {}
+  showToast(`Live for 3h at ${data.slot.url}`);
+  return data.slot;
+}
+
+async function dropCurrentPlaygroundApp() {
+  const codeEl = document.getElementById('code-display');
+  const html =
+    (currentHtml && currentHtml.trim()) ||
+    (codeEl && codeEl.textContent && !codeEl.textContent.startsWith('<!-- Blank canvas') && codeEl.textContent.trim()) ||
+    '';
+  if (!html || html.length < 20) {
+    showToast('Build an app first or enter a Gemini prompt above');
+    return;
+  }
+  const btn = document.getElementById('drop-current-btn');
+  const prev = btn?.textContent || 'DROP ACTIVE CANVAS (3H)';
+  if (btn) { btn.disabled = true; btn.textContent = 'DEPLOYING...'; }
+  try {
+    const title = (document.getElementById('drop-prompt-input')?.value || document.getElementById('prompt-input')?.value || 'Tungston Drop App').trim().slice(0, 60);
+    await deployHtmlToBlankSlot(html, title);
+  } catch (err) {
+    showToast(err?.message || 'Drop failed');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = prev; }
+  }
+}
+
+async function buildWithGeminiAndDrop() {
+  const dropInp = document.getElementById('drop-prompt-input');
+  const prompt = (dropInp?.value || document.getElementById('prompt-input')?.value || '').trim();
+  if (!prompt) {
+    showToast('Describe the frontend you want Gemini to build');
+    return;
+  }
+  const btn = document.getElementById('drop-build-btn');
+  const prev = btn?.textContent || 'GEMINI BUILD & DROP';
+  if (btn) { btn.disabled = true; btn.textContent = 'GENERATING...'; }
+  try {
+    const pgInp = document.getElementById('prompt-input');
+    if (pgInp) { pgInp.value = prompt; updatePromptUIState(); }
+    setPlaygroundMode('fresh', true);
+    await handlePlaygroundGenerate(prompt);
+    if (!currentHtml || currentHtml.length < 20) {
+      throw new Error('Gemini did not return complete HTML');
+    }
+    if (btn) btn.textContent = 'DROPPING...';
+    await deployHtmlToBlankSlot(currentHtml, prompt.slice(0, 60));
+  } catch (err) {
+    showToast(err?.message || 'Build & Drop failed');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = prev; }
+  }
+}
+
+async function releaseDropSlot(slotId) {
+  try {
+    const res = await fetch('/api/drop/release', {
+      method: 'POST',
+      headers: buildDropAuthHeaders(true),
+      body: JSON.stringify({ slotId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not reset slot.');
+    dropPoolCache = Array.isArray(data.slots) ? data.slots : [];
+    renderDropSlots();
+    showToast(`${slotId} wiped back to blank`);
+  } catch (err) {
+    showToast(err?.message || 'Reset failed');
+  }
+}
+
+async function simulateDropExpiry(slotId) {
+  try {
+    const res = await fetch('/api/drop/test-expire', {
+      method: 'POST',
+      headers: buildDropAuthHeaders(true),
+      body: JSON.stringify(slotId ? { slotId } : {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not simulate expiry.');
+    dropPoolCache = Array.isArray(data.slots) ? data.slots : [];
+    renderDropSlots();
+    const n = Array.isArray(data.reaped) ? data.reaped.length : 0;
+    showToast(n ? `Simulated 3h expiry -> ${n} slot(s) auto-blanked` : 'No active slots to expire');
+  } catch (err) {
+    showToast(err?.message || 'Expiry test failed');
   }
 }

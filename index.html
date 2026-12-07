@@ -376,6 +376,9 @@
           <button id="share-app-btn" type="button" onclick="sharePlaygroundHtml()" class="subbar-btn" title="Publish & Copy Shareable Link">
             <span>SHARE LINK</span>
           </button>
+          <button id="drop-site-btn" type="button" onclick="openDropModal()" class="subbar-btn subbar-btn--accent" title="Deploy frontend to a 3-hour ephemeral site">
+            <span>DROP LIVE (3H)</span>
+          </button>
           <button id="focus-mode-btn" type="button" onclick="toggleFocusMode()" class="subbar-btn hidden sm:inline-flex" title="Fullscreen Canvas Focus">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
             <span>FOCUS</span>
@@ -745,7 +748,55 @@
     </div>
   </div>
 
-  <!-- 6. Global Toast Container -->
+  <!-- 6. Tungston Drop (3-Hour Ephemeral Sites Pool) Modal -->
+  <div id="drop-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="drop-modal-title">
+    <div class="brutalist-modal max-w-2xl">
+      <div class="modal-header">
+        <span id="drop-modal-title" class="modal-title">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>TUNGSTON DROP // 3H EPHEMERAL SITES</span>
+        </span>
+        <button type="button" class="modal-close" onclick="closeDropModal()" aria-label="Close">[X]</button>
+      </div>
+      <div class="modal-content space-y-4">
+        <div class="form-info text-[11px] leading-relaxed">
+          Deploy any Gemini-generated frontend onto a blank standalone site with a strict <strong>3-hour TTL</strong>. Once 3 hours pass, the deployment automatically wipes itself back to blank and returns the slot to the pool.
+        </div>
+
+        <div id="drop-auth-notice" class="notice-banner notice-banner--warn hidden">
+          <span>[!] Quick free Member sign-in needed to launch a live 3h Vercel site.</span>
+          <button type="button" onclick="openAuthModal()" class="notice-banner__btn">SIGN IN / FREE ACCOUNT</button>
+        </div>
+
+        <div class="field-group space-y-2">
+          <label for="drop-prompt-input" class="field-label">GEMINI FRONTEND PROMPT (OR DEPLOY ACTIVE PLAYGROUND CANVAS)</label>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input id="drop-prompt-input" type="text" class="field-input flex-1 text-xs" placeholder="e.g. Build a brutalist SaaS pricing calculator with dark/light switch" maxlength="1000" />
+            <button id="drop-build-btn" type="button" onclick="buildWithGeminiAndDrop()" class="btn-primary-inline">GEMINI BUILD &amp; DROP</button>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button id="drop-current-btn" type="button" onclick="dropCurrentPlaygroundApp()" class="subbar-btn subbar-btn--accent text-[11px]">DROP ACTIVE CANVAS (3H)</button>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="fetchDropSlots()" class="subbar-btn text-[11px]">REFRESH SLOTS</button>
+              <button id="drop-sim-expire-all" type="button" onclick="simulateDropExpiry('')" class="subbar-btn hidden text-[11px]" title="Fast-forward 3h timer to verify auto-blanking">SIMULATE 3H EXPIRY</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="field-label">BLANK WEBSITE POOL (AUTO-RESET @ 3H)</span>
+            <span id="drop-pool-summary" class="text-[10px] font-bold opacity-75">Checking pool...</span>
+          </div>
+          <div id="drop-slots-container" class="space-y-2 max-h-72 overflow-y-auto pr-1">
+            <div class="empty-box text-xs">Loading slots...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. Global Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script src="script.js"></script>

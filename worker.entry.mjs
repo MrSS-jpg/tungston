@@ -8,6 +8,7 @@ import uploadHandler from './api/upload.mjs';
 import authHandler from './api/auth.mjs';
 import deleteAccountHandler from './api/account/delete.mjs';
 import publishHandler from './api/publish.mjs';
+import dropHandler from './api/drop.mjs';
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -51,6 +52,7 @@ export default {
     if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request), true);
     if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request), true);
     if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request), true);
+    if (path.startsWith('/api/drop')) return withSecurityHeaders(await dropHandler(request), true);
     if (
       path === '/api/publish' ||
       /^\/app\/[^/]+(?:\/admin)?$/i.test(path) ||
