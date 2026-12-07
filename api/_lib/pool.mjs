@@ -32,7 +32,7 @@ export function getSupabaseConfig(envOverride) {
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': 'https://tungston.pages.dev',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-byok-key, x-byok-provider, x-tavily-key',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-byok-key, x-byok-provider, x-tavily-key, x-admin-key',
   'Access-Control-Max-Age': '86400',
   Vary: 'Origin',
 };

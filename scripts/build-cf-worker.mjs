@@ -30,6 +30,7 @@ const modules = [
   ['uploadHandler', 'api/upload.mjs'],
   ['authHandler', 'api/auth.mjs'],
   ['deleteAccountHandler', 'api/account/delete.mjs'],
+  ['publishHandler', 'api/publish.mjs'],
 ];
 
 const bundledHandlers = modules

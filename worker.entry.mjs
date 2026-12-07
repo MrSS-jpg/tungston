@@ -7,6 +7,7 @@ import imageHandler from './api/image.mjs';
 import uploadHandler from './api/upload.mjs';
 import authHandler from './api/auth.mjs';
 import deleteAccountHandler from './api/account/delete.mjs';
+import publishHandler from './api/publish.mjs';
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -50,6 +51,14 @@ export default {
     if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request), true);
     if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request), true);
     if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request), true);
+    if (
+      path === '/api/publish' ||
+      /^\/app\/[^/]+(?:\/admin)?$/i.test(path) ||
+      /^\/api\/app\/[^/]+\/(?:data|records(?:\/delete)?)$/i.test(path)
+    ) {
+      const appRes = await publishHandler(request);
+      if (appRes) return withSecurityHeaders(appRes, true);
+    }
     if (path.startsWith('/api/')) {
       return withSecurityHeaders(Response.json({ error: 'API route not found' }, { status: 404 }), true);
     }
