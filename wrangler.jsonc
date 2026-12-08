@@ -3,6 +3,10 @@
   "name": "tungston",
   "compatibility_date": "2026-12-01",
   "pages_build_output_dir": "dist",
+  "vars": {
+    "VERCEL_TEAM_ID": "team_Z2IW66Y1fAp15KPSOKFIQRDt",
+    "VERCEL_DROP_PROJECTS": "[{\"slotId\":\"slot-01\",\"label\":\"tungston-drop-01\",\"projectId\":\"prj_HJRgxq0ymjVwV6Ob1oSOHN2bFxga\",\"url\":\"https://tungston-drop-01-mr-ss1.vercel.app\"},{\"slotId\":\"slot-02\",\"label\":\"tungston-drop-02\",\"projectId\":\"prj_8bIpStvAfqXenj55BttuRBCeAmrO\",\"url\":\"https://tungston-drop-02-mr-ss1.vercel.app\"},{\"slotId\":\"slot-03\",\"label\":\"tungston-drop-03\",\"projectId\":\"prj_VRKfKKs8H00T20fhKX4CTd9cZCy3\",\"url\":\"https://tungston-drop-03-mr-ss1.vercel.app\"},{\"slotId\":\"slot-04\",\"label\":\"tungston-drop-04\",\"projectId\":\"prj_xDlun7DKcOcV5IbbKDmc1sEmKtUO\",\"url\":\"https://tungston-drop-04-mr-ss1.vercel.app\"},{\"slotId\":\"slot-05\",\"label\":\"tungston-drop-05\",\"projectId\":\"prj_rU0YZVeF06UGxnMc1JhQrKA78zUo\",\"url\":\"https://tungston-drop-05-mr-ss1.vercel.app\"}]"
+  },
   "d1_databases": [
     {
       "binding": "DB",
