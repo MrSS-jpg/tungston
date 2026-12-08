@@ -166,6 +166,10 @@ export async function ensureDropTables(db, envOverride) {
     return;
   }
 
+  if (readEnv('LOCAL_SLOT_SIMULATOR', envOverride) !== '1') {
+    return;
+  }
+
   const seedList = SLOT_PORTS.map((port, idx) => ({
     slot_id: `slot-${String(idx + 1).padStart(2, '0')}`,
     label: `tungston-slot-${String(idx + 1).padStart(2, '0')}`,
