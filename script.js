@@ -132,6 +132,8 @@ function switchView(viewId, skipShutter = false) {
 
 function applyViewChange(viewId, pushHistory = true) {
   currentView = viewId;
+  document.body.dataset.view = viewId;
+  if (typeof syncMalityLocation === 'function') syncMalityLocation();
 
   document.querySelectorAll('.app-view').forEach((el) => el.classList.remove('active'));
   const target = document.getElementById(`view-${viewId}`);
@@ -2437,7 +2439,9 @@ window.addEventListener('message', (ev) => {
 
   try {
     const col = typeof msg.collection === 'string' ? msg.collection.trim() : '';
-    if (!col) return reply(false, null, 'Collection name is required.');
+    if (!/^[a-zA-Z0-9 _.-]{1,64}$/.test(col)) {
+      return reply(false, null, 'Invalid collection name.');
+    }
     const storageKey = `${PREVIEW_DB_PREFIX}${col}`;
     let list = [];
     try {
@@ -2446,6 +2450,10 @@ window.addEventListener('message', (ev) => {
     } catch (_) {}
 
     if (msg.action === 'save') {
+      const rawJson = JSON.stringify(msg.data ?? null);
+      if (!rawJson || rawJson.length > 16384) {
+        return reply(false, null, 'Record payload too large (16 KB max).');
+      }
       const rec = {
         id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         collection: col,
@@ -3023,3 +3031,391 @@ async function simulateDropExpiry(slotId) {
     showToast(err?.message || 'Expiry test failed');
   }
 }
+
+// ============================================================
+// 8. GROQ WHISPER SPEECH-TO-TEXT (TUNGSTON AI & PLAYGROUND)
+// ============================================================
+let activeVoiceSession = null;
+
+function setVoiceBtnState(btnId, mode) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  const label = btn.querySelector('.tool-toggle__label') || btn.querySelector('span');
+  btn.classList.remove('is-recording', 'is-busy');
+  btn.disabled = false;
+  if (mode === 'recording') {
+    btn.classList.add('is-recording');
+    if (label) label.textContent = 'STOP REC';
+  } else if (mode === 'busy') {
+    btn.classList.add('is-busy');
+    btn.disabled = true;
+    if (label) label.textContent = 'TRANSCRIBING';
+  } else {
+    if (label) label.textContent = 'VOICE';
+  }
+}
+
+function stopActiveVoiceRecording() {
+  if (!activeVoiceSession) return;
+  const { mediaRecorder, stopTimer } = activeVoiceSession;
+  if (stopTimer) clearTimeout(stopTimer);
+  try {
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+    }
+  } catch (_) {}
+}
+
+async function uploadVoiceForTranscription(blob, mimeType, targetId, btnId) {
+  setVoiceBtnState(btnId, 'busy');
+  try {
+    if (!blob || blob.size < 64) {
+      showToast('Voice clip was too short');
+      return;
+    }
+    const ext = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : mimeType.includes('wav') ? 'wav' : 'webm';
+    const form = new FormData();
+    form.append('audio', blob, `voice.${ext}`);
+
+    const headers = {};
+    if (currentAuthSession?.access_token) {
+      headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
+    }
+    const byokKey = localStorage.getItem(BYOK_KEY);
+    const byokProv = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
+    if (byokKey && byokProv === 'groq') {
+      headers['x-byok-key'] = byokKey;
+      headers['x-byok-provider'] = 'groq';
+    }
+
+    const res = await fetch('/api/transcribe', {
+      method: 'POST',
+      headers,
+      body: form,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Voice transcription failed');
+    }
+
+    const transcript = String(data.text || '').trim();
+    if (!transcript) {
+      showToast('No speech detected');
+      return;
+    }
+
+    const target = document.getElementById(targetId);
+    if (target) {
+      const existing = target.value || '';
+      const spacer = existing && !/\s$/.test(existing) ? ' ' : '';
+      const maxLen = Number(target.getAttribute('maxlength')) || 4000;
+      target.value = `${existing}${spacer}${transcript}`.slice(0, maxLen);
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.focus();
+    }
+    showToast('Voice transcribed cleanly');
+  } catch (err) {
+    showToast(err?.message || 'Speech-to-text error');
+  } finally {
+    setVoiceBtnState(btnId, 'idle');
+  }
+}
+
+async function toggleVoicePrompt(targetId, btnId) {
+  if (activeVoiceSession) {
+    const sameBtn = activeVoiceSession.btnId === btnId;
+    stopActiveVoiceRecording();
+    if (sameBtn) return;
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    showToast('Browser microphone recording is not supported here');
+    return;
+  }
+
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    const msg = err?.name === 'NotAllowedError'
+      ? 'Microphone permission denied in browser settings'
+      : 'Could not access microphone';
+    showToast(msg);
+    return;
+  }
+
+  const preferredMimes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+  const mimeType = preferredMimes.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+  const chunks = [];
+
+  let recorder;
+  try {
+    recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+  } catch (_) {
+    stream.getTracks().forEach((t) => t.stop());
+    showToast('Could not initialize audio recorder');
+    return;
+  }
+
+  const session = {
+    targetId,
+    btnId,
+    mediaRecorder: recorder,
+    stream,
+    stopTimer: null,
+  };
+  activeVoiceSession = session;
+
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+
+  recorder.onerror = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    if (activeVoiceSession === session) activeVoiceSession = null;
+    setVoiceBtnState(btnId, 'idle');
+    showToast('Microphone recording interrupted');
+  };
+
+  recorder.onstop = () => {
+    if (session.stopTimer) clearTimeout(session.stopTimer);
+    stream.getTracks().forEach((t) => t.stop());
+    if (activeVoiceSession === session) activeVoiceSession = null;
+    const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+    const audioBlob = new Blob(chunks, { type: finalMime });
+    uploadVoiceForTranscription(audioBlob, finalMime, targetId, btnId);
+  };
+
+  setVoiceBtnState(btnId, 'recording');
+  recorder.start(250);
+  session.stopTimer = setTimeout(() => {
+    if (activeVoiceSession === session) stopActiveVoiceRecording();
+  }, 60_000);
+  showToast('Listening... click mic again to stop');
+}
+
+// ============================================================
+// 9. MALITY PERSISTENT NAVIGATION HELPER (GPT-OSS 120B)
+// ============================================================
+const MALITY_ACTION_META = {
+  'NAV:dashboard': { label: 'Go to Home ->' },
+  'NAV:ai': { label: 'Open Tungston AI ->' },
+  'NAV:playground': { label: 'Open Playground ->' },
+  'OPEN:drop': { label: 'Open 3h Vercel Drop ->' },
+  'OPEN:settings': { label: 'Open API Keys ->' },
+  'OPEN:auth': { label: 'Open Sign In ->' },
+  'OPEN:projects': { label: 'Open Projects ->' },
+  'ACTION:newchat': { label: 'Start New Chat ->' },
+};
+
+let malityMessages = [];
+let malityIsOpen = false;
+let malityBusy = false;
+
+function syncMalityLocation() {
+  document.body.dataset.view = currentView;
+  const root = document.getElementById('mality-root');
+  if (root) root.dataset.view = currentView;
+}
+
+function executeMalityAction(token) {
+  if (!MALITY_ACTION_META[token]) return;
+  if (token === 'NAV:dashboard') return switchView('dashboard');
+  if (token === 'NAV:ai') return switchView('ai');
+  if (token === 'NAV:playground') return switchView('playground');
+  if (token === 'OPEN:settings') return openSettingsModal('keys');
+  if (token === 'OPEN:auth') return openAuthModal();
+  if (token === 'OPEN:drop') {
+    if (currentView !== 'playground') switchView('playground', true);
+    return openDropModal();
+  }
+  if (token === 'OPEN:projects') {
+    if (currentView !== 'ai') switchView('ai', true);
+    return openProjectsModal();
+  }
+  if (token === 'ACTION:newchat') {
+    if (currentView !== 'ai') switchView('ai', true);
+    return newChat();
+  }
+}
+
+function appendSafeMalityText(container, text) {
+  const parts = String(text || '').split(/(\*\*[^*]{1,120}\*\*)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      const strong = document.createElement('strong');
+      strong.textContent = part.slice(2, -2);
+      container.appendChild(strong);
+    } else {
+      const lines = part.split('\n');
+      lines.forEach((line, idx) => {
+        if (idx > 0) container.appendChild(document.createElement('br'));
+        container.appendChild(document.createTextNode(line));
+      });
+    }
+  }
+}
+
+function renderMalityMessages() {
+  const box = document.getElementById('mality-messages');
+  if (!box) return;
+  box.textContent = '';
+
+  if (!malityMessages.length) {
+    const welcome = document.createElement('div');
+    welcome.className = 'mality-welcome';
+
+    const p = document.createElement('div');
+    const viewName = currentView === 'ai' ? 'Tungston AI' : currentView === 'playground' ? 'Playground' : 'Home';
+    p.textContent = `Hi! I'm Mality (on ${viewName}). Ask me where anything is or how to build and deploy.`;
+    welcome.appendChild(p);
+
+    const chips = document.createElement('div');
+    chips.className = 'mality-quick-list';
+    [
+      'Where is voice speech-to-text?',
+      'How do I use 3h Vercel Drop?',
+      'Help me navigate Tungston',
+    ].forEach((q) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mality-quick-btn';
+      btn.textContent = q;
+      btn.onclick = () => sendMalityPrompt(q);
+      chips.appendChild(btn);
+    });
+    welcome.appendChild(chips);
+    box.appendChild(welcome);
+    return;
+  }
+
+  for (const msg of malityMessages) {
+    const bubble = document.createElement('div');
+    bubble.className = `mality-msg ${msg.role === 'user' ? 'mality-msg--user' : 'mality-msg--bot'}`;
+
+    if (msg.role === 'user') {
+      bubble.textContent = msg.content;
+    } else {
+      const tokens = [];
+      const tokenRegex = /\[\[(NAV:[a-z]+|OPEN:[a-z]+|ACTION:[a-z]+)\]\]/g;
+      const cleanText = String(msg.content || '')
+        .replace(tokenRegex, (_, tag) => {
+          if (MALITY_ACTION_META[tag] && !tokens.includes(tag)) tokens.push(tag);
+          return '';
+        })
+        .trim();
+
+      const textWrap = document.createElement('div');
+      appendSafeMalityText(textWrap, cleanText || (malityBusy ? '...' : ''));
+      bubble.appendChild(textWrap);
+
+      if (tokens.length) {
+        const chipRow = document.createElement('div');
+        chipRow.className = 'mality-chips';
+        tokens.forEach((tag) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'mality-action-chip';
+          btn.textContent = MALITY_ACTION_META[tag].label;
+          btn.onclick = () => executeMalityAction(tag);
+          chipRow.appendChild(btn);
+        });
+        bubble.appendChild(chipRow);
+      }
+    }
+
+    box.appendChild(bubble);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+function toggleMalityPanel(forceState) {
+  const next = typeof forceState === 'boolean' ? forceState : !malityIsOpen;
+  malityIsOpen = next;
+  const panel = document.getElementById('mality-panel');
+  const fab = document.getElementById('mality-fab');
+  if (panel) {
+    panel.classList.toggle('open', next);
+    panel.setAttribute('aria-hidden', next ? 'false' : 'true');
+  }
+  if (fab) fab.setAttribute('aria-expanded', next ? 'true' : 'false');
+  if (next) {
+    renderMalityMessages();
+    setTimeout(() => document.getElementById('mality-input')?.focus(), 40);
+  }
+}
+
+function resetMalityChat() {
+  if (malityBusy) return;
+  malityMessages = [];
+  renderMalityMessages();
+}
+
+async function sendMalityPrompt(rawText) {
+  const text = String(rawText || '').trim().slice(0, 600);
+  if (!text || malityBusy) return;
+
+  malityBusy = true;
+  const sendBtn = document.getElementById('mality-send-btn');
+  if (sendBtn) sendBtn.disabled = true;
+
+  malityMessages.push({ role: 'user', content: text });
+  const assistantMsg = { role: 'assistant', content: '' };
+  malityMessages.push(assistantMsg);
+  renderMalityMessages();
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentAuthSession?.access_token) {
+      headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
+    }
+
+    const res = await fetch('/api/mality', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        currentView,
+        userSignedIn: Boolean(currentAuthSession?.user),
+        messages: malityMessages.slice(0, -1).slice(-10),
+      }),
+    });
+
+    if (!res.ok || !res.body) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || 'Mality could not respond right now.');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      assistantMsg.content += decoder.decode(value, { stream: true });
+      renderMalityMessages();
+    }
+    assistantMsg.content += decoder.decode();
+    renderMalityMessages();
+  } catch (err) {
+    assistantMsg.content = err?.message || 'Mality could not respond right now.';
+    renderMalityMessages();
+  } finally {
+    malityBusy = false;
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+
+function handleMalitySubmit(e) {
+  e.preventDefault();
+  const inp = document.getElementById('mality-input');
+  if (!inp) return;
+  const val = inp.value.trim();
+  if (!val || malityBusy) return;
+  inp.value = '';
+  sendMalityPrompt(val);
+}
+
+syncMalityLocation();
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && malityIsOpen) toggleMalityPanel(false);
+});

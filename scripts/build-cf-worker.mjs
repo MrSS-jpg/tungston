@@ -32,6 +32,8 @@ const modules = [
   ['deleteAccountHandler', 'api/account/delete.mjs'],
   ['publishHandler', 'api/publish.mjs'],
   ['dropHandler', 'api/drop.mjs'],
+  ['transcribeHandler', 'api/transcribe.mjs'],
+  ['malityHandler', 'api/mality.mjs'],
 ];
 
 const bundledHandlers = modules

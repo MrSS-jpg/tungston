@@ -187,7 +187,7 @@ function renderViewerPage(appRow, origin) {
 </head>
 <body>
 <div class="shell" data-app-id="${safeAppId}">
-  <iframe id="appFrame" sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+  <iframe id="appFrame" sandbox="allow-scripts allow-forms allow-downloads allow-popups"></iframe>
   <div class="bar">
     <div class="brand">
       <span class="badge">W-74</span>
@@ -690,11 +690,16 @@ function renderAdminPage(appRow, origin) {
     function initKeyFromUrl() {
       try {
         const u = new URL(window.location.href);
+        const hashParams = new URLSearchParams(u.hash ? u.hash.slice(1) : '');
+        const hKey = (hashParams.get('key') || '').trim();
         const qKey = (u.searchParams.get('key') || '').trim();
-        if (qKey) {
-          setStoredKey(qKey);
+        const found = hKey || qKey;
+        if (found) {
+          setStoredKey(found);
           u.searchParams.delete('key');
-          history.replaceState(null, '', u.pathname + (u.search ? u.search : '') + u.hash);
+          hashParams.delete('key');
+          const nextHash = hashParams.toString();
+          history.replaceState(null, '', u.pathname + (u.search ? u.search : '') + (nextHash ? '#' + nextHash : ''));
         }
       } catch {}
     }
@@ -1075,6 +1080,13 @@ export default async function handler(request) {
     if (htmlCode.length > MAX_HTML_BYTES) {
       return Response.json({ error: 'HTML exceeds 512KB limit.' }, { status: 413, headers: cors });
     }
+    if (
+      !/<(?:!doctype\s+html|html)\b/i.test(htmlCode) ||
+      /(?:formaction|action)\s*=\s*["']?\s*(?:https?:)?\/\//i.test(htmlCode) ||
+      /<\s*meta\b[^>]*http-equiv\s*=\s*["']?refresh/i.test(htmlCode)
+    ) {
+      return Response.json({ error: 'Invalid or unsafe HTML payload.' }, { status: 400, headers: cors });
+    }
 
     const rawTitle = typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : 'Tungston App';
     const user = await verifySupabaseUser(request.headers.get('Authorization')).catch(() => null);
@@ -1100,7 +1112,7 @@ export default async function handler(request) {
 
     const origin = new URL(request.url).origin;
     const shareUrl = `${origin}/app/${slug}`;
-    const adminUrl = `${origin}/app/${slug}/admin?key=${adminKey}`;
+    const adminUrl = `${origin}/app/${slug}/admin#key=${adminKey}`;
 
     return Response.json(
       { id: slug, url: shareUrl, adminUrl, adminKey, title: rawTitle },
@@ -1390,6 +1402,7 @@ export default async function handler(request) {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
       },
     });
   }
@@ -1426,6 +1439,7 @@ export default async function handler(request) {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'public, max-age=60',
+        'Referrer-Policy': 'no-referrer',
       },
     });
   }

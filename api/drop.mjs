@@ -358,9 +358,12 @@ function validateGeneratedFrontendHtml(htmlCode) {
   if (!/<(?:!doctype\s+html|html)\b/i.test(htmlCode)) {
     return 'Frontend must be a valid HTML document starting with <!DOCTYPE html> or <html>.';
   }
-  // Prevent cross-origin credential-harvesting forms from being hosted on shared Vercel slots
-  if (/<form\b[^>]*action\s*=\s*["']?https?:\/\//i.test(htmlCode)) {
-    return 'External cross-origin form submissions are blocked for security.';
+  // Block external/protocol-relative/javascript form targets and auto-redirect meta tags on shared slots
+  if (
+    /<(?:form|button|input)\b[^>]*(?:form)?action\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)/i.test(htmlCode)
+    || /<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(htmlCode)
+  ) {
+    return 'External redirects and cross-origin form submissions are blocked for security.';
   }
   return null;
 }
@@ -460,7 +463,7 @@ export default async function handler(request) {
       }
       targetSlot = candidate;
     } else {
-      // Reuse caller's existing active slot in production so one member cannot monopolize all 5 spare sites
+      // Reuse caller's existing active slot in production so one member cannot monopolize all 20 spare sites
       if (!isLocalSim && user?.id) {
         targetSlot = await db
           .prepare("SELECT * FROM drop_slots WHERE status = 'active' AND claimed_by = ? ORDER BY slot_id ASC LIMIT 1")
@@ -476,7 +479,7 @@ export default async function handler(request) {
 
     if (!targetSlot) {
       return Response.json(
-        { error: 'All 5 spare Vercel sites are currently active. Wait for a 3-hour slot to auto-wipe back to blank.' },
+        { error: 'All 20 spare Vercel sites are currently active. Wait for a 3-hour slot to auto-wipe back to blank.' },
         { status: 429, headers: cors }
       );
     }
@@ -491,8 +494,8 @@ export default async function handler(request) {
           vercelProjectId: targetSlot.vercel_project_id,
           html: htmlCode,
         });
-      } catch (err) {
-        return Response.json({ error: err?.message || 'Vercel deployment failed.' }, { status: 502, headers: cors });
+      } catch {
+        return Response.json({ error: 'Vercel deployment failed. Please retry shortly.' }, { status: 502, headers: cors });
       }
     }
 
@@ -565,8 +568,8 @@ export default async function handler(request) {
           vercelProjectId: existing.vercel_project_id,
           html: buildBlankSlotHtml(existing),
         });
-      } catch (err) {
-        return Response.json({ error: err?.message || 'Failed to blank Vercel deployment.' }, { status: 502, headers: cors });
+      } catch {
+        return Response.json({ error: 'Failed to blank Vercel deployment.' }, { status: 502, headers: cors });
       }
     }
 

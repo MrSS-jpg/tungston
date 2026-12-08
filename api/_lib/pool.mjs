@@ -686,8 +686,8 @@ async function streamGeminiCompletion(messages, system, options = {}) {
             } catch {}
           }
         }
-      } catch (err) {
-        controller.enqueue(encoder.encode(`\n\n[stream error: ${err?.message || 'interrupted'}]`));
+      } catch {
+        controller.enqueue(encoder.encode('\n\n[stream error: connection interrupted]'));
       } finally {
         controller.close();
       }
@@ -723,12 +723,12 @@ export async function streamCompletion(messages, system, options = {}) {
       candidateModels = ['llama-3.3-70b', 'llama3.1-8b'];
     } else {
       const m = resolveGroqModel(options.modelOverride, 'qwen/qwen3.8-27b');
-      candidateModels = [m, ...ACTIVE_GROQ_MODELS.filter((x) => x !== m)];
+      candidateModels = options.strictModel ? [m] : [m, ...ACTIVE_GROQ_MODELS.filter((x) => x !== m)];
     }
   } else {
     const defaultM = options.userTier === 'authenticated' ? 'qwen/qwen3.8-27b' : 'openai/gpt-oss-20b';
     const chosen = resolveGroqModel(options.modelOverride, defaultM);
-    candidateModels = [chosen, ...ACTIVE_GROQ_MODELS.filter((x) => x !== chosen)];
+    candidateModels = options.strictModel ? [chosen] : [chosen, ...ACTIVE_GROQ_MODELS.filter((x) => x !== chosen)];
   }
 
   if (!candidateKeys.length) {
@@ -757,7 +757,7 @@ export async function streamCompletion(messages, system, options = {}) {
             stream: true,
             temperature: options.temperature ?? 0.6,
             max_tokens: options.max_tokens ?? 4096,
-            ...(modelToTry === 'openai/gpt-oss-20b' ? { reasoning_effort: 'low' } : {}),
+            ...(modelToTry.startsWith('openai/gpt-oss') ? { reasoning_effort: options.reasoningEffort || 'low' } : {}),
             messages: payloadMessages,
           }),
         });
@@ -812,11 +812,83 @@ export async function streamCompletion(messages, system, options = {}) {
             } catch {}
           }
         }
-      } catch (err) {
-        controller.enqueue(encoder.encode(`\n\n[stream error: ${err?.message || 'interrupted'}]`));
+      } catch {
+        controller.enqueue(encoder.encode('\n\n[stream error: connection interrupted]'));
       } finally {
         controller.close();
       }
     },
   });
+}
+
+/**
+ * Transcribes an uploaded audio clip using Groq Whisper with pooled key rotation.
+ */
+export async function transcribeAudioWithGroqPool(fileBlob, filename = 'voice.webm', options = {}) {
+  const byokKey = options.byokApiKey?.trim();
+  const candidateKeys = byokKey ? [byokKey] : getOrderedKeys(getGroqKeys(), groqCooldowns, 'groq');
+  if (!candidateKeys.length) {
+    const err = new Error('Groq speech-to-text keys are not configured.');
+    err.status = 503;
+    throw err;
+  }
+
+  const models = ['whisper-large-v3-turbo', 'whisper-large-v3'];
+  let lastStatus = 502;
+
+  for (const model of models) {
+    for (const keyToTry of candidateKeys) {
+      const form = new FormData();
+      form.append('file', fileBlob, filename);
+      form.append('model', model);
+      form.append('response_format', 'json');
+      form.append('temperature', '0');
+      if (typeof options.language === 'string' && /^[a-z]{2}(-[a-z]{2})?$/i.test(options.language.trim())) {
+        form.append('language', options.language.trim().slice(0, 2).toLowerCase());
+      }
+
+      const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(25_000)
+        : options.signal;
+
+      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${keyToTry}` },
+        body: form,
+        signal,
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          text: String(data?.text || '').trim(),
+          model,
+        };
+      }
+
+      lastStatus = res.status;
+      if (res.status === 400) {
+        const err = new Error('Audio could not be transcribed. Please record again clearly.');
+        err.status = 400;
+        throw err;
+      }
+      if (res.status === 429 && !byokKey) {
+        groqCooldowns.set(keyToTry, Date.now() + 60_000);
+      } else if ((res.status === 401 || res.status === 403) && !byokKey) {
+        groqCooldowns.set(keyToTry, Date.now() + 3_600_000);
+      } else if (byokKey && (res.status === 401 || res.status === 403)) {
+        const err = new Error('Invalid Groq BYOK key for speech-to-text.');
+        err.status = 401;
+        throw err;
+      }
+    }
+  }
+
+  const err = new Error(
+    lastStatus === 429
+      ? 'Speech-to-text quota temporarily busy. Try again in a moment.'
+      : 'Speech-to-text service temporarily unavailable.'
+  );
+  err.status = lastStatus === 429 ? 429 : 502;
+  throw err;
 }

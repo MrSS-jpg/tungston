@@ -9,6 +9,8 @@ import authHandler from './api/auth.mjs';
 import deleteAccountHandler from './api/account/delete.mjs';
 import publishHandler from './api/publish.mjs';
 import dropHandler from './api/drop.mjs';
+import transcribeHandler from './api/transcribe.mjs';
+import malityHandler from './api/mality.mjs';
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -18,7 +20,7 @@ const SECURITY_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
   'Content-Security-Policy':
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
 };
@@ -53,6 +55,8 @@ export default {
     if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request), true);
     if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request), true);
     if (path.startsWith('/api/drop')) return withSecurityHeaders(await dropHandler(request), true);
+    if (path === '/api/transcribe') return withSecurityHeaders(await transcribeHandler(request), true);
+    if (path === '/api/mality') return withSecurityHeaders(await malityHandler(request), true);
     if (
       path === '/api/publish' ||
       /^\/app\/[^/]+(?:\/admin)?$/i.test(path) ||

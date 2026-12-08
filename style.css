@@ -1551,6 +1551,246 @@ body.canvas-focus-mode .playground-view { height: 100dvh !important; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .status__dot, .station__dot, .cursor-blink { animation: none; }
-  .shutter-door, .shutter-banner, .app-view.active { transition: none; animation: none; }
+  .status__dot, .station__dot, .cursor-blink, .tool-mic.is-recording, .mality-fab__dot { animation: none; }
+  .shutter-door, .shutter-banner, .app-view.active, .mality-panel { transition: none; animation: none; }
+}
+
+/* ============================================================
+   VOICE SPEECH-TO-TEXT MIC CONTROLS
+   ============================================================ */
+.tool-mic--compact { height: 24px; padding: 0 7px; font-size: 0.62rem; }
+.tool-mic.is-recording {
+  background: var(--warn) !important;
+  color: #FFFFFF !important;
+  border-color: var(--line) !important;
+  animation: micPulse 1.05s infinite;
+}
+.tool-mic.is-busy {
+  background: var(--filament) !important;
+  color: #0B0C0D !important;
+  opacity: 0.88;
+}
+@keyframes micPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 59, 48, 0.55); }
+  50% { box-shadow: 0 0 0 5px rgba(255, 59, 48, 0); }
+}
+
+/* ============================================================
+   MALITY PERSISTENT NAVIGATION HELPER WIDGET
+   ============================================================ */
+.mality-root {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 105;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+body[data-view="ai"] .mality-root {
+  bottom: 134px;
+}
+body.canvas-focus-mode .mality-root {
+  display: none !important;
+}
+
+.mality-fab {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 13px;
+  border: var(--border-w) solid var(--line);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  box-shadow: 4px 4px 0 var(--shadow-col);
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+.mality-fab:hover { background: var(--filament); color: #0B0C0D; transform: translate(-1px, -1px); }
+.mality-fab[aria-expanded="true"] { background: var(--filament); color: #0B0C0D; }
+.mality-fab__dot {
+  width: 8px;
+  height: 8px;
+  background: var(--filament);
+  border: 1px solid var(--line);
+  animation: malityPulse 2s infinite;
+}
+.mality-fab:hover .mality-fab__dot,
+.mality-fab[aria-expanded="true"] .mality-fab__dot { background: #0B0C0D; }
+@keyframes malityPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.mality-panel {
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(10px);
+  width: 355px;
+  max-width: calc(100vw - 24px);
+  height: min(470px, calc(100dvh - 155px));
+  display: none;
+  flex-direction: column;
+  border: var(--border-w) solid var(--line);
+  background: var(--concrete);
+  color: var(--ink);
+  box-shadow: 6px 6px 0 var(--shadow-col);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.mality-panel.open {
+  display: flex;
+  pointer-events: auto;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.mality-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-bottom: var(--border-w) solid var(--line);
+  background: var(--surface);
+}
+.mality-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mality-badge {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  background: var(--filament);
+  color: #0B0C0D;
+  border: 1.5px solid var(--line);
+  font-size: 0.78rem;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+.mality-title { font-size: 0.78rem; font-weight: 900; letter-spacing: 0.05em; line-height: 1.1; }
+.mality-sub { font-size: 0.58rem; font-weight: 700; color: var(--tungsten-gray); letter-spacing: 0.03em; }
+.mality-head-actions { display: flex; align-items: center; gap: 4px; }
+.mality-icon-btn {
+  border: 1.5px solid var(--line);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-size: 0.62rem;
+  font-weight: 900;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.mality-icon-btn:hover { background: var(--filament); color: #0B0C0D; }
+
+.mality-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mality-welcome {
+  border: 1.5px solid var(--line);
+  background: var(--card-bg);
+  padding: 10px;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mality-quick-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.mality-quick-btn {
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.66rem;
+  font-weight: 800;
+  padding: 4px 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.mality-quick-btn:hover { background: var(--filament); color: #0B0C0D; }
+
+.mality-msg {
+  max-width: 92%;
+  padding: 8px 10px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  border: 1.5px solid var(--line);
+  word-break: break-word;
+}
+.mality-msg--user {
+  align-self: flex-end;
+  background: var(--filament);
+  color: #0B0C0D;
+  font-weight: 700;
+}
+.mality-msg--bot {
+  align-self: flex-start;
+  background: var(--card-bg);
+  color: var(--ink);
+}
+.mality-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--surface2);
+}
+.mality-action-chip {
+  border: 1.5px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.65rem;
+  font-weight: 900;
+  padding: 4px 8px;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--shadow-col);
+}
+.mality-action-chip:hover { background: var(--filament); color: #0B0C0D; }
+
+.mality-form {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: var(--border-w) solid var(--line);
+  background: var(--surface);
+}
+.mality-input {
+  flex: 1;
+  min-width: 0;
+  border: 1.5px solid var(--line);
+  background: var(--card-bg);
+  color: var(--ink);
+  padding: 6px 8px;
+  font-size: 0.76rem;
+  font-family: inherit;
+  outline: none;
+}
+.mality-input:focus { border-color: var(--filament); }
+.mality-send-btn {
+  border: 1.5px solid var(--line);
+  background: var(--filament);
+  color: #0B0C0D;
+  padding: 0 11px;
+  font-size: 0.7rem;
+  font-weight: 900;
+  cursor: pointer;
+}
+.mality-send-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+@media (max-width: 640px) {
+  .mality-root { right: 10px; bottom: 12px; }
+  body[data-view="ai"] .mality-root { bottom: 112px; }
+  .mality-fab { height: 34px; padding: 0 10px; font-size: 0.66rem; }
+  .mality-panel { width: calc(100vw - 20px); height: min(420px, calc(100dvh - 140px)); }
+  .mality-input { font-size: 16px; }
 }

@@ -320,6 +320,10 @@
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                     <span class="tool-toggle__label">IMAGE</span>
                   </button>
+                  <button type="button" id="ai-mic-btn" class="tool-toggle tool-mic" onclick="toggleVoicePrompt('chat-input', 'ai-mic-btn')" title="Speak your prompt (Groq Whisper)" aria-label="Voice input for Tungston AI">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                    <span class="tool-toggle__label">VOICE</span>
+                  </button>
                 </div>
 
                 <div class="composer-actions">
@@ -404,7 +408,13 @@
                   <span class="dot-amber"></span>
                   APP DIRECTIVE
                 </label>
-                <span id="char-count" class="pg-char-count">0 / 4000</span>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="pg-mic-btn" class="tool-toggle tool-mic tool-mic--compact" onclick="toggleVoicePrompt('prompt-input', 'pg-mic-btn')" title="Speak your app idea (Groq Whisper)" aria-label="Voice input for Playground">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                    <span class="tool-toggle__label">VOICE</span>
+                  </button>
+                  <span id="char-count" class="pg-char-count">0 / 4000</span>
+                </div>
               </div>
 
               <textarea
@@ -772,6 +782,10 @@
           <label for="drop-prompt-input" class="field-label">GEMINI FRONTEND PROMPT (OR DEPLOY ACTIVE PLAYGROUND CANVAS)</label>
           <div class="flex flex-col sm:flex-row gap-2">
             <input id="drop-prompt-input" type="text" class="field-input flex-1 text-xs" placeholder="e.g. Build a brutalist SaaS pricing calculator with dark/light switch" maxlength="1000" />
+            <button type="button" id="drop-mic-btn" class="subbar-btn tool-mic" onclick="toggleVoicePrompt('drop-prompt-input', 'drop-mic-btn')" title="Speak your prompt (Groq Whisper)" aria-label="Voice input for Drop prompt">
+              <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+              <span>VOICE</span>
+            </button>
             <button id="drop-build-btn" type="button" onclick="buildWithGeminiAndDrop()" class="btn-primary-inline">GEMINI BUILD &amp; DROP</button>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -794,6 +808,53 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- 6.5 Persistent Mality Navigation Helper Bot (GPT-OSS 120B) -->
+  <div id="mality-root" class="mality-root">
+    <div id="mality-panel" class="mality-panel" role="dialog" aria-label="Mality navigation assistant" aria-hidden="true">
+      <div class="mality-header">
+        <div class="mality-title-wrap">
+          <span class="mality-badge" aria-hidden="true">M</span>
+          <div>
+            <div class="mality-title">MALITY</div>
+            <div class="mality-sub">NAV HELPER · GPT-OSS 120B</div>
+          </div>
+        </div>
+        <div class="mality-head-actions">
+          <button type="button" class="mality-icon-btn" onclick="resetMalityChat()" title="Clear Mality conversation" aria-label="Clear Mality chat">CLR</button>
+          <button type="button" class="mality-icon-btn" onclick="toggleMalityPanel(false)" title="Minimize Mality" aria-label="Close Mality">[X]</button>
+        </div>
+      </div>
+
+      <div id="mality-messages" class="mality-messages"></div>
+
+      <form id="mality-form" class="mality-form" onsubmit="handleMalitySubmit(event)">
+        <input
+          id="mality-input"
+          type="text"
+          class="mality-input"
+          maxlength="600"
+          autocomplete="off"
+          placeholder="Ask where anything is in Tungston..."
+        />
+        <button type="submit" id="mality-send-btn" class="mality-send-btn">ASK</button>
+      </form>
+    </div>
+
+    <button
+      type="button"
+      id="mality-fab"
+      class="mality-fab"
+      onclick="toggleMalityPanel()"
+      aria-expanded="false"
+      aria-controls="mality-panel"
+      title="Ask Mality how to navigate Tungston"
+    >
+      <span class="mality-fab__dot" aria-hidden="true"></span>
+      <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span class="mality-fab__label">MALITY</span>
+    </button>
   </div>
 
   <!-- 7. Global Toast Container -->
