@@ -44,7 +44,7 @@ function validatePublicUrl(rawUrl) {
 }
 
 export default async function handler(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const cors = getCorsHeaders(req);
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });

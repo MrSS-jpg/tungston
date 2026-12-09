@@ -97,7 +97,7 @@ function renderSharePage(row) {
 }
 
 export default async function handler(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '');
   const cors = getCorsHeaders(req);

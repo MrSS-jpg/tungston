@@ -6,7 +6,7 @@
 let runtimeEnv = null;
 
 export function setRuntimeEnv(env) {
-  runtimeEnv = env || null;
+  if (env) runtimeEnv = env;
 }
 
 export function readEnv(key, envOverride) {

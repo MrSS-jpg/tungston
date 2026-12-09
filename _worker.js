@@ -7,7 +7,7 @@
 let runtimeEnv = null;
 
 function setRuntimeEnv(env) {
-  runtimeEnv = env || null;
+  if (env) runtimeEnv = env;
 }
 
 function readEnv(key, envOverride) {
@@ -4242,7 +4242,7 @@ function detectAudioFormat(bytes) {
 }
 
 async function __HANDLER__(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const cors = getCorsHeaders(req);
 
   if (req.method === 'OPTIONS') {
@@ -4384,7 +4384,7 @@ function buildMalitySystemPrompt(currentView, isSignedIn, slotSummary = '') {
 }
 
 async function __HANDLER__(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const cors = getCorsHeaders(req);
 
   if (req.method === 'OPTIONS') {
@@ -4562,7 +4562,7 @@ function compactThreadForSync(raw) {
 }
 
 async function __HANDLER__(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const cors = getCorsHeaders(req);
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -4636,11 +4636,6 @@ async function __HANDLER__(req) {
       return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
     }
 
-    const rl = checkRateLimit(`sync_write:${user.id}`, 'authenticated');
-    if (!rl.allowed) {
-      return Response.json({ error: 'Sync cooling down briefly.' }, { status: 429, headers: cors });
-    }
-
     const rawBody = await req.text();
     if (!rawBody || rawBody.length > MAX_WORK_BYTES + 16_384) {
       return Response.json({ error: 'Sync payload too large.' }, { status: 413, headers: cors });
@@ -4652,6 +4647,11 @@ async function __HANDLER__(req) {
     }
 
     const action = String(body?.action || '').trim();
+    const rlBucket = action === 'upsert_work' ? `sync_work:${user.id}` : `sync_write:${user.id}`;
+    const rl = checkRateLimit(rlBucket, 'authenticated');
+    if (!rl.allowed) {
+      return Response.json({ error: 'Sync cooling down briefly.' }, { status: 429, headers: cors });
+    }
 
     if (action === 'upsert_thread') {
       const compact = compactThreadForSync(body?.thread);
@@ -4854,7 +4854,7 @@ function renderSharePage(row) {
 }
 
 async function __HANDLER__(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '');
   const cors = getCorsHeaders(req);
@@ -4975,7 +4975,7 @@ function validatePublicUrl(rawUrl) {
 }
 
 async function __HANDLER__(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const cors = getCorsHeaders(req);
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -5041,7 +5041,7 @@ async function safeCount(db, table) {
 }
 
 async function __HANDLER__(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const cors = getCorsHeaders(req);
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });

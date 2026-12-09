@@ -89,7 +89,7 @@ function compactThreadForSync(raw) {
 }
 
 export default async function handler(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const cors = getCorsHeaders(req);
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -163,11 +163,6 @@ export default async function handler(req) {
       return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
     }
 
-    const rl = checkRateLimit(`sync_write:${user.id}`, 'authenticated');
-    if (!rl.allowed) {
-      return Response.json({ error: 'Sync cooling down briefly.' }, { status: 429, headers: cors });
-    }
-
     const rawBody = await req.text();
     if (!rawBody || rawBody.length > MAX_WORK_BYTES + 16_384) {
       return Response.json({ error: 'Sync payload too large.' }, { status: 413, headers: cors });
@@ -179,6 +174,11 @@ export default async function handler(req) {
     }
 
     const action = String(body?.action || '').trim();
+    const rlBucket = action === 'upsert_work' ? `sync_work:${user.id}` : `sync_write:${user.id}`;
+    const rl = checkRateLimit(rlBucket, 'authenticated');
+    if (!rl.allowed) {
+      return Response.json({ error: 'Sync cooling down briefly.' }, { status: 429, headers: cors });
+    }
 
     if (action === 'upsert_thread') {
       const compact = compactThreadForSync(body?.thread);

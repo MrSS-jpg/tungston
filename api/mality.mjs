@@ -45,7 +45,7 @@ function buildMalitySystemPrompt(currentView, isSignedIn, slotSummary = '') {
 }
 
 export default async function handler(req) {
-  setRuntimeEnv(req?.cfEnv);
+  if (req?.cfEnv) setRuntimeEnv(req.cfEnv);
   const cors = getCorsHeaders(req);
 
   if (req.method === 'OPTIONS') {
