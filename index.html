@@ -14,6 +14,7 @@
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js" integrity="sha384-H+hy9ULve6xfxRkWIh/YOtvDdpXgV2fmAGQkIDTxIgZwNoaoBal14Di2YTMR6MzR" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js" integrity="sha384-YieCqqg9gQufX7+5HcFvCEg/n3KUEdl8/Jb+A6J0npf1mB740VayvwKjTrtCeUoy" crossorigin="anonymous"></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
   <script>
     // Apply saved theme immediately before paint to eliminate FOUC
     try {
@@ -63,6 +64,10 @@
     </nav>
 
     <div class="topbar-right">
+      <button type="button" id="topbar-cmd-btn" class="subbar-btn hidden sm:inline-flex" onclick="openCmdPalette()" title="Quick Command Palette (Ctrl+K)">
+        <span>CTRL+K</span>
+      </button>
+
       <button type="button" id="topbar-auth-btn" class="auth-btn" onclick="openAuthModal()" title="Account & Identity">
         <span id="auth-status-dot" class="auth-dot guest"></span>
         <span id="auth-status-text">GUEST</span>
@@ -96,6 +101,9 @@
             placeholder="Message Tungston AI..."
             autocomplete="off"
           />
+          <button type="button" id="home-mic-btn" class="home-composer__mic tool-mic" onclick="toggleVoicePrompt('home-chat-input', 'home-mic-btn')" title="Speak prompt (Groq Whisper)" aria-label="Voice input on Home">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          </button>
           <button type="submit" class="home-composer__btn">ASK AI ↵</button>
         </form>
 
@@ -106,11 +114,15 @@
           </button>
           <button type="button" class="quick-pill" onclick="triggerHomeFileUpload()">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-            <span>Upload .md / .txt File</span>
+            <span>Upload .pdf / .md / Image</span>
           </button>
           <button type="button" class="quick-pill" onclick="switchView('playground')">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
             <span>Build an HTML App</span>
+          </button>
+          <button type="button" id="home-pool-pill" class="quick-pill quick-pill--pool" onclick="switchView('playground', true); openDropModal();" title="View 20 free 3-hour Vercel Drop slots">
+            <span class="station__dot"></span>
+            <span id="home-pool-pill-text">20 VERCEL SITES POOL</span>
           </button>
         </div>
       </section>
@@ -154,6 +166,20 @@
           </div>
         </article>
       </section>
+
+      <!-- Community Showcase / Remix Feed -->
+      <section id="home-showcase-section" class="showcase-section" aria-label="Built on Tungston Showcase">
+        <div class="showcase-head">
+          <div>
+            <div class="station__code">COMMUNITY GALLERY // OPT-IN BUILDS</div>
+            <h2 class="showcase-title">BUILT ON TUNGSTON</h2>
+          </div>
+          <button type="button" class="subbar-btn" onclick="loadShowcaseApps(true)">REFRESH GALLERY</button>
+        </div>
+        <div id="home-showcase-grid" class="showcase-grid">
+          <div class="empty-box text-xs">Loading showcase apps...</div>
+        </div>
+      </section>
     </main>
 
     <footer class="footer">
@@ -191,6 +217,8 @@
         </div>
 
         <div class="chat-subbar-right">
+          <span id="ai-sync-badge" class="sync-pill" title="Cloud Sync Status (Signed-in Members sync to Cloudflare D1)">LOCAL</span>
+          <button type="button" id="ai-share-btn" class="subbar-btn hidden sm:inline-flex" onclick="shareActiveConversation()" title="Create read-only shareable snapshot link">SHARE CHAT</button>
           <button type="button" class="subbar-btn subbar-btn--accent" onclick="newChat()" title="Start New Chat">
             <span>+ NEW CHAT</span>
           </button>
@@ -293,7 +321,7 @@
             <div id="staged-attachments-bar" class="staged-bar" style="display:none;"></div>
 
             <form class="composer-box" onsubmit="handleChatSubmit(event)">
-              <input id="chat-file-input" type="file" multiple accept=".txt,.md,.json,.csv,.js,.ts,.tsx,.py,.html,.css,image/*" class="hidden" onchange="handleComposerFileAttach(this)" />
+              <input id="chat-file-input" type="file" multiple accept=".pdf,.txt,.md,.json,.csv,.js,.ts,.tsx,.py,.html,.css,image/*" class="hidden" onchange="handleComposerFileAttach(this)" />
 
               <textarea
                 id="chat-input"
@@ -324,6 +352,10 @@
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                     <span class="tool-toggle__label">VOICE</span>
                   </button>
+                  <button type="button" id="btn-url-reader" class="tool-toggle" onclick="openUrlExtractModal()" title="Read any public webpage URL into chat">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                    <span class="tool-toggle__label">URL</span>
+                  </button>
                 </div>
 
                 <div class="composer-actions">
@@ -334,8 +366,11 @@
             </form>
 
             <div class="composer-footer">
-              <span id="composer-status-meta">LIVE WEB SEARCH + FILE UPLOAD READY</span>
-              <span class="hidden sm:inline">ENTER TO SEND · SHIFT+ENTER NEW LINE</span>
+              <span id="composer-status-meta">LIVE SEARCH + PDF/URL READER READY</span>
+              <div class="flex items-center gap-3">
+                <button type="button" id="btn-auto-speak" class="footer-toggle-btn" onclick="toggleContinuousVoiceReplies()" title="Read AI replies aloud automatically">AUTO-SPEAK: OFF</button>
+                <span class="hidden sm:inline">ENTER TO SEND · SHIFT+ENTER NEW LINE</span>
+              </div>
             </div>
           </div>
         </div>
@@ -372,11 +407,13 @@
         </div>
 
         <div class="pg-bar-group">
+          <button id="compare-pg-btn" type="button" onclick="openArenaCompare()" class="subbar-btn hidden sm:inline-flex" title="Generate Gemini vs GPT-OSS 120B side by side">COMPARE</button>
           <button id="copy-html-btn" type="button" onclick="copyPlaygroundHtml()" class="subbar-btn" title="Copy Standalone HTML5">COPY</button>
           <button type="button" onclick="exportPlaygroundHtml()" class="subbar-btn subbar-btn--accent" title="Download Standalone .html">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>EXPORT</span>
           </button>
+          <button id="zip-pg-btn" type="button" onclick="downloadPlaygroundZip()" class="subbar-btn hidden sm:inline-flex" title="Download ready-to-deploy .ZIP project bundle">.ZIP</button>
           <button id="share-app-btn" type="button" onclick="sharePlaygroundHtml()" class="subbar-btn" title="Publish & Copy Shareable Link">
             <span>SHARE LINK</span>
           </button>
@@ -430,6 +467,10 @@
                 <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                 <span>BUILD APP</span>
               </button>
+              <label class="showcase-optin">
+                <input type="checkbox" id="pg-showcase-optin" />
+                <span>SHOW IN HOME GALLERY WHEN PUBLISHING PERMANENTLY</span>
+              </label>
             </div>
 
             <!-- Templates vs Revision History -->
@@ -458,6 +499,11 @@
         <!-- Right Unobstructed Preview & Code Pane -->
         <div id="right-pane" class="pg-right-pane">
           <div id="preview-wrapper" class="pg-preview-wrap">
+            <div id="pg-error-banner" class="pg-error-banner hidden" role="status">
+              <span id="pg-error-text" class="truncate flex-1">[!] Runtime error detected</span>
+              <button type="button" id="pg-autofix-btn" onclick="autoFixPlaygroundError()" class="pg-error-fix-btn">AUTO-FIX ERROR</button>
+              <button type="button" onclick="dismissPlaygroundError()" class="pg-error-close">[X]</button>
+            </div>
             <iframe
               id="preview-iframe"
               class="pg-iframe"
@@ -559,6 +605,7 @@
 
           <div id="auth-info-msg" class="form-info" style="display:none;"></div>
           <div id="auth-error-msg" class="form-error" style="display:none;"></div>
+          <div id="auth-turnstile-wrap" class="turnstile-wrap hidden"></div>
 
           <button id="auth-submit-btn" type="submit" class="btn-primary-full">
             <span id="auth-submit-label">SIGN IN TO FOUNDRY</span>
@@ -751,6 +798,14 @@
           </div>
         </div>
 
+        <div id="publish-qr-wrap" class="qr-card hidden">
+          <div id="publish-qr-svg" class="qr-svg-box"></div>
+          <div class="text-[11px] leading-relaxed">
+            <div class="font-black">SCAN TO OPEN ON MOBILE</div>
+            <div class="opacity-75">Instant offline QR generated locally — zero third-party trackers.</div>
+          </div>
+        </div>
+
         <div class="form-info text-[11px] leading-relaxed">
           Built-in D1 database active: <code class="inline-code">await Tungston.save(collection, data)</code> and <code class="inline-code">await Tungston.load(collection)</code> work inside your published app, and your admin key is saved in this browser.
         </div>
@@ -795,6 +850,7 @@
               <button id="drop-sim-expire-all" type="button" onclick="simulateDropExpiry('')" class="subbar-btn hidden text-[11px]" title="Fast-forward 3h timer to verify auto-blanking">SIMULATE 3H EXPIRY</button>
             </div>
           </div>
+          <div id="drop-turnstile-wrap" class="turnstile-wrap hidden"></div>
         </div>
 
         <div class="field-group">
@@ -830,6 +886,9 @@
       <div id="mality-messages" class="mality-messages"></div>
 
       <form id="mality-form" class="mality-form" onsubmit="handleMalitySubmit(event)">
+        <button type="button" id="mality-mic-btn" class="mality-mic-btn tool-mic" onclick="toggleVoicePrompt('mality-input', 'mality-mic-btn')" title="Speak to Mality (Groq Whisper)" aria-label="Voice input for Mality">
+          <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
         <input
           id="mality-input"
           type="text"
@@ -855,6 +914,87 @@
       <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       <span class="mality-fab__label">MALITY</span>
     </button>
+  </div>
+
+  <!-- 7.2 URL / Webpage Reader Modal (Tavily Extract) -->
+  <div id="url-extract-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="url-modal-title">
+    <div class="brutalist-modal max-w-md">
+      <div class="modal-header">
+        <span id="url-modal-title" class="modal-title">READ PUBLIC WEBPAGE INTO CHAT</span>
+        <button type="button" class="modal-close" onclick="closeUrlExtractModal()" aria-label="Close">[X]</button>
+      </div>
+      <form class="modal-content space-y-3" onsubmit="submitUrlExtract(event)">
+        <div class="field-group">
+          <label for="url-extract-input" class="field-label">PUBLIC HTTPS URL</label>
+          <input id="url-extract-input" type="url" placeholder="https://docs.example.com/guide" required class="field-input" />
+        </div>
+        <div id="url-extract-error" class="form-error hidden"></div>
+        <button type="submit" id="url-extract-submit" class="btn-primary-full">EXTRACT PAGE AS CONTEXT</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 7.3 2-Model Playground Arena Compare Modal -->
+  <div id="arena-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="arena-modal-title">
+    <div class="brutalist-modal max-w-5xl">
+      <div class="modal-header">
+        <span id="arena-modal-title" class="modal-title">PLAYGROUND ARENA // SIDE-BY-SIDE COMPARE</span>
+        <button type="button" class="modal-close" onclick="closeArenaModal()" aria-label="Close">[X]</button>
+      </div>
+      <div class="modal-content space-y-3">
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input id="arena-prompt-input" type="text" class="field-input flex-1 text-xs" placeholder="Enter UI prompt to compare Gemini Flash Lite vs Groq GPT-OSS 120B..." maxlength="1500" />
+          <button type="button" id="arena-run-btn" onclick="runArenaComparison()" class="btn-primary-inline">RUN ARENA COMPARE</button>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="arena-col">
+            <div class="arena-col-head">
+              <span>MODEL A · GEMINI FLASH LITE</span>
+              <button type="button" id="arena-pick-a" onclick="pickArenaWinner('a')" class="subbar-btn subbar-btn--accent text-[10px]" disabled>USE THIS BUILD</button>
+            </div>
+            <iframe id="arena-frame-a" class="arena-frame" sandbox="allow-scripts allow-forms" title="Model A preview"></iframe>
+          </div>
+          <div class="arena-col">
+            <div class="arena-col-head">
+              <span>MODEL B · GROQ GPT-OSS 120B</span>
+              <button type="button" id="arena-pick-b" onclick="pickArenaWinner('b')" class="subbar-btn subbar-btn--accent text-[10px]" disabled>USE THIS BUILD</button>
+            </div>
+            <iframe id="arena-frame-b" class="arena-frame" sandbox="allow-scripts allow-forms" title="Model B preview"></iframe>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7.4 Quick Command Palette (Ctrl+K / Cmd+K) -->
+  <div id="cmd-palette-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="cmd-palette-title">
+    <div class="brutalist-modal max-w-lg">
+      <div class="modal-header">
+        <span id="cmd-palette-title" class="modal-title">COMMAND PALETTE // CTRL+K</span>
+        <button type="button" class="modal-close" onclick="closeCmdPalette()" aria-label="Close">[X]</button>
+      </div>
+      <div class="modal-content space-y-3">
+        <input id="cmd-palette-input" type="text" class="field-input" placeholder="Search commands or saved AI sessions..." oninput="renderCmdPaletteResults(this.value)" />
+        <div id="cmd-palette-list" class="space-y-1.5 max-h-72 overflow-y-auto"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7.5 Private Owner Admin Telemetry Modal -->
+  <div id="admin-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+    <div class="brutalist-modal max-w-2xl">
+      <div class="modal-header">
+        <span id="admin-modal-title" class="modal-title">OWNER TELEMETRY // PROTECTED</span>
+        <button type="button" class="modal-close" onclick="closeAdminModal()" aria-label="Close">[X]</button>
+      </div>
+      <div class="modal-content space-y-3">
+        <form class="flex gap-2" onsubmit="loadAdminTelemetry(event)">
+          <input id="admin-key-secret" type="password" class="field-input flex-1 text-xs" placeholder="Enter ADMIN_DASHBOARD_KEY..." required />
+          <button type="submit" class="btn-primary-inline">LOAD METRICS</button>
+        </form>
+        <div id="admin-telemetry-body" class="empty-box text-xs">Enter your private Cloudflare ADMIN_DASHBOARD_KEY to inspect pool keys, D1 tables, and 20-site usage.</div>
+      </div>
+    </div>
   </div>
 
   <!-- 7. Global Toast Container -->

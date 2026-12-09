@@ -7,6 +7,7 @@ import {
   getGroqKeys,
   getSupabaseConfig,
   getTavilyKeys,
+  getTurnstileSiteKey,
   isOriginAllowed,
 } from './_lib/pool.mjs';
 
@@ -26,8 +27,12 @@ export default async function handler(req) {
       groqReady: getGroqKeys().length > 0,
       geminiReady: getGeminiKeys().length > 0,
       webSearch: getTavilyKeys().length > 0,
+      extractReady: getTavilyKeys().length > 0,
       supabaseReady: supa.ready,
       d1AuthReady: d1Ready,
+      syncReady: d1Ready,
+      shareReady: d1Ready,
+      turnstileSiteKey: getTurnstileSiteKey(),
       authProvider: supa.ready ? 'supabase' : d1Ready ? 'd1' : 'none',
       supabaseUrl: supa.ready ? supa.url : null,
       supabaseAnonKey: supa.ready ? supa.anonKey : null,

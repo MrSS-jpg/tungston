@@ -207,6 +207,7 @@ const D1_SESSION_KEY = 'tungston:d1_session';
 let supabaseClient = null;
 let supabaseConfigured = false;
 let d1AuthConfigured = false;
+let turnstileSiteKey = null;
 let authMode = 'none'; // 'supabase' | 'd1' | 'none'
 let currentAuthSession = null;
 let currentAuthUser = null;
@@ -223,6 +224,7 @@ async function initSupabaseAuth() {
     const supaAnon = cfg?.supabaseAnonKey || '';
     supabaseConfigured = Boolean(cfg?.supabaseReady && supaUrl && supaAnon);
     d1AuthConfigured = Boolean(cfg?.d1AuthReady);
+    turnstileSiteKey = cfg?.turnstileSiteKey || null;
 
     if (supabaseConfigured && window.supabase && typeof window.supabase.createClient === 'function') {
       authMode = 'supabase';
@@ -250,8 +252,10 @@ async function initSupabaseAuth() {
         } else if (event === 'SIGNED_IN') {
           showToast(`Signed in: ${session?.user?.email || 'Member'}`);
           closeAuthModal();
+          syncFromCloud();
         } else if (event === 'SIGNED_OUT') {
           showToast('Signed out. Free Guest Pass active.');
+          if (typeof updateSyncStatusBadge === 'function') updateSyncStatusBadge(false);
         }
       });
 
@@ -259,6 +263,7 @@ async function initSupabaseAuth() {
       if (!error && data?.session) {
         currentAuthSession = data.session;
         currentAuthUser = data.session.user;
+        syncFromCloud();
       }
       if (isSupabaseCallbackHash()) {
         try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
@@ -282,6 +287,7 @@ async function initSupabaseAuth() {
             const me = await meRes.json();
             currentAuthSession = { access_token: saved.access_token };
             currentAuthUser = me.user;
+            syncFromCloud();
           } else {
             localStorage.removeItem(D1_SESSION_KEY);
           }
@@ -351,6 +357,7 @@ function openAuthModal() {
     const delBox = document.getElementById('delete-account-box');
     if (delBox) delBox.style.display = 'none';
     updateAuthUI();
+    if (authModalTab === 'signup') mountTurnstile('auth-turnstile-wrap', 'auth');
   }
 }
 
@@ -363,6 +370,11 @@ function setAuthModalTab(tab) {
   playMechanicalClick(680);
   authModalTab = tab;
   clearAuthMessages();
+  const tsWrap = document.getElementById('auth-turnstile-wrap');
+  if (tsWrap) {
+    tsWrap.classList.toggle('hidden', tab !== 'signup' || !turnstileSiteKey);
+    if (tab === 'signup') mountTurnstile('auth-turnstile-wrap', 'auth');
+  }
 
   ['signin', 'signup', 'reset'].forEach((t) => {
     const b = document.getElementById(`tab-btn-${t}`);
@@ -455,19 +467,27 @@ async function handleAuthSubmit(e) {
     if (authMode === 'd1') {
       if (authModalTab === 'signin' || authModalTab === 'signup') {
         const endpoint = authModalTab === 'signup' ? '/api/auth/signup' : '/api/auth/signin';
+        const payload = { email, password };
+        if (authModalTab === 'signup' && turnstileSiteKey) {
+          payload.turnstileToken = getTurnstileToken('auth');
+        }
         const res = await fetch(`${API_BASE}${endpoint}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password })
+          body: JSON.stringify(payload)
         });
         const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || 'Authentication failed.');
+        if (!res.ok) {
+          if (authModalTab === 'signup') resetTurnstile('auth');
+          throw new Error(json.error || 'Authentication failed.');
+        }
         currentAuthSession = { access_token: json.access_token };
         currentAuthUser = json.user;
         try { localStorage.setItem(D1_SESSION_KEY, JSON.stringify({ access_token: json.access_token })); } catch (_) {}
         updateAuthUI();
         closeAuthModal();
         showToast(authModalTab === 'signup' ? 'Member account created & active!' : `Signed in: ${email}`);
+        syncFromCloud();
       } else {
         setAuthError('Password recovery requires Supabase SMTP. Use Sign In or Purge Account.');
       }
@@ -544,8 +564,10 @@ async function handleSignOut() {
     try { await supabaseClient.auth.signOut(); } catch (_) {}
   }
   try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
+  try { localStorage.removeItem(SYNC_TS_KEY); } catch (_) {}
   currentAuthSession = null;
   currentAuthUser = null;
+  if (typeof updateSyncStatusBadge === 'function') updateSyncStatusBadge(false);
   updateAuthUI();
   closeAuthModal();
   showToast('Signed out. Guest Pass enabled.');
@@ -588,6 +610,7 @@ async function confirmDeleteAccount() {
     }
 
     localStorage.removeItem(D1_SESSION_KEY);
+    localStorage.removeItem(SYNC_TS_KEY);
     localStorage.removeItem(CONVERSATIONS_KEY);
     localStorage.removeItem(PROJECTS_KEY);
     localStorage.removeItem(ACTIVE_PROJ_KEY);
@@ -828,7 +851,8 @@ const UI_SVG = {
   download: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
   copy: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   refresh: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
-  bolt: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>'
+  bolt: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  speaker: '<svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>'
 };
 
 function newChat() {
@@ -860,6 +884,7 @@ function deleteConversation(id) {
     if (activeConversationId === id) activeConversationId = conversations[0].id;
   }
   saveConversations();
+  syncDeleteThreadCloud(id);
   renderChatUI();
   updateContextGauge();
   playMechanicalClick(350);
@@ -888,6 +913,7 @@ function purgeAllChats() {
   conversations = [createEmptySession('Initial Session')];
   activeConversationId = conversations[0].id;
   saveConversations();
+  syncPurgeThreadsCloud();
   renderChatUI();
   updateContextGauge();
   showToast('All chat history cleared');
@@ -921,8 +947,38 @@ async function handleComposerFileAttach(inputEl) {
   );
 
   for (const file of batch.slice(0, remaining)) {
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     const isText = file.type.startsWith('text/') || /\.(md|txt|json|csv|js|ts|tsx|py|html|css)$/i.test(file.name);
-    if (isText) {
+    if (isPdf) {
+      if (file.size > 4 * 1024 * 1024) {
+        showToast(`Skipped ${file.name} (max 4MB PDF)`);
+        continue;
+      }
+      try {
+        const extracted = await extractPdfText(file);
+        if (!extracted || extracted.length < 10) {
+          showToast('No text extracted (if scanned PDF, attach page screenshots instead)');
+          continue;
+        }
+        const trimmed = extracted.slice(0, 36_000);
+        if (runningTextBytes + trimmed.length > MAX_COMPOSER_TOTAL_TEXT_BYTES) {
+          showToast(`Skipped ${file.name} (64KB staged text cap)`);
+          continue;
+        }
+        runningTextBytes += trimmed.length;
+        stagedAttachments.push({
+          id: 'att-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          name: file.name,
+          mimeType: 'text/plain',
+          textContent: trimmed,
+          sizeBytes: trimmed.length
+        });
+        renderStagedAttachments();
+        showToast(`Extracted PDF text: ${file.name}`);
+      } catch (_) {
+        showToast(`Could not parse PDF: ${file.name}`);
+      }
+    } else if (isText) {
       if (file.size > 48 * 1024) {
         showToast(`Skipped ${file.name} (exceeds 48KB text cap)`);
         continue;
@@ -1261,14 +1317,22 @@ function decorateCodeBlocks(container) {
     const rawCode = code ? code.innerText : pre.innerText;
     const lineCount = rawCode.split('\n').length;
 
+    const isHtmlSnippet = lang === 'HTML' || lang === 'HTM' || /<(?:!doctype\s+html|html)\b/i.test(rawCode);
     const wrap = document.createElement('div');
     wrap.className = 'code-block-wrap';
     wrap.innerHTML = `
       <div class="code-block-head">
         <div><span class="code-lang-tag">${escapeHtml(lang)}</span><span class="code-lines-tag">${lineCount}L</span></div>
-        <button type="button" class="code-copy-btn">COPY CODE</button>
+        <div class="code-head-actions">
+          ${isHtmlSnippet ? '<button type="button" class="code-pg-btn">OPEN IN PLAYGROUND -></button>' : ''}
+          <button type="button" class="code-copy-btn">COPY CODE</button>
+        </div>
       </div>
     `;
+    const pgBtn = wrap.querySelector('.code-pg-btn');
+    if (pgBtn) {
+      pgBtn.addEventListener('click', () => sendHtmlToPlayground(rawCode));
+    }
     const copyBtn = wrap.querySelector('.code-copy-btn');
     copyBtn.addEventListener('click', () => {
       navigator.clipboard.writeText(rawCode).then(() => {
@@ -1362,6 +1426,7 @@ function renderChatUI() {
         !msg.streaming && msg.content
           ? `<div class="msg-actions">
               <button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="copyAssistantMessage(${idx})">${UI_SVG.copy}<span>COPY</span></button>
+              <button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="speakAssistantMessage(${idx})">${UI_SVG.speaker}<span>LISTEN</span></button>
               ${isLatest ? `<button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="regenerateLastMessage()">${UI_SVG.refresh}<span>REGENERATE</span></button>` : ''}
             </div>`
           : '';
@@ -1724,6 +1789,10 @@ async function submitChatPrompt(prompt, attachments = []) {
     delete convo.messages[assistantIdx].statusLabel;
     convo.updatedAt = Date.now();
     saveConversations();
+    scheduleThreadSync(convo);
+    if (continuousVoiceReplies && convo.messages[assistantIdx].content) {
+      speakRawText(convo.messages[assistantIdx].content);
+    }
     renderChatUI();
     updateContextGauge();
     requestAnimationFrame(() => scrollChatBottom(true));
@@ -1789,6 +1858,7 @@ function saveProjects() {
   updateActiveProjectBadge();
   renderProjectsModal();
   updateContextGauge();
+  scheduleWorkSync();
 }
 
 function openProjectsModal() {
@@ -2405,8 +2475,9 @@ function updateCodeDisplayOnly(html) {
 }
 
 const PREVIEW_DB_PREFIX = 'tungston:preview_db:';
+let lastPreviewErrorMsg = '';
 
-const TUNGSTON_PREVIEW_SHIM = `<script>(function(){var p=new Map(),s=0;window.addEventListener('message',function(e){var m=e&&e.data;if(!m||m.__tungston_db_res!==true)return;var entry=p.get(m.reqId);if(!entry)return;p.delete(m.reqId);clearTimeout(entry.t);if(m.ok)entry.res(m.result);else entry.rej(new Error(m.error||'Tungston DB error'));});function callHost(action,col,data,opts){return new Promise(function(resolve,reject){if(typeof col!=='string'||!col.trim()){reject(new Error('Collection name must be a non-empty string.'));return;}var cleanCol=col.trim();var payloadData=undefined;if(action==='save'){if(data===undefined){reject(new Error('Tungston.save requires data to save.'));return;}try{payloadData=data===null?null:JSON.parse(JSON.stringify(data));}catch(err){reject(new Error('Data must be JSON-serializable.'));return;}}if(!window.parent||window.parent===window){reject(new Error('Tungston host unavailable.'));return;}var reqId='tdb_'+(++s)+'_'+Math.random().toString(36).slice(2,7);var t=setTimeout(function(){if(p.has(reqId)){p.delete(reqId);reject(new Error('Tungston DB request timed out.'));}},15000);p.set(reqId,{res:resolve,rej:reject,t:t});window.parent.postMessage({__tungston_db:true,reqId:reqId,action:action,collection:cleanCol,data:payloadData,options:opts||null},'*');});}window.Tungston={save:function(collection,data){return callHost('save',collection,data);},load:function(collection,options){return callHost('load',collection,undefined,options);}};})();<\/script>`;
+const TUNGSTON_PREVIEW_SHIM = `<script>(function(){var p=new Map(),s=0;window.addEventListener('error',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:(e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':'')},'*');}catch(_){}});window.addEventListener('unhandledrejection',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:'Promise rejected: '+(e.reason?.message||String(e.reason||'error'))},'*');}catch(_){}});window.addEventListener('message',function(e){var m=e&&e.data;if(!m||m.__tungston_db_res!==true)return;var entry=p.get(m.reqId);if(!entry)return;p.delete(m.reqId);clearTimeout(entry.t);if(m.ok)entry.res(m.result);else entry.rej(new Error(m.error||'Tungston DB error'));});function callHost(action,col,data,opts){return new Promise(function(resolve,reject){if(typeof col!=='string'||!col.trim()){reject(new Error('Collection name must be a non-empty string.'));return;}var cleanCol=col.trim();var payloadData=undefined;if(action==='save'){if(data===undefined){reject(new Error('Tungston.save requires data to save.'));return;}try{payloadData=data===null?null:JSON.parse(JSON.stringify(data));}catch(err){reject(new Error('Data must be JSON-serializable.'));return;}}if(!window.parent||window.parent===window){reject(new Error('Tungston host unavailable.'));return;}var reqId='tdb_'+(++s)+'_'+Math.random().toString(36).slice(2,7);var t=setTimeout(function(){if(p.has(reqId)){p.delete(reqId);reject(new Error('Tungston DB request timed out.'));}},15000);p.set(reqId,{res:resolve,rej:reject,t:t});window.parent.postMessage({__tungston_db:true,reqId:reqId,action:action,collection:cleanCol,data:payloadData,options:opts||null},'*');});}window.Tungston={save:function(collection,data){return callHost('save',collection,data);},load:function(collection,options){return callHost('load',collection,undefined,options);}};})();<\/script>`;
 
 function injectPreviewTungstonShim(htmlCode) {
   const html = String(htmlCode || '');
@@ -2426,6 +2497,10 @@ window.addEventListener('message', (ev) => {
   const previewFrame = document.getElementById('preview-iframe');
   if (!previewFrame || ev.source !== previewFrame.contentWindow) return;
   const msg = ev.data;
+  if (msg && msg.__tungston_preview_err === true) {
+    showPlaygroundError(String(msg.message || 'Runtime script error'));
+    return;
+  }
   if (!msg || msg.__tungston_db !== true || !msg.reqId) return;
 
   const reply = (ok, result, error) => {
@@ -2483,6 +2558,7 @@ window.addEventListener('message', (ev) => {
 let lastRenderedIframeHtml = null;
 
 function renderIframe(html) {
+  dismissPlaygroundError();
   const hasAppHtml = Boolean(html && html.trim());
   const effectiveHtml = hasAppHtml ? html : BLANK_CANVAS_HTML;
   const iframe = document.getElementById('preview-iframe');
@@ -2552,6 +2628,7 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
       playgroundVersion++;
       playgroundHistory.unshift({ version: playgroundVersion, prompt, html: currentHtml, mode: playgroundGenerationMode });
       renderRevisionsList();
+      scheduleWorkSync();
       showToast(`App v${playgroundVersion} built cleanly`);
     } else if (accumulated.trim()) {
       showToast('Build returned incomplete HTML; previous preview preserved');
@@ -2627,7 +2704,7 @@ function exportPlaygroundHtml() {
 // 11. EVENT LISTENERS & BOOTSTRAP
 // ============================================================
 window.addEventListener('click', (e) => {
-  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal'].forEach((id) => {
+  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal', 'url-extract-modal', 'arena-modal', 'cmd-palette-modal', 'admin-modal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el && e.target === el) el.classList.remove('open');
   });
@@ -2682,6 +2759,8 @@ window.addEventListener('DOMContentLoaded', () => {
   renderChatUI();
   renderIframe(currentHtml);
   initInitialRoute();
+  refreshHomeDropPill();
+  loadShowcaseApps(false);
 });
 function openPublishModal(data) {
   const modal = document.getElementById('publish-modal');
@@ -2689,6 +2768,8 @@ function openPublishModal(data) {
   const pubOpen = document.getElementById('publish-public-open');
   const admInp = document.getElementById('publish-admin-url');
   const admOpen = document.getElementById('publish-admin-open');
+  const qrWrap = document.getElementById('publish-qr-wrap');
+  const qrBox = document.getElementById('publish-qr-svg');
 
   const publicUrl = data?.url || '';
   const adminUrl = data?.adminUrl || (publicUrl ? `${publicUrl}/admin` : '');
@@ -2697,6 +2778,11 @@ function openPublishModal(data) {
   if (pubOpen && publicUrl) pubOpen.href = publicUrl;
   if (admInp) admInp.value = adminUrl;
   if (admOpen && adminUrl) admOpen.href = adminUrl;
+  if (qrWrap && qrBox) {
+    const svg = publicUrl ? generateQrSvg(publicUrl) : '';
+    qrBox.innerHTML = svg;
+    qrWrap.classList.toggle('hidden', !svg);
+  }
   modal?.classList.add('open');
 }
 
@@ -2732,14 +2818,16 @@ async function sharePlaygroundHtml() {
 
   try {
     const promptInput = document.getElementById('prompt-input');
-    const title = (promptInput && promptInput.value ? promptInput.value.trim().slice(0, 60) : '') || 'Tungston App';
+    const promptVal = promptInput && promptInput.value ? promptInput.value.trim() : '';
+    const title = promptVal.slice(0, 60) || 'Tungston App';
+    const showcase = Boolean(document.getElementById('pg-showcase-optin')?.checked);
     const headers = { 'Content-Type': 'application/json' };
     if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
 
     const res = await fetch('/api/publish', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ html, title }),
+      body: JSON.stringify({ html, title, showcase, promptHint: promptVal.slice(0, 180) }),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -2835,6 +2923,7 @@ function renderDropSlots() {
 
   const freeCount = dropPoolCache.filter((s) => s.status !== 'active').length;
   if (summary) summary.textContent = `${freeCount} / ${dropPoolCache.length} BLANK & READY`;
+  updateHomePoolPill(freeCount, dropPoolCache.length);
   if (!box) return;
 
   if (!dropPoolCache.length) {
@@ -2853,7 +2942,7 @@ function renderDropSlots() {
         : 'bg-[#16A34A] text-white';
       const statusText = isActive ? `LIVE · ${formatRemainingHms(remMs)} LEFT` : 'BLANK · READY';
       const titleText = isActive ? (slot.app_title || 'Deployed App') : 'Empty blank website awaiting drop';
-      const canWipe = slot.owned_by_me || dropSimulatorMode;
+      const canManage = slot.owned_by_me || dropSimulatorMode;
 
       return `<div class="bp-card flex flex-col gap-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2861,13 +2950,19 @@ function renderDropSlots() {
             <span class="px-1.5 py-0.5 text-[10px] font-black ${badgeCls}">${statusText}</span>
             <span class="text-xs font-bold truncate">${escapeHtml(slot.label)}</span>
           </div>
-          <a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="subbar-btn subbar-btn--accent text-[10px]">OPEN SITE ↗</a>
+          <div class="flex items-center gap-1.5">
+            ${isActive ? `<button type="button" class="subbar-btn text-[10px]" data-drop-action="qr" data-slot-id="${escapeHtml(slot.slot_id)}" data-slot-url="${escapeHtml(safeUrl)}">QR</button>` : ''}
+            <a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="subbar-btn subbar-btn--accent text-[10px]">OPEN SITE ↗</a>
+          </div>
         </div>
         <div class="text-[11px] opacity-80 truncate">${escapeHtml(titleText)} — <span class="opacity-70">${escapeHtml(safeUrl)}</span></div>
+        <div id="drop-qr-${escapeHtml(slot.slot_id)}" class="qr-card hidden"></div>
         ${
-          isActive && (canWipe || dropSimulatorMode)
+          isActive && canManage
             ? `<div class="flex flex-wrap gap-1.5 pt-0.5">
-                ${canWipe ? `<button type="button" class="subbar-btn text-[10px]" data-drop-action="release" data-slot-id="${escapeHtml(slot.slot_id)}">WIPE BACK TO BLANK</button>` : ''}
+                ${!slot.extended ? `<button type="button" class="subbar-btn subbar-btn--accent text-[10px]" data-drop-action="extend" data-slot-id="${escapeHtml(slot.slot_id)}">+3H EXTEND</button>` : ''}
+                <button type="button" class="subbar-btn text-[10px]" data-drop-action="promote" data-slot-id="${escapeHtml(slot.slot_id)}">SAVE PERMANENT (/APP)</button>
+                <button type="button" class="subbar-btn text-[10px]" data-drop-action="release" data-slot-id="${escapeHtml(slot.slot_id)}">WIPE BACK TO BLANK</button>
                 ${
                   dropSimulatorMode
                     ? `<button type="button" class="subbar-btn text-[10px]" data-drop-action="expire" data-slot-id="${escapeHtml(slot.slot_id)}">TEST: EXPIRE 3H NOW</button>`
@@ -2883,9 +2978,35 @@ function renderDropSlots() {
   box.querySelectorAll('[data-drop-action="release"]').forEach((el) => {
     el.addEventListener('click', () => releaseDropSlot(el.dataset.slotId));
   });
+  box.querySelectorAll('[data-drop-action="extend"]').forEach((el) => {
+    el.addEventListener('click', () => extendDropSlot(el.dataset.slotId));
+  });
+  box.querySelectorAll('[data-drop-action="promote"]').forEach((el) => {
+    el.addEventListener('click', () => promoteDropSlot(el.dataset.slotId));
+  });
+  box.querySelectorAll('[data-drop-action="qr"]').forEach((el) => {
+    el.addEventListener('click', () => toggleSlotQr(el.dataset.slotId, el.dataset.slotUrl));
+  });
   box.querySelectorAll('[data-drop-action="expire"]').forEach((el) => {
     el.addEventListener('click', () => simulateDropExpiry(el.dataset.slotId));
   });
+}
+
+function updateHomePoolPill(free, total) {
+  const txt = document.getElementById('home-pool-pill-text');
+  if (txt && total > 0) txt.textContent = `${free} / ${total} VERCEL SITES FREE`;
+}
+
+async function refreshHomeDropPill() {
+  try {
+    const res = await fetch('/api/drop/slots', { headers: buildDropAuthHeaders(false), cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && Array.isArray(data.slots)) {
+      dropPoolCache = data.slots;
+      const free = data.slots.filter((s) => s.status !== 'active').length;
+      updateHomePoolPill(free, data.slots.length);
+    }
+  } catch (_) {}
 }
 
 async function fetchDropSlots() {
@@ -2915,6 +3036,11 @@ function openDropModal() {
     dropPromptEl.value = promptEl.value.trim();
   }
   modal?.classList.add('open');
+  const dropTs = document.getElementById('drop-turnstile-wrap');
+  if (dropTs) {
+    dropTs.classList.toggle('hidden', !turnstileSiteKey);
+    if (turnstileSiteKey) mountTurnstile('drop-turnstile-wrap', 'drop');
+  }
   fetchDropSlots().then(startDropCountdown);
 }
 
@@ -2924,10 +3050,14 @@ function closeDropModal() {
 }
 
 async function deployHtmlToBlankSlot(html, title) {
+  const payload = { html, title };
+  if (turnstileSiteKey) {
+    payload.turnstileToken = getTurnstileToken('drop');
+  }
   const res = await fetch('/api/drop/deploy', {
     method: 'POST',
     headers: buildDropAuthHeaders(true),
-    body: JSON.stringify({ html, title }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && data.requiresAuth) {
@@ -2938,8 +3068,10 @@ async function deployHtmlToBlankSlot(html, title) {
     throw new Error(data.error || 'Sign in required to claim a temporary Vercel site.');
   }
   if (!res.ok || !data.slot) {
+    if (res.status === 403 && data.turnstileRequired) resetTurnstile('drop');
     throw new Error(data.error || 'Failed to deploy onto blank slot.');
   }
+  resetTurnstile('drop');
   dropPoolCache = Array.isArray(data.slots) ? data.slots : dropPoolCache;
   renderDropSlots();
   try { await navigator.clipboard.writeText(data.slot.url); } catch (_) {}
@@ -3029,6 +3161,56 @@ async function simulateDropExpiry(slotId) {
     showToast(n ? `Simulated 3h expiry -> ${n} slot(s) auto-blanked` : 'No active slots to expire');
   } catch (err) {
     showToast(err?.message || 'Expiry test failed');
+  }
+}
+
+function toggleSlotQr(slotId, slotUrl) {
+  const box = document.getElementById(`drop-qr-${slotId}`);
+  if (!box) return;
+  if (!box.classList.contains('hidden')) {
+    box.classList.add('hidden');
+    return;
+  }
+  const svg = generateQrSvg(slotUrl);
+  if (!svg) return showToast('Could not generate QR code');
+  box.innerHTML = `<div class="qr-svg-box">${svg}</div><div class="text-[11px] leading-relaxed"><div class="font-black">MOBILE SCAN</div><div class="opacity-75 break-all">${escapeHtml(slotUrl)}</div></div>`;
+  box.classList.remove('hidden');
+}
+
+async function extendDropSlot(slotId) {
+  try {
+    const res = await fetch('/api/drop/extend', {
+      method: 'POST',
+      headers: buildDropAuthHeaders(true),
+      body: JSON.stringify({ slotId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not extend slot.');
+    dropPoolCache = Array.isArray(data.slots) ? data.slots : dropPoolCache;
+    renderDropSlots();
+    showToast(`${slotId} extended by +3 hours!`);
+  } catch (err) {
+    showToast(err?.message || 'Extend failed');
+  }
+}
+
+async function promoteDropSlot(slotId) {
+  try {
+    const showcase = Boolean(document.getElementById('pg-showcase-optin')?.checked);
+    const res = await fetch('/api/drop/promote', {
+      method: 'POST',
+      headers: buildDropAuthHeaders(true),
+      body: JSON.stringify({ slotId, showcase }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url) throw new Error(data.error || 'Could not save permanently.');
+    if (data.id && data.adminKey) {
+      try { localStorage.setItem(`tungston:app_admin:${data.id}`, data.adminKey); } catch (_) {}
+    }
+    openPublishModal(data);
+    showToast(`Saved permanently at ${data.url}`);
+  } catch (err) {
+    showToast(err?.message || 'Promote failed');
   }
 }
 
@@ -3205,7 +3387,15 @@ const MALITY_ACTION_META = {
   'OPEN:settings': { label: 'Open API Keys ->' },
   'OPEN:auth': { label: 'Open Sign In ->' },
   'OPEN:projects': { label: 'Open Projects ->' },
+  'OPEN:urlreader': { label: 'Open URL Reader ->' },
+  'OPEN:cmdpalette': { label: 'Open Ctrl+K Palette ->' },
   'ACTION:newchat': { label: 'Start New Chat ->' },
+  'SPOT:voice': { label: 'Highlight Voice Mic ->' },
+  'SPOT:search': { label: 'Highlight Web Search ->' },
+  'SPOT:drop': { label: 'Highlight 3h Drop ->' },
+  'SPOT:playground': { label: 'Highlight Playground Input ->' },
+  'SPOT:settings': { label: 'Highlight API Settings ->' },
+  'SPOT:showcase': { label: 'Show Community Gallery ->' },
 };
 
 let malityMessages = [];
@@ -3216,6 +3406,19 @@ function syncMalityLocation() {
   document.body.dataset.view = currentView;
   const root = document.getElementById('mality-root');
   if (root) root.dataset.view = currentView;
+  if (!malityMessages.length && malityIsOpen) renderMalityMessages();
+}
+
+function spotlightElement(view, selector, msg) {
+  if (view && currentView !== view) switchView(view, true);
+  setTimeout(() => {
+    const el = document.querySelector(selector);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('mality-spotlight');
+    if (msg) showToast(msg);
+    setTimeout(() => el.classList.remove('mality-spotlight'), 4200);
+  }, 140);
 }
 
 function executeMalityAction(token) {
@@ -3225,6 +3428,11 @@ function executeMalityAction(token) {
   if (token === 'NAV:playground') return switchView('playground');
   if (token === 'OPEN:settings') return openSettingsModal('keys');
   if (token === 'OPEN:auth') return openAuthModal();
+  if (token === 'OPEN:urlreader') {
+    if (currentView !== 'ai') switchView('ai', true);
+    return openUrlExtractModal();
+  }
+  if (token === 'OPEN:cmdpalette') return openCmdPalette();
   if (token === 'OPEN:drop') {
     if (currentView !== 'playground') switchView('playground', true);
     return openDropModal();
@@ -3237,6 +3445,16 @@ function executeMalityAction(token) {
     if (currentView !== 'ai') switchView('ai', true);
     return newChat();
   }
+  if (token === 'SPOT:voice') {
+    if (currentView === 'playground') return spotlightElement('playground', '#pg-mic-btn', 'Click VOICE to speak your UI prompt');
+    if (currentView === 'dashboard') return spotlightElement('dashboard', '#home-mic-btn', 'Click mic to speak right from Home');
+    return spotlightElement('ai', '#ai-mic-btn', 'Click VOICE to speak into Tungston AI');
+  }
+  if (token === 'SPOT:search') return spotlightElement('ai', '#btn-web-search', 'Toggle Live Web Search here');
+  if (token === 'SPOT:drop') return spotlightElement('playground', '#drop-site-btn', 'Deploy your app to 1 of 20 spare Vercel sites here');
+  if (token === 'SPOT:playground') return spotlightElement('playground', '#prompt-input', 'Describe or speak your frontend app here');
+  if (token === 'SPOT:settings') return spotlightElement('ai', '#btn-open-settings', 'Configure personal BYOK keys & exports here');
+  if (token === 'SPOT:showcase') return spotlightElement('dashboard', '#home-showcase-section', 'Explore & Remix community builds here');
 }
 
 function appendSafeMalityText(container, text) {
@@ -3275,8 +3493,8 @@ function renderMalityMessages() {
     chips.className = 'mality-quick-list';
     [
       'Where is voice speech-to-text?',
-      'How do I use 3h Vercel Drop?',
-      'Help me navigate Tungston',
+      'Are any Vercel Drop sites free?',
+      'How do I sync chats to my phone?',
     ].forEach((q) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -3298,7 +3516,7 @@ function renderMalityMessages() {
       bubble.textContent = msg.content;
     } else {
       const tokens = [];
-      const tokenRegex = /\[\[(NAV:[a-z]+|OPEN:[a-z]+|ACTION:[a-z]+)\]\]/g;
+      const tokenRegex = /\[\[(NAV:[a-z]+|OPEN:[a-z]+|ACTION:[a-z]+|SPOT:[a-z]+)\]\]/g;
       const cleanText = String(msg.content || '')
         .replace(tokenRegex, (_, tag) => {
           if (MALITY_ACTION_META[tag] && !tokens.includes(tag)) tokens.push(tag);
@@ -3310,7 +3528,7 @@ function renderMalityMessages() {
       appendSafeMalityText(textWrap, cleanText || (malityBusy ? '...' : ''));
       bubble.appendChild(textWrap);
 
-      if (tokens.length) {
+      if (cleanText || tokens.length) {
         const chipRow = document.createElement('div');
         chipRow.className = 'mality-chips';
         tokens.forEach((tag) => {
@@ -3321,7 +3539,15 @@ function renderMalityMessages() {
           btn.onclick = () => executeMalityAction(tag);
           chipRow.appendChild(btn);
         });
-        bubble.appendChild(chipRow);
+        if (cleanText && !malityBusy && 'speechSynthesis' in window) {
+          const ttsBtn = document.createElement('button');
+          ttsBtn.type = 'button';
+          ttsBtn.className = 'mality-action-chip';
+          ttsBtn.textContent = 'LISTEN';
+          ttsBtn.onclick = () => speakRawText(cleanText);
+          chipRow.appendChild(ttsBtn);
+        }
+        if (chipRow.children.length) bubble.appendChild(chipRow);
       }
     }
 
@@ -3370,13 +3596,16 @@ async function sendMalityPrompt(rawText) {
     if (currentAuthSession?.access_token) {
       headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
     }
+    const freeSlots = dropPoolCache.length ? dropPoolCache.filter((s) => s.status !== 'active').length : 0;
+    const slotSummary = dropPoolCache.length ? `${freeSlots} / ${dropPoolCache.length} free` : '';
 
     const res = await fetch('/api/mality', {
       method: 'POST',
       headers,
       body: JSON.stringify({
         currentView,
-        userSignedIn: Boolean(currentAuthSession?.user),
+        userSignedIn: Boolean(currentAuthSession?.user || currentAuthUser),
+        slotSummary,
         messages: malityMessages.slice(0, -1).slice(-10),
       }),
     });
@@ -3415,7 +3644,875 @@ function handleMalitySubmit(e) {
   sendMalityPrompt(val);
 }
 
+// ============================================================
+// 10. SMART LOW-USAGE D1 CLOUD SYNC (SIGNED-IN MEMBERS ONLY)
+// ============================================================
+const SYNC_TS_KEY = 'tungston:last_cloud_sync';
+let threadSyncTimers = new Map();
+let workSyncTimer = null;
+
+function updateSyncStatusBadge(synced, label = null) {
+  const pill = document.getElementById('ai-sync-badge');
+  if (!pill) return;
+  pill.classList.toggle('synced', Boolean(synced));
+  pill.textContent = label || (synced ? 'SYNCED' : 'LOCAL');
+}
+
+async function syncFromCloud() {
+  if (!currentAuthSession?.access_token) return updateSyncStatusBadge(false);
+  try {
+    const since = Number(localStorage.getItem(SYNC_TS_KEY) || 0);
+    const res = await fetch(`/api/sync?since=${since}`, {
+      headers: { Authorization: `Bearer ${currentAuthSession.access_token}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    let changed = false;
+
+    if (Array.isArray(data.threads) && data.threads.length) {
+      const byId = new Map(conversations.map((c) => [c.id, c]));
+      for (const remote of data.threads) {
+        const local = byId.get(remote.id);
+        if (!local || Number(remote.updatedAt || 0) > Number(local.updatedAt || 0)) {
+          byId.set(remote.id, remote);
+          changed = true;
+        }
+      }
+      if (changed) {
+        conversations = Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 35);
+        if (!conversations.some((c) => c.id === activeConversationId)) activeConversationId = conversations[0]?.id;
+        saveConversations();
+        renderChatUI();
+      }
+    }
+
+    if (Array.isArray(data.projects) && data.projects.length && !projects.length) {
+      projects = data.projects;
+      try { localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects)); } catch (_) {}
+      updateActiveProjectBadge();
+    }
+
+    if (data.playground?.currentHtml && !currentHtml) {
+      currentHtml = data.playground.currentHtml;
+      if (Array.isArray(data.playground.history) && data.playground.history.length && !playgroundHistory.length) {
+        playgroundHistory = data.playground.history;
+        renderRevisionsList();
+      }
+      renderIframe(currentHtml);
+    }
+
+    if (data.serverTime) localStorage.setItem(SYNC_TS_KEY, String(data.serverTime));
+    updateSyncStatusBadge(true);
+  } catch (_) {}
+}
+
+function scheduleThreadSync(convo) {
+  if (!currentAuthSession?.access_token || !convo?.id || !convo.messages?.length) return;
+  clearTimeout(threadSyncTimers.get(convo.id));
+  threadSyncTimers.set(convo.id, setTimeout(async () => {
+    try {
+      const compact = {
+        id: convo.id,
+        title: convo.title,
+        createdAt: convo.createdAt,
+        updatedAt: convo.updatedAt || Date.now(),
+        messages: convo.messages.slice(-45).map((m) => ({
+          role: m.role,
+          content: String(m.content || '').slice(0, 24_000),
+          time: m.time || '',
+          model: m.model || '',
+          sources: m.sources,
+          attachments: (m.attachments || []).map((a) => ({ name: a.name, kind: a.dataUrl ? 'image-local' : 'text' })),
+        })),
+      };
+      const res = await fetch('/api/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${currentAuthSession.access_token}`,
+        },
+        body: JSON.stringify({ action: 'upsert_thread', thread: compact }),
+      });
+      if (res.ok) updateSyncStatusBadge(true);
+    } catch (_) {}
+  }, 1800));
+}
+
+function syncDeleteThreadCloud(threadId) {
+  if (!currentAuthSession?.access_token || !threadId) return;
+  fetch('/api/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentAuthSession.access_token}` },
+    body: JSON.stringify({ action: 'delete_thread', threadId }),
+  }).catch(() => {});
+}
+
+function syncPurgeThreadsCloud() {
+  if (!currentAuthSession?.access_token) return;
+  fetch('/api/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentAuthSession.access_token}` },
+    body: JSON.stringify({ action: 'purge_threads' }),
+  }).catch(() => {});
+}
+
+function scheduleWorkSync() {
+  if (!currentAuthSession?.access_token) return;
+  clearTimeout(workSyncTimer);
+  workSyncTimer = setTimeout(async () => {
+    try {
+      await fetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentAuthSession.access_token}` },
+        body: JSON.stringify({
+          action: 'upsert_work',
+          projects: projects.slice(0, 12),
+          playground: { currentHtml: (currentHtml || '').slice(0, 90_000), history: playgroundHistory.slice(0, 3) },
+        }),
+      });
+      updateSyncStatusBadge(true);
+    } catch (_) {}
+  }, 2400);
+}
+
+// ============================================================
+// 11. SHARE SNAPSHOT, URL READER, LOCAL PDF PARSER, WEB TTS
+// ============================================================
+async function shareActiveConversation() {
+  const convo = getActiveConversation();
+  if (!convo?.messages?.length) {
+    return showToast('Start a conversation before sharing');
+  }
+  const btn = document.getElementById('ai-share-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'SHARING...'; }
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentAuthSession?.access_token) headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
+    const res = await fetch('/api/share', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ title: convo.title, messages: convo.messages.slice(-40) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url) throw new Error(data.error || 'Could not create share link');
+    try { await navigator.clipboard.writeText(data.url); } catch (_) {}
+    showToast(`Copied chat link: ${data.url}`);
+  } catch (err) {
+    showToast(err?.message || 'Share failed');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'SHARE CHAT'; }
+  }
+}
+
+function openUrlExtractModal() {
+  const modal = document.getElementById('url-extract-modal');
+  const errEl = document.getElementById('url-extract-error');
+  if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+  modal?.classList.add('open');
+  setTimeout(() => document.getElementById('url-extract-input')?.focus(), 40);
+}
+
+function closeUrlExtractModal() {
+  document.getElementById('url-extract-modal')?.classList.remove('open');
+}
+
+async function submitUrlExtract(e) {
+  e.preventDefault();
+  const inp = document.getElementById('url-extract-input');
+  const btn = document.getElementById('url-extract-submit');
+  const errEl = document.getElementById('url-extract-error');
+  const urlVal = (inp?.value || '').trim();
+  if (!urlVal) return;
+
+  if (errEl) errEl.classList.add('hidden');
+  if (btn) { btn.disabled = true; btn.textContent = 'READING PAGE...'; }
+
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentAuthSession?.access_token) headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
+    const byokTav = localStorage.getItem(BYOK_TAVILY_KEY);
+    if (byokTav) headers['x-tavily-key'] = byokTav;
+
+    const res = await fetch('/api/extract', { method: 'POST', headers, body: JSON.stringify({ url: urlVal }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.content) throw new Error(data.error || 'Failed to read webpage');
+
+    if (stagedAttachments.length >= MAX_COMPOSER_FILES) throw new Error(`Max ${MAX_COMPOSER_FILES} attachments staged`);
+    stagedAttachments.push({
+      id: 'att-' + Date.now(),
+      name: `${data.domain || 'webpage'}.md`,
+      mimeType: 'text/plain',
+      textContent: `Source URL: ${data.url}\n\n${data.content}`,
+      sizeBytes: data.content.length,
+    });
+    renderStagedAttachments();
+    if (inp) inp.value = '';
+    closeUrlExtractModal();
+    showToast(`Attached webpage: ${data.domain || data.url}`);
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err?.message || 'Extraction error';
+      errEl.classList.remove('hidden');
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'EXTRACT PAGE AS CONTEXT'; }
+  }
+}
+
+async function extractPdfText(file) {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const latin = new TextDecoder('latin1').decode(bytes);
+  const chunks = [];
+
+  const extractOperators = (txt) => {
+    const found = [];
+    const blocks = txt.match(/BT[\s\S]*?ET/g) || [];
+    for (const blk of blocks) {
+      const strs = blk.match(/\((?:\\.|[^\\()])*\)/g) || [];
+      for (const s of strs) {
+        const clean = s.slice(1, -1)
+          .replace(/\\n/g, '\n')
+          .replace(/\\r/g, '')
+          .replace(/\\t/g, ' ')
+          .replace(/\\\(/g, '(')
+          .replace(/\\\)/g, ')')
+          .replace(/\\\\/g, '\\');
+        if (/[a-zA-Z0-9]/.test(clean)) found.push(clean);
+      }
+    }
+    return found.join(' ').replace(/\s+/g, ' ').trim();
+  };
+
+  const direct = extractOperators(latin);
+  if (direct) chunks.push(direct);
+
+  if (typeof DecompressionStream !== 'undefined') {
+    const streamRegex = /stream\r?\n([\s\S]*?)\r?\n?endstream/g;
+    let m;
+    let count = 0;
+    while ((m = streamRegex.exec(latin)) !== null && count < 40) {
+      count++;
+      const sStart = m.index + m[0].indexOf(m[1]);
+      const rawSlice = bytes.slice(sStart, sStart + m[1].length);
+      if (rawSlice.length < 4 || rawSlice[0] !== 0x78) continue;
+      try {
+        const ds = new DecompressionStream('deflate');
+        const writer = ds.writable.getWriter();
+        writer.write(rawSlice);
+        writer.close();
+        const outBuf = await new Response(ds.readable).arrayBuffer();
+        const decoded = new TextDecoder('latin1').decode(outBuf);
+        const parsed = extractOperators(decoded);
+        if (parsed) chunks.push(parsed);
+      } catch (_) {}
+    }
+  }
+
+  return chunks.join('\n').trim();
+}
+
+let continuousVoiceReplies = false;
+
+function toggleContinuousVoiceReplies() {
+  continuousVoiceReplies = !continuousVoiceReplies;
+  const btn = document.getElementById('btn-auto-speak');
+  if (btn) {
+    btn.classList.toggle('active', continuousVoiceReplies);
+    btn.textContent = continuousVoiceReplies ? 'AUTO-SPEAK: ON' : 'AUTO-SPEAK: OFF';
+  }
+  if (!continuousVoiceReplies && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+}
+
+function speakRawText(text) {
+  if (!('speechSynthesis' in window)) {
+    return showToast('Speech output not supported in this browser');
+  }
+  window.speechSynthesis.cancel();
+  const clean = String(text || '')
+    .replace(/```[\s\S]*?```/g, ' code block omitted ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[#*_`>]/g, '')
+    .trim()
+    .slice(0, 1200);
+  if (!clean) return;
+  const utter = new SpeechSynthesisUtterance(clean);
+  utter.rate = 1.04;
+  window.speechSynthesis.speak(utter);
+}
+
+function speakAssistantMessage(idx) {
+  const msg = getActiveConversation().messages[idx];
+  if (!msg?.content) return;
+  if ('speechSynthesis' in window && window.speechSynthesis.speaking) {
+    window.speechSynthesis.cancel();
+    return;
+  }
+  speakRawText(msg.content);
+}
+
+// ============================================================
+// 12. OFFLINE QR SVG ENCODER, ZIP EXPORTER, PLAYGROUND ARENA & FIX
+// ============================================================
+const QR_GF_EXP = new Uint8Array(512);
+const QR_GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    QR_GF_EXP[i] = x;
+    QR_GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11D;
+  }
+  for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+})();
+
+function qrGfMul(a, b) {
+  return a === 0 || b === 0 ? 0 : QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+}
+
+function generateQrSvg(text) {
+  const bytes = new TextEncoder().encode(String(text || '').trim());
+  if (!bytes.length || bytes.length > 106) return '';
+  const SPECS = [
+    null,
+    { n: 21, cap: 17, data: 19, ec: 7, align: [] },
+    { n: 25, cap: 32, data: 34, ec: 10, align: [6, 18] },
+    { n: 29, cap: 53, data: 55, ec: 15, align: [6, 22] },
+    { n: 33, cap: 78, data: 80, ec: 20, align: [6, 26] },
+    { n: 37, cap: 106, data: 108, ec: 26, align: [6, 30] },
+  ];
+  const ver = SPECS.findIndex((s, i) => i > 0 && bytes.length <= s.cap);
+  if (ver < 1) return '';
+  const spec = SPECS[ver];
+
+  const bits = [];
+  const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+  pushBits(0b0100, 4);
+  pushBits(bytes.length, 8);
+  for (const b of bytes) pushBits(b, 8);
+  pushBits(0, Math.min(4, spec.data * 8 - bits.length));
+  while (bits.length % 8 !== 0) bits.push(0);
+
+  const cw = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let v = 0;
+    for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j];
+    cw.push(v);
+  }
+  for (let i = 0; cw.length < spec.data; i++) cw.push(i % 2 === 0 ? 0xEC : 0x11);
+
+  let gen = [1];
+  for (let i = 0; i < spec.ec; i++) {
+    const next = new Array(gen.length + 1).fill(0);
+    for (let j = 0; j < gen.length; j++) {
+      next[j] ^= gen[j];
+      next[j + 1] ^= qrGfMul(gen[j], QR_GF_EXP[i]);
+    }
+    gen = next;
+  }
+  const rem = new Uint8Array(spec.ec);
+  for (const b of cw) {
+    const factor = b ^ rem[0];
+    rem.copyWithin(0, 1);
+    rem[spec.ec - 1] = 0;
+    for (let j = 0; j < spec.ec; j++) rem[j] ^= qrGfMul(gen[j + 1], factor);
+  }
+
+  const allBits = [];
+  for (const b of [...cw, ...rem]) for (let i = 7; i >= 0; i--) allBits.push((b >>> i) & 1);
+
+  const N = spec.n;
+  const mat = Array.from({ length: N }, () => new Int8Array(N).fill(-1));
+  const isFn = Array.from({ length: N }, () => new Uint8Array(N));
+  const setFn = (r, c, v) => {
+    if (r >= 0 && r < N && c >= 0 && c < N) {
+      mat[r][c] = v ? 1 : 0;
+      isFn[r][c] = 1;
+    }
+  };
+  const drawFinder = (tr, tc) => {
+    for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
+      const dark = r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+      setFn(tr + r, tc + c, dark);
+    }
+  };
+  drawFinder(0, 0); drawFinder(0, N - 7); drawFinder(N - 7, 0);
+  for (let i = 8; i < N - 8; i++) { setFn(6, i, i % 2 === 0); setFn(i, 6, i % 2 === 0); }
+  setFn(4 * ver + 9, 8, 1);
+  if (spec.align.length) {
+    const ar = spec.align[1], ac = spec.align[1];
+    for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) {
+      setFn(ar + r, ac + c, Math.max(Math.abs(r), Math.abs(c)) !== 1);
+    }
+  }
+  for (let i = 0; i <= 8; i++) {
+    if (!isFn[8][i]) setFn(8, i, 0);
+    if (!isFn[i][8]) setFn(i, 8, 0);
+  }
+  for (let i = 0; i < 8; i++) {
+    if (!isFn[8][N - 1 - i]) setFn(8, N - 1 - i, 0);
+    if (i < 7 && !isFn[N - 1 - i][8]) setFn(N - 1 - i, 8, 0);
+  }
+
+  let bIdx = 0;
+  for (let right = N - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    const up = ((right + 1) & 2) === 0;
+    for (let step = 0; step < N; step++) {
+      const r = up ? N - 1 - step : step;
+      for (const c of [right, right - 1]) {
+        if (!isFn[r][c]) mat[r][c] = bIdx < allBits.length ? allBits[bIdx++] : 0;
+      }
+    }
+  }
+
+  const maskFns = [
+    (r, c) => (r + c) % 2 === 0,
+    (r, c) => r % 2 === 0,
+    (r, c) => c % 3 === 0,
+    (r, c) => (r + c) % 3 === 0,
+    (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+    (r, c) => ((r * c) % 2 + (r * c) % 3) === 0,
+    (r, c) => (((r * c) % 2 + (r * c) % 3) % 2) === 0,
+    (r, c) => (((r + c) % 2 + (r * c) % 3) % 2) === 0,
+  ];
+  let bestGrid = null;
+  let bestPen = 1e9;
+  for (let m = 0; m < 8; m++) {
+    const g = mat.map((row, r) => row.map((v, c) => (isFn[r][c] ? v : v ^ (maskFns[m](r, c) ? 1 : 0))));
+    const d = (0b01 << 3) | m;
+    let fRem = d << 10;
+    for (let i = 4; i >= 0; i--) if ((fRem >>> (i + 10)) & 1) fRem ^= 0b10100110111 << i;
+    const fb = ((d << 10) | fRem) ^ 0b101010000010010;
+    for (let i = 0; i < 6; i++) g[8][i] = (fb >>> (14 - i)) & 1;
+    g[8][7] = (fb >>> 8) & 1; g[8][8] = (fb >>> 7) & 1; g[7][8] = (fb >>> 6) & 1;
+    for (let i = 9; i < 15; i++) g[14 - i][8] = (fb >>> (14 - i)) & 1;
+    for (let i = 0; i < 8; i++) g[8][N - 1 - i] = (fb >>> i) & 1;
+    for (let i = 0; i < 7; i++) g[N - 1 - i][8] = (fb >>> (14 - i)) & 1;
+
+    let pen = 0;
+    for (let r = 0; r < N; r++) {
+      let run = 1;
+      for (let c = 1; c < N; c++) {
+        if (g[r][c] === g[r][c - 1]) run++;
+        else { if (run >= 5) pen += run - 2; run = 1; }
+      }
+      if (run >= 5) pen += run - 2;
+    }
+    if (pen < bestPen) { bestPen = pen; bestGrid = g; }
+  }
+
+  let rects = '';
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) {
+      if (bestGrid[r][c]) rects += `<rect x="${c + 4}" y="${r + 4}" width="1" height="1"/>`;
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${N + 8} ${N + 8}" shape-rendering="crispEdges"><rect width="${N + 8}" height="${N + 8}" fill="#ffffff"/><g fill="#0b0c0d">${rects}</g></svg>`;
+}
+
+const ZIP_CRC_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+  ZIP_CRC_TABLE[i] = c >>> 0;
+}
+
+function buildZipBlob(files) {
+  const enc = new TextEncoder();
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const f of files) {
+    const nameB = enc.encode(f.name);
+    const dataB = enc.encode(f.content);
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < dataB.length; i++) crc = ZIP_CRC_TABLE[(crc ^ dataB[i]) & 0xFF] ^ (crc >>> 8);
+    crc = (crc ^ 0xFFFFFFFF) >>> 0;
+
+    const l = new Uint8Array(30 + nameB.length + dataB.length);
+    const lv = new DataView(l.buffer);
+    lv.setUint32(0, 0x04034B50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, dataB.length, true);
+    lv.setUint32(22, dataB.length, true);
+    lv.setUint16(26, nameB.length, true);
+    l.set(nameB, 30);
+    l.set(dataB, 30 + nameB.length);
+    locals.push(l);
+
+    const c = new Uint8Array(46 + nameB.length);
+    const cv = new DataView(c.buffer);
+    cv.setUint32(0, 0x02014B50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, dataB.length, true);
+    cv.setUint32(24, dataB.length, true);
+    cv.setUint16(28, nameB.length, true);
+    cv.setUint32(42, offset, true);
+    c.set(nameB, 46);
+    centrals.push(c);
+    offset += l.length;
+  }
+  const cdSize = centrals.reduce((s, a) => s + a.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054B50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+
+  const out = new Uint8Array(offset + cdSize + 22);
+  let p = 0;
+  for (const l of locals) { out.set(l, p); p += l.length; }
+  for (const c of centrals) { out.set(c, p); p += c.length; }
+  out.set(end, p);
+  return new Blob([out], { type: 'application/zip' });
+}
+
+function downloadPlaygroundZip() {
+  if (!currentHtml || currentHtml.length < 20) {
+    return showToast('Build an app first to download .ZIP bundle');
+  }
+  const title = (document.getElementById('prompt-input')?.value || 'Tungston App').trim().slice(0, 80);
+  const blob = buildZipBlob([
+    { name: 'index.html', content: currentHtml },
+    { name: 'vercel.json', content: JSON.stringify({ cleanUrls: true }, null, 2) + '\n' },
+    { name: 'README.md', content: `# ${title}\n\nGenerated with Tungston Playground (https://tungston.pages.dev).\nDeploy \`index.html\` on any static host or Vercel.\n` },
+  ]);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `tungston-bundle-${Date.now()}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  showToast('Downloaded .ZIP bundle (index.html, vercel.json, README.md)');
+}
+
+function sendHtmlToPlayground(rawCode) {
+  let html = String(rawCode || '').trim();
+  if (!html) return;
+  if (!/<(?:!doctype\s+html|html)\b/i.test(html)) {
+    html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://cdn.tailwindcss.com"><\/script></head><body class="p-6 bg-[#EEEEE6] text-[#0B0C0D]">${html}</body></html>`;
+  }
+  currentHtml = html;
+  switchView('playground', true);
+  renderIframe(currentHtml);
+  playgroundVersion++;
+  playgroundHistory.unshift({ version: playgroundVersion, prompt: 'Imported from AI Chat', html: currentHtml, mode: 'fresh' });
+  renderRevisionsList();
+  showToast('Loaded HTML into Playground studio');
+}
+
+function showPlaygroundError(message) {
+  lastPreviewErrorMsg = String(message || '').slice(0, 400);
+  const banner = document.getElementById('pg-error-banner');
+  const txt = document.getElementById('pg-error-text');
+  if (txt) txt.textContent = `[!] Preview error: ${lastPreviewErrorMsg}`;
+  banner?.classList.remove('hidden');
+}
+
+function dismissPlaygroundError() {
+  lastPreviewErrorMsg = '';
+  document.getElementById('pg-error-banner')?.classList.add('hidden');
+}
+
+async function autoFixPlaygroundError() {
+  if (!currentHtml || !lastPreviewErrorMsg || isPlaygroundGenerating) return;
+  isPlaygroundGenerating = true;
+  const btn = document.getElementById('pg-autofix-btn');
+  const overlay = document.getElementById('pg-build-overlay');
+  if (btn) { btn.disabled = true; btn.textContent = 'FIXING...'; }
+  overlay?.classList.remove('hidden');
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (currentAuthSession?.access_token) headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
+    const res = await fetch(PLAYGROUND_API, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ prompt: 'Fix runtime error', existingHtml: currentHtml, fixError: lastPreviewErrorMsg }),
+    });
+    if (!res.ok) throw new Error('Auto-fix failed');
+    const html = stripHtmlFences(await res.text());
+    if (html && /<html|<!doctype/i.test(html)) {
+      currentHtml = html;
+      renderIframe(currentHtml);
+      playgroundVersion++;
+      playgroundHistory.unshift({ version: playgroundVersion, prompt: `Auto-fix: ${lastPreviewErrorMsg.slice(0, 60)}`, html: currentHtml, mode: 'refine' });
+      renderRevisionsList();
+      scheduleWorkSync();
+      showToast('Error patched automatically');
+    }
+  } catch (err) {
+    showToast(err?.message || 'Could not auto-fix error');
+  } finally {
+    isPlaygroundGenerating = false;
+    overlay?.classList.add('hidden');
+    if (btn) { btn.disabled = false; btn.textContent = 'AUTO-FIX ERROR'; }
+  }
+}
+
+let arenaResults = { a: '', b: '' };
+
+function openArenaCompare() {
+  const modal = document.getElementById('arena-modal');
+  const inp = document.getElementById('arena-prompt-input');
+  const pgPrompt = (document.getElementById('prompt-input')?.value || '').trim();
+  if (inp && !inp.value.trim() && pgPrompt) inp.value = pgPrompt;
+  modal?.classList.add('open');
+}
+
+function closeArenaModal() {
+  document.getElementById('arena-modal')?.classList.remove('open');
+}
+
+async function runArenaComparison() {
+  const prompt = (document.getElementById('arena-prompt-input')?.value || '').trim();
+  if (!prompt) return showToast('Enter a UI prompt for Arena comparison');
+  const runBtn = document.getElementById('arena-run-btn');
+  const pickA = document.getElementById('arena-pick-a');
+  const pickB = document.getElementById('arena-pick-b');
+  if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'GENERATING...'; }
+  if (pickA) pickA.disabled = true;
+  if (pickB) pickB.disabled = true;
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (currentAuthSession?.access_token) headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
+
+  const runModel = async (model, frameId, key) => {
+    const res = await fetch(PLAYGROUND_API, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ prompt, model }),
+    });
+    if (!res.ok) return null;
+    const html = stripHtmlFences(await res.text());
+    if (html && /<html|<!doctype/i.test(html)) {
+      arenaResults[key] = html;
+      const frame = document.getElementById(frameId);
+      if (frame) frame.srcdoc = html;
+      return html;
+    }
+    return null;
+  };
+
+  try {
+    const pA = runModel('gemini-flash-lite-latest', 'arena-frame-a', 'a');
+    await new Promise((r) => setTimeout(r, 1450));
+    const pB = runModel('openai/gpt-oss-120b', 'arena-frame-b', 'b');
+    const [a, b] = await Promise.all([pA, pB]);
+    if (pickA) pickA.disabled = !a;
+    if (pickB) pickB.disabled = !b;
+    showToast(a || b ? 'Arena comparison ready — pick your favorite!' : 'Models busy; please retry briefly');
+  } finally {
+    if (runBtn) { runBtn.disabled = false; runBtn.textContent = 'RUN ARENA COMPARE'; }
+  }
+}
+
+function pickArenaWinner(slot) {
+  const html = arenaResults[slot];
+  if (!html) return;
+  currentHtml = html;
+  renderIframe(currentHtml);
+  playgroundVersion++;
+  const p = (document.getElementById('arena-prompt-input')?.value || 'Arena winner').trim();
+  playgroundHistory.unshift({ version: playgroundVersion, prompt: `${p} (${slot === 'a' ? 'Gemini' : 'GPT-120B'})`, html: currentHtml, mode: 'fresh' });
+  renderRevisionsList();
+  scheduleWorkSync();
+  closeArenaModal();
+  showToast('Selected Arena build in Playground');
+}
+
+// ============================================================
+// 13. HOME SHOWCASE GALLERY, CMD PALETTE (CTRL+K), ADMIN, TURNSTILE
+// ============================================================
+async function loadShowcaseApps(toastOnDone = false) {
+  const grid = document.getElementById('home-showcase-grid');
+  if (!grid) return;
+  try {
+    const res = await fetch('/api/showcase', { cache: toastOnDone ? 'no-store' : 'default' });
+    const data = await res.json().catch(() => ({}));
+    const apps = Array.isArray(data.apps) ? data.apps : [];
+    if (!apps.length) {
+      grid.innerHTML = '<div class="empty-box text-xs">No showcase apps yet. Build one in Playground and check "Show in Home Gallery" when sharing!</div>';
+      return;
+    }
+    grid.innerHTML = apps.map((app) => {
+      const safeUrl = /^https?:\/\//i.test(String(app.url || '')) ? app.url : '#';
+      return `<article class="showcase-card">
+        <div>
+          <div class="showcase-card__title truncate">${escapeHtml(app.title)}</div>
+          <div class="showcase-card__hint mt-1">${escapeHtml(app.promptHint || 'Interactive Tungston Creation')}</div>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" class="subbar-btn text-[10px]">PREVIEW ↗</a>
+          <button type="button" class="subbar-btn subbar-btn--accent text-[10px]" data-remix-id="${escapeHtml(app.id)}">REMIX →</button>
+        </div>
+      </article>`;
+    }).join('');
+    grid.querySelectorAll('[data-remix-id]').forEach((btn) => {
+      btn.addEventListener('click', () => remixShowcaseApp(btn.dataset.remixId));
+    });
+    if (toastOnDone) showToast('Showcase refreshed');
+  } catch (_) {
+    grid.innerHTML = '<div class="empty-box text-xs">Could not load community gallery right now.</div>';
+  }
+}
+
+async function remixShowcaseApp(slug) {
+  try {
+    const res = await fetch(`/api/showcase?id=${encodeURIComponent(slug)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.html) throw new Error('Could not load remix');
+    const inp = document.getElementById('prompt-input');
+    if (inp && data.promptHint) { inp.value = data.promptHint; updatePromptUIState(); }
+    sendHtmlToPlayground(data.html);
+    showToast(`Remixing "${data.title}" in Playground`);
+  } catch (err) {
+    showToast(err?.message || 'Remix unavailable');
+  }
+}
+
+function openCmdPalette() {
+  const modal = document.getElementById('cmd-palette-modal');
+  modal?.classList.add('open');
+  const inp = document.getElementById('cmd-palette-input');
+  if (inp) { inp.value = ''; renderCmdPaletteResults(''); setTimeout(() => inp.focus(), 30); }
+}
+
+function closeCmdPalette() {
+  document.getElementById('cmd-palette-modal')?.classList.remove('open');
+}
+
+function renderCmdPaletteResults(query) {
+  const box = document.getElementById('cmd-palette-list');
+  if (!box) return;
+  const q = String(query || '').trim().toLowerCase();
+  const baseCmds = [
+    { label: 'Go to Home Dashboard', tag: 'VIEW', run: () => switchView('dashboard') },
+    { label: 'Open Tungston AI Chat', tag: 'VIEW', run: () => switchView('ai') },
+    { label: 'Open Playground Studio', tag: 'VIEW', run: () => switchView('playground') },
+    { label: 'Open 3-Hour Vercel Drop (20 Blank Sites)', tag: 'DEPLOY', run: () => { switchView('playground', true); openDropModal(); } },
+    { label: 'Start New AI Conversation', tag: 'CHAT', run: () => { switchView('ai', true); newChat(); } },
+    { label: 'Open 2-Model Playground Arena', tag: 'COMPARE', run: () => { switchView('playground', true); openArenaCompare(); } },
+    { label: 'Read Public URL into Chat', tag: 'EXTRACT', run: () => { switchView('ai', true); openUrlExtractModal(); } },
+    { label: 'Toggle Light / Dark Theme', tag: 'THEME', run: () => toggleTheme() },
+    { label: 'Open Settings & BYOK Keys', tag: 'CONFIG', run: () => openSettingsModal('keys') },
+    { label: 'Open Sign In / Account Sync', tag: 'AUTH', run: () => openAuthModal() },
+    { label: 'Owner Telemetry Dashboard (Protected)', tag: 'ADMIN', run: () => openAdminModal() },
+  ];
+  const threadCmds = conversations.slice(0, 12).map((c) => ({
+    label: `Session: ${c.title}`,
+    tag: `${(c.messages || []).length} MSGS`,
+    run: () => { switchView('ai', true); switchConversation(c.id); },
+  }));
+  const matches = [...baseCmds, ...threadCmds].filter((item) => !q || item.label.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q));
+  box.textContent = '';
+  matches.slice(0, 12).forEach((item) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cmd-item';
+    const s1 = document.createElement('span');
+    s1.textContent = item.label;
+    const s2 = document.createElement('span');
+    s2.className = 'cmd-item__tag';
+    s2.textContent = item.tag;
+    btn.appendChild(s1);
+    btn.appendChild(s2);
+    btn.onclick = () => { closeCmdPalette(); item.run(); };
+    box.appendChild(btn);
+  });
+}
+
+function openAdminModal() {
+  document.getElementById('admin-modal')?.classList.add('open');
+  const savedKey = sessionStorage.getItem('tungston:owner_key');
+  const inp = document.getElementById('admin-key-secret');
+  if (inp && savedKey) inp.value = savedKey;
+}
+
+function closeAdminModal() {
+  document.getElementById('admin-modal')?.classList.remove('open');
+}
+
+async function loadAdminTelemetry(e) {
+  e.preventDefault();
+  const key = (document.getElementById('admin-key-secret')?.value || '').trim();
+  const body = document.getElementById('admin-telemetry-body');
+  if (!key || !body) return;
+  body.textContent = 'Loading telemetry...';
+  try {
+    const res = await fetch('/api/admin', { headers: { 'x-admin-key': key }, cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Access denied');
+    sessionStorage.setItem('tungston:owner_key', key);
+    body.className = 'space-y-2 text-xs text-left';
+    body.innerHTML = `
+      <div class="bp-card"><strong>AUTH PROVIDER:</strong> ${escapeHtml(data.auth?.activeProvider)} · TURNSTILE: ${data.auth?.turnstileActive ? 'ON' : 'OFF'} · SUPABASE: ${data.auth?.supabaseReady ? 'READY' : 'OFF'}</div>
+      <div class="bp-card"><strong>POOL KEYS:</strong> Groq (${data.pools?.groqKeyCount}) · Gemini (${data.pools?.geminiKeyCount}) · Tavily (${data.pools?.tavilyKeyCount}) · 3h Vercel Sites (${data.dropSummary?.free}/${data.dropSummary?.total} free)</div>
+      <div class="bp-card"><strong>D1 TABLES:</strong> Users=${data.tables?.users} · SyncedThreads=${data.tables?.userThreads} · WorkStates=${data.tables?.userWorkState} · SharedChats=${data.tables?.chatShares} · PublishedApps=${data.tables?.publishedApps} · AppRecords=${data.tables?.appRecords}</div>
+    `;
+  } catch (err) {
+    body.className = 'form-error text-xs';
+    body.textContent = err?.message || 'Unauthorized';
+  }
+}
+
+const turnstileWidgets = { auth: null, drop: null };
+const turnstileTokens = { auth: '', drop: '' };
+
+function mountTurnstile(containerId, slotName, retries = 0) {
+  if (!turnstileSiteKey) return;
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  if (!window.turnstile?.render) {
+    if (retries < 16) setTimeout(() => mountTurnstile(containerId, slotName, retries + 1), 250);
+    return;
+  }
+  el.classList.remove('hidden');
+  if (turnstileWidgets[slotName] !== null) return;
+  turnstileWidgets[slotName] = window.turnstile.render(el, {
+    sitekey: turnstileSiteKey,
+    theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+    callback: (tok) => { turnstileTokens[slotName] = tok || ''; },
+    'expired-callback': () => { turnstileTokens[slotName] = ''; },
+    'error-callback': () => { turnstileTokens[slotName] = ''; },
+  });
+}
+
+function getTurnstileToken(slotName) {
+  return turnstileTokens[slotName] || '';
+}
+
+function resetTurnstile(slotName) {
+  turnstileTokens[slotName] = '';
+  const wid = turnstileWidgets[slotName];
+  if (wid !== null && window.turnstile?.reset) {
+    try { window.turnstile.reset(wid); } catch (_) {}
+  }
+}
+
 syncMalityLocation();
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && malityIsOpen) toggleMalityPanel(false);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openCmdPalette();
+    return;
+  }
+  if (e.key === 'Escape') {
+    const openModals = document.querySelectorAll('.brutalist-modal-overlay.open');
+    if (openModals.length) {
+      openModals.forEach((m) => m.classList.remove('open'));
+      stopDropCountdown();
+    } else if (malityIsOpen) {
+      toggleMalityPanel(false);
+    }
+  }
 });

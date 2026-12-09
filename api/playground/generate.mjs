@@ -79,10 +79,18 @@ export default async function handler(req) {
     }
 
     const userPrompt = body.prompt.trim().slice(0, 4000);
+    const fixError = typeof body.fixError === 'string' ? body.fixError.trim().slice(0, 800) : '';
     const existingHtml = typeof body.existingHtml === 'string' ? body.existingHtml.slice(0, 80000) : '';
+    const ALLOWED_PG_MODELS = new Set(['gemini-flash-lite-latest', 'gemini-flash-latest', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    const chosenModel = ALLOWED_PG_MODELS.has(body.model) ? body.model : 'gemini-flash-lite-latest';
     const messages = [];
 
-    if (existingHtml) {
+    if (existingHtml && fixError) {
+      messages.push({
+        role: 'user',
+        content: `Here is the current HTML app:\n\n${existingHtml}\n\nFix this runtime browser error completely without breaking existing UI/features:\n${fixError}\n\nRemember: Output ONLY the complete repaired HTML document from <!DOCTYPE html> to </html>.`,
+      });
+    } else if (existingHtml) {
       messages.push({
         role: 'user',
         content: `Here is the current working HTML app:\n\n${existingHtml}\n\nPlease update and enhance this app according to this request: ${userPrompt}\n\nRemember: Output ONLY the complete updated HTML document from <!DOCTYPE html> to </html>. Zero markdown, zero preamble.`,
@@ -96,7 +104,7 @@ export default async function handler(req) {
 
     const stream = await streamCompletion(messages, PLAYGROUND_SYSTEM_PROMPT, {
       userTier,
-      modelOverride: 'gemini-flash-lite-latest',
+      modelOverride: chosenModel,
       byokApiKey: byokKey,
       byokProvider,
       temperature: 0.4,

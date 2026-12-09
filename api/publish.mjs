@@ -1,10 +1,14 @@
 import {
   checkRateLimit,
+  ensurePublishedAppsSchema,
   getClientIp,
   getCorsHeaders,
   getD1,
   isOriginAllowed,
   sanitizeHeaderToken,
+  savePublishedAppToD1,
+  timingSafeStringEqual,
+  validatePublishableHtml,
   verifySupabaseUser,
 } from './_lib/pool.mjs';
 
@@ -16,49 +20,8 @@ const SLUG_RE = /^[a-z0-9_-]{4,24}$/i;
 const COLLECTION_RE = /^[a-zA-Z0-9 _.-]{1,64}$/;
 const appDataRateStore = new Map();
 
-let ensuredDbRef = null;
-
 async function ensurePublishedAppsTable(db) {
-  if (ensuredDbRef === db) return;
-  const stmts = [
-    "CREATE TABLE IF NOT EXISTS published_apps (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT 'Tungston App', html_code TEXT NOT NULL, created_at INTEGER NOT NULL);",
-    'CREATE TABLE IF NOT EXISTS published_app_meta (app_id TEXT PRIMARY KEY, admin_key TEXT NOT NULL, creator_id TEXT);',
-    'CREATE TABLE IF NOT EXISTS app_records (id TEXT PRIMARY KEY, app_id TEXT NOT NULL, collection TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL);',
-    'CREATE INDEX IF NOT EXISTS idx_app_records_app_col_time ON app_records (app_id, collection, created_at DESC);',
-    'CREATE INDEX IF NOT EXISTS idx_app_records_app_time ON app_records (app_id, created_at DESC);',
-  ];
-  if (typeof db.batch === 'function') {
-    await db.batch(stmts.map((s) => db.prepare(s)));
-  } else {
-    for (const s of stmts) {
-      await db.prepare(s).run();
-    }
-  }
-  ensuredDbRef = db;
-}
-
-function makeSlug() {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(7));
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) {
-    out += chars[bytes[i] % chars.length];
-  }
-  return out;
-}
-
-function makeAdminKey() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function timingSafeStringEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+  return ensurePublishedAppsSchema(db);
 }
 
 function sanitizeCollectionName(raw) {
@@ -1035,6 +998,43 @@ export default async function handler(request) {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const cors = getCorsHeaders(request);
 
+  // 0. GET /api/showcase -> list recent opt-in Remix apps or fetch single showcase app HTML
+  if (path === '/api/showcase') {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (!isOriginAllowed(request)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+    if (request.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+    const db = getD1();
+    if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 503, headers: cors });
+    await ensurePublishedAppsTable(db);
+
+    const remId = (url.searchParams.get('id') || '').trim();
+    if (remId) {
+      if (!SLUG_RE.test(remId)) return Response.json({ error: 'Invalid app ID.' }, { status: 400, headers: cors });
+      const row = await db
+        .prepare('SELECT id, title, prompt_hint, html_code, created_at FROM published_apps WHERE id = ? AND is_showcase = 1')
+        .bind(remId)
+        .first();
+      if (!row) return Response.json({ error: 'Showcase app not found.' }, { status: 404, headers: cors });
+      return Response.json(
+        { id: row.id, title: row.title, promptHint: row.prompt_hint || '', html: row.html_code, created_at: row.created_at },
+        { headers: { ...cors, 'Cache-Control': 'public, max-age=120' } }
+      );
+    }
+
+    const listRes = await db
+      .prepare('SELECT id, title, prompt_hint, created_at FROM published_apps WHERE is_showcase = 1 ORDER BY created_at DESC LIMIT 12')
+      .all();
+    const origin = url.origin;
+    const apps = (listRes?.results || []).map((r) => ({
+      id: r.id,
+      title: r.title,
+      promptHint: r.prompt_hint || '',
+      created_at: r.created_at,
+      url: `${origin}/app/${r.id}`,
+    }));
+    return Response.json({ ok: true, apps }, { headers: { ...cors, 'Cache-Control': 'public, max-age=60' } });
+  }
+
   // 1. POST /api/publish -> saves HTML to D1 and returns shareable + admin links
   if (path === '/api/publish') {
     if (!isOriginAllowed(request)) {
@@ -1080,42 +1080,29 @@ export default async function handler(request) {
     if (htmlCode.length > MAX_HTML_BYTES) {
       return Response.json({ error: 'HTML exceeds 512KB limit.' }, { status: 413, headers: cors });
     }
-    if (
-      !/<(?:!doctype\s+html|html)\b/i.test(htmlCode) ||
-      /(?:formaction|action)\s*=\s*["']?\s*(?:https?:)?\/\//i.test(htmlCode) ||
-      /<\s*meta\b[^>]*http-equiv\s*=\s*["']?refresh/i.test(htmlCode)
-    ) {
+    if (validatePublishableHtml(htmlCode)) {
       return Response.json({ error: 'Invalid or unsafe HTML payload.' }, { status: 400, headers: cors });
     }
 
     const rawTitle = typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : 'Tungston App';
+    const showcase = Boolean(body?.showcase);
+    const promptHint = typeof body?.promptHint === 'string' ? body.promptHint.trim().slice(0, 180) : '';
     const user = await verifySupabaseUser(request.headers.get('Authorization')).catch(() => null);
 
-    await ensurePublishedAppsTable(db);
-
-    let slug = makeSlug();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const exists = await db.prepare('SELECT id FROM published_apps WHERE id = ?').bind(slug).first();
-      if (!exists) break;
-      slug = makeSlug();
-    }
-
-    const adminKey = makeAdminKey();
-    await db
-      .prepare('INSERT INTO published_apps (id, title, html_code, created_at) VALUES (?, ?, ?, ?)')
-      .bind(slug, rawTitle, htmlCode, Date.now())
-      .run();
-    await db
-      .prepare('INSERT OR REPLACE INTO published_app_meta (app_id, admin_key, creator_id) VALUES (?, ?, ?)')
-      .bind(slug, adminKey, user?.id || null)
-      .run();
+    const saved = await savePublishedAppToD1(db, {
+      title: rawTitle,
+      htmlCode,
+      creatorId: user?.id || null,
+      showcase,
+      promptHint,
+    });
 
     const origin = new URL(request.url).origin;
-    const shareUrl = `${origin}/app/${slug}`;
-    const adminUrl = `${origin}/app/${slug}/admin#key=${adminKey}`;
+    const shareUrl = `${origin}/app/${saved.id}`;
+    const adminUrl = `${origin}/app/${saved.id}/admin#key=${saved.adminKey}`;
 
     return Response.json(
-      { id: slug, url: shareUrl, adminUrl, adminKey, title: rawTitle },
+      { id: saved.id, url: shareUrl, adminUrl, adminKey: saved.adminKey, title: saved.title, showcase },
       { status: 201, headers: { ...cors, 'Cache-Control': 'no-store' } }
     );
   }

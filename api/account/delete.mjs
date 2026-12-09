@@ -34,6 +34,8 @@ export default async function handler(req) {
       const db = getD1();
       if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 500, headers: cors });
       await db.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+      try { await db.prepare('DELETE FROM user_threads WHERE user_id = ?').bind(user.id).run(); } catch {}
+      try { await db.prepare('DELETE FROM user_work_state WHERE user_id = ?').bind(user.id).run(); } catch {}
       return Response.json({ success: true, message: 'Account permanently deleted.' }, { headers: cors });
     }
 

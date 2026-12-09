@@ -34,6 +34,10 @@ const modules = [
   ['dropHandler', 'api/drop.mjs'],
   ['transcribeHandler', 'api/transcribe.mjs'],
   ['malityHandler', 'api/mality.mjs'],
+  ['syncHandler', 'api/sync.mjs'],
+  ['shareHandler', 'api/share.mjs'],
+  ['extractHandler', 'api/extract.mjs'],
+  ['adminHandler', 'api/admin.mjs'],
 ];
 
 const bundledHandlers = modules
@@ -76,6 +80,28 @@ for (const rel of publicAssets) {
   }
 }
 fs.writeFileSync(path.join(distDir, '_worker.js'), output, 'utf8');
+
+// Route ONLY dynamic API, App, and Share paths through Worker so static pages/CSS/JS serve free & unlimited from Edge CDN
+const routesConfig = {
+  version: 1,
+  include: ['/api/*', '/app/*', '/share/*'],
+  exclude: [],
+};
+fs.writeFileSync(path.join(distDir, '_routes.json'), JSON.stringify(routesConfig, null, 2) + '\n', 'utf8');
+
+// Apply full CSP & security headers directly to static CDN responses
+const staticHeaders = `/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  X-XSS-Protection: 1; mode=block
+  X-Permitted-Cross-Domain-Policies: none
+  Cross-Origin-Opener-Policy: same-origin-allow-popups
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(self), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' blob: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests
+`;
+fs.writeFileSync(path.join(distDir, '_headers'), staticHeaders, 'utf8');
 
 // Bundle standalone Cron Reaper Worker from pool + api/drop.mjs + scripts/reaper-worker.mjs (zero duplicated logic)
 const dropClean = stripExports(stripPoolImports(fs.readFileSync(path.join(root, 'api/drop.mjs'), 'utf8'))).replace(

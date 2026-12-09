@@ -29,6 +29,117 @@ export function getSupabaseConfig(envOverride) {
   return { url, anonKey, ready: Boolean(url && anonKey) };
 }
 
+export function getTurnstileSiteKey(envOverride) {
+  return readEnv('TURNSTILE_SITE_KEY', envOverride).trim() || null;
+}
+
+export function timingSafeStringEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * Validates generated HTML apps against external form phishing and meta redirects.
+ */
+export function validatePublishableHtml(htmlCode) {
+  if (!/<(?:!doctype\s+html|html)\b/i.test(htmlCode)) {
+    return 'Frontend must be a valid HTML document starting with <!DOCTYPE html> or <html>.';
+  }
+  if (
+    /<(?:form|button|input)\b[^>]*(?:form)?action\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)/i.test(htmlCode)
+    || /<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(htmlCode)
+  ) {
+    return 'External redirects and cross-origin form submissions are blocked for security.';
+  }
+  return null;
+}
+
+let ensuredPubD1Ref = null;
+
+export async function ensurePublishedAppsSchema(db) {
+  if (!db || ensuredPubD1Ref === db) return;
+  const stmts = [
+    "CREATE TABLE IF NOT EXISTS published_apps (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT 'Tungston App', html_code TEXT NOT NULL, created_at INTEGER NOT NULL, is_showcase INTEGER NOT NULL DEFAULT 0, prompt_hint TEXT DEFAULT '');",
+    'CREATE TABLE IF NOT EXISTS published_app_meta (app_id TEXT PRIMARY KEY, admin_key TEXT NOT NULL, creator_id TEXT);',
+    'CREATE TABLE IF NOT EXISTS app_records (id TEXT PRIMARY KEY, app_id TEXT NOT NULL, collection TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL);',
+    'CREATE INDEX IF NOT EXISTS idx_app_records_app_col_time ON app_records (app_id, collection, created_at DESC);',
+    'CREATE INDEX IF NOT EXISTS idx_app_records_app_time ON app_records (app_id, created_at DESC);',
+  ];
+  if (typeof db.batch === 'function') {
+    await db.batch(stmts.map((s) => db.prepare(s)));
+  } else {
+    for (const s of stmts) await db.prepare(s).run();
+  }
+  try { await db.prepare('ALTER TABLE published_apps ADD COLUMN is_showcase INTEGER NOT NULL DEFAULT 0').run(); } catch {}
+  try { await db.prepare("ALTER TABLE published_apps ADD COLUMN prompt_hint TEXT DEFAULT ''").run(); } catch {}
+  try { await db.prepare('CREATE INDEX IF NOT EXISTS idx_pub_apps_showcase ON published_apps (is_showcase, created_at DESC)').run(); } catch {}
+  ensuredPubD1Ref = db;
+}
+
+function makePubSlug(len = 7) {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+function makeHexSecret(lenBytes = 16) {
+  const bytes = crypto.getRandomValues(new Uint8Array(lenBytes));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function savePublishedAppToD1(db, { title, htmlCode, creatorId = null, showcase = false, promptHint = '' }) {
+  await ensurePublishedAppsSchema(db);
+  let slug = makePubSlug(7);
+  for (let i = 0; i < 5; i++) {
+    const exists = await db.prepare('SELECT id FROM published_apps WHERE id = ?').bind(slug).first();
+    if (!exists) break;
+    slug = makePubSlug(7);
+  }
+  const adminKey = makeHexSecret(16);
+  const cleanTitle = String(title || 'Tungston App').trim().slice(0, 80) || 'Tungston App';
+  const cleanHint = String(promptHint || '').trim().slice(0, 180);
+
+  await db
+    .prepare('INSERT INTO published_apps (id, title, html_code, created_at, is_showcase, prompt_hint) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(slug, cleanTitle, htmlCode, Date.now(), showcase ? 1 : 0, cleanHint)
+    .run();
+  await db
+    .prepare('INSERT OR REPLACE INTO published_app_meta (app_id, admin_key, creator_id) VALUES (?, ?, ?)')
+    .bind(slug, adminKey, creatorId || null)
+    .run();
+
+  return { id: slug, title: cleanTitle, adminKey };
+}
+
+/**
+ * Verifies a Cloudflare Turnstile response token when TURNSTILE_SECRET_KEY is configured.
+ */
+export async function verifyTurnstileToken(token, remoteIp, envOverride) {
+  const secret = readEnv('TURNSTILE_SECRET_KEY', envOverride).trim();
+  if (!secret) return { ok: true, bypassed: true };
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (!cleanToken || cleanToken.length > 2048) {
+    return { ok: false, error: 'Please complete the quick human verification check.' };
+  }
+  try {
+    const body = new URLSearchParams({ secret, response: cleanToken });
+    if (remoteIp && remoteIp !== 'unknown') body.set('remoteip', remoteIp);
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success) return { ok: true };
+    return { ok: false, error: 'Human verification failed or expired. Please try again.' };
+  } catch {
+    return { ok: false, error: 'Could not verify human check right now. Please retry.' };
+  }
+}
+
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': 'https://tungston.pages.dev',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -554,6 +665,70 @@ export async function searchWithTavilyPool(query, options = {}) {
     }
   }
   throw new Error(`All Tavily keys exhausted or unreachable. ${lastErr}`);
+}
+
+/**
+ * Extracts readable page content via Tavily Extract API with key rotation.
+ */
+export async function extractWithTavilyPool(targetUrl, options = {}) {
+  const cleanUrl = String(targetUrl || '').trim().slice(0, 1200);
+  if (!cleanUrl) throw new Error('Target URL is required.');
+
+  const customKey = options.byokTavilyKey?.trim();
+  const keys = customKey && customKey.startsWith('tvly-')
+    ? [customKey]
+    : getOrderedKeys(getTavilyKeys(), tavilyCooldowns, 'tavily');
+
+  if (!keys.length) {
+    throw new Error('NO_TAVILY_KEYS: Web extraction keys are not configured.');
+  }
+
+  let lastErr = '';
+  for (const key of keys) {
+    try {
+      const res = await fetch('https://api.tavily.com/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_key: key,
+          urls: [cleanUrl],
+        }),
+        signal: AbortSignal.timeout(options.timeoutMs || 10000),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const item = Array.isArray(data?.results) ? data.results[0] : null;
+        const content = String(item?.raw_content || item?.content || '').trim();
+        if (!content) {
+          throw new Error('Could not extract readable text from that page.');
+        }
+        return {
+          url: String(item?.url || cleanUrl),
+          domain: extractDomain(String(item?.url || cleanUrl)),
+          content: content.slice(0, 16000),
+        };
+      }
+
+      const status = res.status;
+      lastErr = `Tavily Extract HTTP ${status}`;
+      if (status === 429 || status === 432 || status === 402) {
+        tavilyCooldowns.set(key, Date.now() + 300_000);
+        continue;
+      }
+      if (status === 401 || status === 403) {
+        tavilyCooldowns.set(key, Date.now() + 3_600_000);
+        continue;
+      }
+      if (status >= 500) continue;
+      throw new Error(lastErr);
+    } catch (err) {
+      lastErr = err?.message || 'Could not reach extraction service';
+      if (/extract readable text/i.test(lastErr)) throw err;
+      continue;
+    }
+  }
+  throw new Error(lastErr || 'URL extraction failed.');
 }
 
 const RASTER_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;

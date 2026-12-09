@@ -30,6 +30,117 @@ function getSupabaseConfig(envOverride) {
   return { url, anonKey, ready: Boolean(url && anonKey) };
 }
 
+function getTurnstileSiteKey(envOverride) {
+  return readEnv('TURNSTILE_SITE_KEY', envOverride).trim() || null;
+}
+
+function timingSafeStringEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * Validates generated HTML apps against external form phishing and meta redirects.
+ */
+function validatePublishableHtml(htmlCode) {
+  if (!/<(?:!doctype\s+html|html)\b/i.test(htmlCode)) {
+    return 'Frontend must be a valid HTML document starting with <!DOCTYPE html> or <html>.';
+  }
+  if (
+    /<(?:form|button|input)\b[^>]*(?:form)?action\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)/i.test(htmlCode)
+    || /<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(htmlCode)
+  ) {
+    return 'External redirects and cross-origin form submissions are blocked for security.';
+  }
+  return null;
+}
+
+let ensuredPubD1Ref = null;
+
+async function ensurePublishedAppsSchema(db) {
+  if (!db || ensuredPubD1Ref === db) return;
+  const stmts = [
+    "CREATE TABLE IF NOT EXISTS published_apps (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT 'Tungston App', html_code TEXT NOT NULL, created_at INTEGER NOT NULL, is_showcase INTEGER NOT NULL DEFAULT 0, prompt_hint TEXT DEFAULT '');",
+    'CREATE TABLE IF NOT EXISTS published_app_meta (app_id TEXT PRIMARY KEY, admin_key TEXT NOT NULL, creator_id TEXT);',
+    'CREATE TABLE IF NOT EXISTS app_records (id TEXT PRIMARY KEY, app_id TEXT NOT NULL, collection TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL);',
+    'CREATE INDEX IF NOT EXISTS idx_app_records_app_col_time ON app_records (app_id, collection, created_at DESC);',
+    'CREATE INDEX IF NOT EXISTS idx_app_records_app_time ON app_records (app_id, created_at DESC);',
+  ];
+  if (typeof db.batch === 'function') {
+    await db.batch(stmts.map((s) => db.prepare(s)));
+  } else {
+    for (const s of stmts) await db.prepare(s).run();
+  }
+  try { await db.prepare('ALTER TABLE published_apps ADD COLUMN is_showcase INTEGER NOT NULL DEFAULT 0').run(); } catch {}
+  try { await db.prepare("ALTER TABLE published_apps ADD COLUMN prompt_hint TEXT DEFAULT ''").run(); } catch {}
+  try { await db.prepare('CREATE INDEX IF NOT EXISTS idx_pub_apps_showcase ON published_apps (is_showcase, created_at DESC)').run(); } catch {}
+  ensuredPubD1Ref = db;
+}
+
+function makePubSlug(len = 7) {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+function makeHexSecret(lenBytes = 16) {
+  const bytes = crypto.getRandomValues(new Uint8Array(lenBytes));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function savePublishedAppToD1(db, { title, htmlCode, creatorId = null, showcase = false, promptHint = '' }) {
+  await ensurePublishedAppsSchema(db);
+  let slug = makePubSlug(7);
+  for (let i = 0; i < 5; i++) {
+    const exists = await db.prepare('SELECT id FROM published_apps WHERE id = ?').bind(slug).first();
+    if (!exists) break;
+    slug = makePubSlug(7);
+  }
+  const adminKey = makeHexSecret(16);
+  const cleanTitle = String(title || 'Tungston App').trim().slice(0, 80) || 'Tungston App';
+  const cleanHint = String(promptHint || '').trim().slice(0, 180);
+
+  await db
+    .prepare('INSERT INTO published_apps (id, title, html_code, created_at, is_showcase, prompt_hint) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(slug, cleanTitle, htmlCode, Date.now(), showcase ? 1 : 0, cleanHint)
+    .run();
+  await db
+    .prepare('INSERT OR REPLACE INTO published_app_meta (app_id, admin_key, creator_id) VALUES (?, ?, ?)')
+    .bind(slug, adminKey, creatorId || null)
+    .run();
+
+  return { id: slug, title: cleanTitle, adminKey };
+}
+
+/**
+ * Verifies a Cloudflare Turnstile response token when TURNSTILE_SECRET_KEY is configured.
+ */
+async function verifyTurnstileToken(token, remoteIp, envOverride) {
+  const secret = readEnv('TURNSTILE_SECRET_KEY', envOverride).trim();
+  if (!secret) return { ok: true, bypassed: true };
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (!cleanToken || cleanToken.length > 2048) {
+    return { ok: false, error: 'Please complete the quick human verification check.' };
+  }
+  try {
+    const body = new URLSearchParams({ secret, response: cleanToken });
+    if (remoteIp && remoteIp !== 'unknown') body.set('remoteip', remoteIp);
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      signal: AbortSignal.timeout(5000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success) return { ok: true };
+    return { ok: false, error: 'Human verification failed or expired. Please try again.' };
+  } catch {
+    return { ok: false, error: 'Could not verify human check right now. Please retry.' };
+  }
+}
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': 'https://tungston.pages.dev',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -557,6 +668,70 @@ async function searchWithTavilyPool(query, options = {}) {
   throw new Error(`All Tavily keys exhausted or unreachable. ${lastErr}`);
 }
 
+/**
+ * Extracts readable page content via Tavily Extract API with key rotation.
+ */
+async function extractWithTavilyPool(targetUrl, options = {}) {
+  const cleanUrl = String(targetUrl || '').trim().slice(0, 1200);
+  if (!cleanUrl) throw new Error('Target URL is required.');
+
+  const customKey = options.byokTavilyKey?.trim();
+  const keys = customKey && customKey.startsWith('tvly-')
+    ? [customKey]
+    : getOrderedKeys(getTavilyKeys(), tavilyCooldowns, 'tavily');
+
+  if (!keys.length) {
+    throw new Error('NO_TAVILY_KEYS: Web extraction keys are not configured.');
+  }
+
+  let lastErr = '';
+  for (const key of keys) {
+    try {
+      const res = await fetch('https://api.tavily.com/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_key: key,
+          urls: [cleanUrl],
+        }),
+        signal: AbortSignal.timeout(options.timeoutMs || 10000),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const item = Array.isArray(data?.results) ? data.results[0] : null;
+        const content = String(item?.raw_content || item?.content || '').trim();
+        if (!content) {
+          throw new Error('Could not extract readable text from that page.');
+        }
+        return {
+          url: String(item?.url || cleanUrl),
+          domain: extractDomain(String(item?.url || cleanUrl)),
+          content: content.slice(0, 16000),
+        };
+      }
+
+      const status = res.status;
+      lastErr = `Tavily Extract HTTP ${status}`;
+      if (status === 429 || status === 432 || status === 402) {
+        tavilyCooldowns.set(key, Date.now() + 300_000);
+        continue;
+      }
+      if (status === 401 || status === 403) {
+        tavilyCooldowns.set(key, Date.now() + 3_600_000);
+        continue;
+      }
+      if (status >= 500) continue;
+      throw new Error(lastErr);
+    } catch (err) {
+      lastErr = err?.message || 'Could not reach extraction service';
+      if (/extract readable text/i.test(lastErr)) throw err;
+      continue;
+    }
+  }
+  throw new Error(lastErr || 'URL extraction failed.');
+}
+
 const RASTER_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
 
 function toOpenAIMessages(messages, supportsVision = false) {
@@ -912,8 +1087,12 @@ async function __HANDLER__(req) {
       groqReady: getGroqKeys().length > 0,
       geminiReady: getGeminiKeys().length > 0,
       webSearch: getTavilyKeys().length > 0,
+      extractReady: getTavilyKeys().length > 0,
       supabaseReady: supa.ready,
       d1AuthReady: d1Ready,
+      syncReady: d1Ready,
+      shareReady: d1Ready,
+      turnstileSiteKey: getTurnstileSiteKey(),
       authProvider: supa.ready ? 'supabase' : d1Ready ? 'd1' : 'none',
       supabaseUrl: supa.ready ? supa.url : null,
       supabaseAnonKey: supa.ready ? supa.anonKey : null,
@@ -1299,10 +1478,18 @@ async function __HANDLER__(req) {
     }
 
     const userPrompt = body.prompt.trim().slice(0, 4000);
+    const fixError = typeof body.fixError === 'string' ? body.fixError.trim().slice(0, 800) : '';
     const existingHtml = typeof body.existingHtml === 'string' ? body.existingHtml.slice(0, 80000) : '';
+    const ALLOWED_PG_MODELS = new Set(['gemini-flash-lite-latest', 'gemini-flash-latest', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    const chosenModel = ALLOWED_PG_MODELS.has(body.model) ? body.model : 'gemini-flash-lite-latest';
     const messages = [];
 
-    if (existingHtml) {
+    if (existingHtml && fixError) {
+      messages.push({
+        role: 'user',
+        content: `Here is the current HTML app:\n\n${existingHtml}\n\nFix this runtime browser error completely without breaking existing UI/features:\n${fixError}\n\nRemember: Output ONLY the complete repaired HTML document from <!DOCTYPE html> to </html>.`,
+      });
+    } else if (existingHtml) {
       messages.push({
         role: 'user',
         content: `Here is the current working HTML app:\n\n${existingHtml}\n\nPlease update and enhance this app according to this request: ${userPrompt}\n\nRemember: Output ONLY the complete updated HTML document from <!DOCTYPE html> to </html>. Zero markdown, zero preamble.`,
@@ -1316,7 +1503,7 @@ async function __HANDLER__(req) {
 
     const stream = await streamCompletion(messages, PLAYGROUND_SYSTEM_PROMPT, {
       userTier,
-      modelOverride: 'gemini-flash-lite-latest',
+      modelOverride: chosenModel,
       byokApiKey: byokKey,
       byokProvider,
       temperature: 0.4,
@@ -1747,6 +1934,10 @@ async function __HANDLER__(req) {
       if (ipLock.blocked) {
         return Response.json({ error: `Too many signup attempts. Retry in ${ipLock.reset}s.` }, { status: 429, headers: cors });
       }
+      const turnstile = await verifyTurnstileToken(body?.turnstileToken, ip);
+      if (!turnstile.ok) {
+        return Response.json({ error: turnstile.error, turnstileRequired: true }, { status: 403, headers: cors });
+      }
       if (password.length < 8) {
         return Response.json({ error: 'Password must be 8–128 characters.' }, { status: 400, headers: cors });
       }
@@ -1853,6 +2044,8 @@ async function __HANDLER__(req) {
       const db = getD1();
       if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 500, headers: cors });
       await db.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+      try { await db.prepare('DELETE FROM user_threads WHERE user_id = ?').bind(user.id).run(); } catch {}
+      try { await db.prepare('DELETE FROM user_work_state WHERE user_id = ?').bind(user.id).run(); } catch {}
       return Response.json({ success: true, message: 'Account permanently deleted.' }, { headers: cors });
     }
 
@@ -1898,49 +2091,8 @@ const SLUG_RE = /^[a-z0-9_-]{4,24}$/i;
 const COLLECTION_RE = /^[a-zA-Z0-9 _.-]{1,64}$/;
 const appDataRateStore = new Map();
 
-let ensuredDbRef = null;
-
 async function ensurePublishedAppsTable(db) {
-  if (ensuredDbRef === db) return;
-  const stmts = [
-    "CREATE TABLE IF NOT EXISTS published_apps (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT 'Tungston App', html_code TEXT NOT NULL, created_at INTEGER NOT NULL);",
-    'CREATE TABLE IF NOT EXISTS published_app_meta (app_id TEXT PRIMARY KEY, admin_key TEXT NOT NULL, creator_id TEXT);',
-    'CREATE TABLE IF NOT EXISTS app_records (id TEXT PRIMARY KEY, app_id TEXT NOT NULL, collection TEXT NOT NULL, data_json TEXT NOT NULL, created_at INTEGER NOT NULL);',
-    'CREATE INDEX IF NOT EXISTS idx_app_records_app_col_time ON app_records (app_id, collection, created_at DESC);',
-    'CREATE INDEX IF NOT EXISTS idx_app_records_app_time ON app_records (app_id, created_at DESC);',
-  ];
-  if (typeof db.batch === 'function') {
-    await db.batch(stmts.map((s) => db.prepare(s)));
-  } else {
-    for (const s of stmts) {
-      await db.prepare(s).run();
-    }
-  }
-  ensuredDbRef = db;
-}
-
-function makeSlug() {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(7));
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) {
-    out += chars[bytes[i] % chars.length];
-  }
-  return out;
-}
-
-function makeAdminKey() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-function timingSafeStringEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+  return ensurePublishedAppsSchema(db);
 }
 
 function sanitizeCollectionName(raw) {
@@ -2917,6 +3069,43 @@ async function __HANDLER__(request) {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const cors = getCorsHeaders(request);
 
+  // 0. GET /api/showcase -> list recent opt-in Remix apps or fetch single showcase app HTML
+  if (path === '/api/showcase') {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+    if (!isOriginAllowed(request)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+    if (request.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+    const db = getD1();
+    if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 503, headers: cors });
+    await ensurePublishedAppsTable(db);
+
+    const remId = (url.searchParams.get('id') || '').trim();
+    if (remId) {
+      if (!SLUG_RE.test(remId)) return Response.json({ error: 'Invalid app ID.' }, { status: 400, headers: cors });
+      const row = await db
+        .prepare('SELECT id, title, prompt_hint, html_code, created_at FROM published_apps WHERE id = ? AND is_showcase = 1')
+        .bind(remId)
+        .first();
+      if (!row) return Response.json({ error: 'Showcase app not found.' }, { status: 404, headers: cors });
+      return Response.json(
+        { id: row.id, title: row.title, promptHint: row.prompt_hint || '', html: row.html_code, created_at: row.created_at },
+        { headers: { ...cors, 'Cache-Control': 'public, max-age=120' } }
+      );
+    }
+
+    const listRes = await db
+      .prepare('SELECT id, title, prompt_hint, created_at FROM published_apps WHERE is_showcase = 1 ORDER BY created_at DESC LIMIT 12')
+      .all();
+    const origin = url.origin;
+    const apps = (listRes?.results || []).map((r) => ({
+      id: r.id,
+      title: r.title,
+      promptHint: r.prompt_hint || '',
+      created_at: r.created_at,
+      url: `${origin}/app/${r.id}`,
+    }));
+    return Response.json({ ok: true, apps }, { headers: { ...cors, 'Cache-Control': 'public, max-age=60' } });
+  }
+
   // 1. POST /api/publish -> saves HTML to D1 and returns shareable + admin links
   if (path === '/api/publish') {
     if (!isOriginAllowed(request)) {
@@ -2962,42 +3151,29 @@ async function __HANDLER__(request) {
     if (htmlCode.length > MAX_HTML_BYTES) {
       return Response.json({ error: 'HTML exceeds 512KB limit.' }, { status: 413, headers: cors });
     }
-    if (
-      !/<(?:!doctype\s+html|html)\b/i.test(htmlCode) ||
-      /(?:formaction|action)\s*=\s*["']?\s*(?:https?:)?\/\//i.test(htmlCode) ||
-      /<\s*meta\b[^>]*http-equiv\s*=\s*["']?refresh/i.test(htmlCode)
-    ) {
+    if (validatePublishableHtml(htmlCode)) {
       return Response.json({ error: 'Invalid or unsafe HTML payload.' }, { status: 400, headers: cors });
     }
 
     const rawTitle = typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : 'Tungston App';
+    const showcase = Boolean(body?.showcase);
+    const promptHint = typeof body?.promptHint === 'string' ? body.promptHint.trim().slice(0, 180) : '';
     const user = await verifySupabaseUser(request.headers.get('Authorization')).catch(() => null);
 
-    await ensurePublishedAppsTable(db);
-
-    let slug = makeSlug();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const exists = await db.prepare('SELECT id FROM published_apps WHERE id = ?').bind(slug).first();
-      if (!exists) break;
-      slug = makeSlug();
-    }
-
-    const adminKey = makeAdminKey();
-    await db
-      .prepare('INSERT INTO published_apps (id, title, html_code, created_at) VALUES (?, ?, ?, ?)')
-      .bind(slug, rawTitle, htmlCode, Date.now())
-      .run();
-    await db
-      .prepare('INSERT OR REPLACE INTO published_app_meta (app_id, admin_key, creator_id) VALUES (?, ?, ?)')
-      .bind(slug, adminKey, user?.id || null)
-      .run();
+    const saved = await savePublishedAppToD1(db, {
+      title: rawTitle,
+      htmlCode,
+      creatorId: user?.id || null,
+      showcase,
+      promptHint,
+    });
 
     const origin = new URL(request.url).origin;
-    const shareUrl = `${origin}/app/${slug}`;
-    const adminUrl = `${origin}/app/${slug}/admin#key=${adminKey}`;
+    const shareUrl = `${origin}/app/${saved.id}`;
+    const adminUrl = `${origin}/app/${saved.id}/admin#key=${saved.adminKey}`;
 
     return Response.json(
-      { id: slug, url: shareUrl, adminUrl, adminKey, title: rawTitle },
+      { id: saved.id, url: shareUrl, adminUrl, adminKey: saved.adminKey, title: saved.title, showcase },
       { status: 201, headers: { ...cors, 'Cache-Control': 'no-store' } }
     );
   }
@@ -3466,6 +3642,7 @@ async function ensureDropTables(db, envOverride) {
     } else {
       for (const s of stmts) await db.prepare(s).run();
     }
+    try { await db.prepare('ALTER TABLE drop_slots ADD COLUMN extended INTEGER NOT NULL DEFAULT 0').run(); } catch {}
     ensuredDropDbRef = db;
   }
 
@@ -3626,7 +3803,7 @@ async function reapExpiredSlots(db, envOverride) {
     await db
       .prepare(
         `UPDATE drop_slots
-         SET status = 'free', app_title = NULL, html_code = NULL, claimed_by = NULL, claimed_at = NULL, expires_at = NULL
+         SET status = 'free', app_title = NULL, html_code = NULL, claimed_by = NULL, claimed_at = NULL, expires_at = NULL, extended = 0
          WHERE slot_id = ?`
       )
       .bind(row.slot_id)
@@ -3674,23 +3851,14 @@ function formatPublicSlot(slot, requestUrl, viewerKey) {
     expires_at: isActive ? slot.expires_at : null,
     remaining_ms: isActive ? Math.max(0, slot.expires_at - now) : 0,
     owned_by_me: Boolean(isActive && viewerKey && slot.claimed_by === viewerKey),
+    extended: Boolean(isActive && slot.extended),
     url: resolveSlotUrl(slot, requestUrl),
     deploy_count: Number(slot.deploy_count || 0),
   };
 }
 
 function validateGeneratedFrontendHtml(htmlCode) {
-  if (!/<(?:!doctype\s+html|html)\b/i.test(htmlCode)) {
-    return 'Frontend must be a valid HTML document starting with <!DOCTYPE html> or <html>.';
-  }
-  // Block external/protocol-relative/javascript form targets and auto-redirect meta tags on shared slots
-  if (
-    /<(?:form|button|input)\b[^>]*(?:form)?action\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)/i.test(htmlCode)
-    || /<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(htmlCode)
-  ) {
-    return 'External redirects and cross-origin form submissions are blocked for security.';
-  }
-  return null;
+  return validatePublishableHtml(htmlCode);
 }
 
 async function __HANDLER__(request) {
@@ -3762,6 +3930,13 @@ async function __HANDLER__(request) {
       return Response.json({ error: 'Invalid JSON body.' }, { status: 400, headers: cors });
     }
 
+    if (!isLocalSim) {
+      const ts = await verifyTurnstileToken(body?.turnstileToken, ip);
+      if (!ts.ok) {
+        return Response.json({ error: ts.error, turnstileRequired: true }, { status: 403, headers: cors });
+      }
+    }
+
     const htmlCode = typeof body?.html === 'string' ? body.html.trim() : '';
     if (!htmlCode || htmlCode.length < 20) {
       return Response.json({ error: 'Missing generated HTML frontend to deploy.' }, { status: 400, headers: cors });
@@ -3829,7 +4004,7 @@ async function __HANDLER__(request) {
     await db
       .prepare(
         `UPDATE drop_slots
-         SET status = 'active', app_title = ?, html_code = ?, claimed_by = ?, claimed_at = ?, expires_at = ?, deploy_count = deploy_count + 1
+         SET status = 'active', app_title = ?, html_code = ?, claimed_by = ?, claimed_at = ?, expires_at = ?, extended = 0, deploy_count = deploy_count + 1
          WHERE slot_id = ? AND (status = 'free' OR claimed_by = ? OR ? = 1)`
       )
       .bind(
@@ -3880,7 +4055,7 @@ async function __HANDLER__(request) {
     await db
       .prepare(
         `UPDATE drop_slots
-         SET status = 'free', app_title = NULL, html_code = NULL, claimed_by = NULL, claimed_at = NULL, expires_at = NULL
+         SET status = 'free', app_title = NULL, html_code = NULL, claimed_by = NULL, claimed_at = NULL, expires_at = NULL, extended = 0
          WHERE slot_id = ?`
       )
       .bind(slotId)
@@ -3902,6 +4077,94 @@ async function __HANDLER__(request) {
     return Response.json(
       { ok: true, released: slotId, slots: (listRes?.results || []).map((s) => formatPublicSlot(s, request.url, callerKey)) },
       { headers: { ...cors, 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  // 3b. POST /api/drop/extend -> allow single +3h renewal when pool is not crowded
+  if (path === '/api/drop/extend' && request.method === 'POST') {
+    if (!isLocalSim && !user?.id) {
+      return Response.json({ error: 'Sign in required to extend a live site.' }, { status: 401, headers: cors });
+    }
+    let body = null;
+    try { body = JSON.parse(await request.text()); } catch {}
+    const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
+    if (!slotId) return Response.json({ error: 'Missing slotId.' }, { status: 400, headers: cors });
+
+    const existing = await db.prepare('SELECT * FROM drop_slots WHERE slot_id = ?').bind(slotId).first();
+    if (!existing || existing.status !== 'active') {
+      return Response.json({ error: 'Active slot not found.' }, { status: 404, headers: cors });
+    }
+    if (existing.claimed_by !== callerKey && !isLocalSim) {
+      return Response.json({ error: 'You can only extend your own live site.' }, { status: 403, headers: cors });
+    }
+    if (Number(existing.extended) === 1) {
+      return Response.json({ error: 'This site already used its single +3h renewal.' }, { status: 409, headers: cors });
+    }
+
+    const activeRow = await db.prepare("SELECT count(*) AS cnt FROM drop_slots WHERE status = 'active'").first();
+    if (Number(activeRow?.cnt || 0) >= 18) {
+      return Response.json({ error: 'Pool is busy (>= 18 active). Save to Permanent (/app/:id) instead.' }, { status: 409, headers: cors });
+    }
+
+    const baseExp = Math.max(Number(existing.expires_at) || Date.now(), Date.now());
+    const nextExp = baseExp + DROP_TTL_MS;
+    await db.prepare('UPDATE drop_slots SET expires_at = ?, extended = 1 WHERE slot_id = ?').bind(nextExp, slotId).run();
+
+    const listRes = await db.prepare('SELECT * FROM drop_slots ORDER BY slot_id ASC').all();
+    return Response.json(
+      { ok: true, extended: slotId, slots: (listRes?.results || []).map((s) => formatPublicSlot(s, request.url, callerKey)) },
+      { headers: { ...cors, 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  // 3c. POST /api/drop/promote -> snapshot expiring Drop HTML into permanent /app/:id hosting
+  if (path === '/api/drop/promote' && request.method === 'POST') {
+    if (!isLocalSim && !user?.id) {
+      return Response.json({ error: 'Sign in required to save a site permanently.' }, { status: 401, headers: cors });
+    }
+    let body = null;
+    try { body = JSON.parse(await request.text()); } catch {}
+    const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
+    if (!slotId) return Response.json({ error: 'Missing slotId.' }, { status: 400, headers: cors });
+
+    const existing = await db.prepare('SELECT * FROM drop_slots WHERE slot_id = ?').bind(slotId).first();
+    if (!existing || existing.status !== 'active') {
+      return Response.json({ error: 'Active slot not found.' }, { status: 404, headers: cors });
+    }
+    if (existing.claimed_by !== callerKey && !isLocalSim) {
+      return Response.json({ error: 'You can only promote your own active site.' }, { status: 403, headers: cors });
+    }
+
+    let htmlCode = typeof existing.html_code === 'string' && existing.html_code.trim() ? existing.html_code : '';
+    if (!htmlCode && existing.provider === 'vercel' && existing.public_url) {
+      try {
+        const res = await fetch(existing.public_url, { signal: AbortSignal.timeout(8000) });
+        if (res.ok) htmlCode = await res.text();
+      } catch {}
+    }
+    if (!htmlCode || htmlCode.length > MAX_DROP_HTML_BYTES || validatePublishableHtml(htmlCode)) {
+      return Response.json({ error: 'Could not read valid HTML snapshot from live slot.' }, { status: 502, headers: cors });
+    }
+
+    const saved = await savePublishedAppToD1(db, {
+      title: existing.app_title || existing.label,
+      htmlCode,
+      creatorId: user?.id || null,
+      showcase: Boolean(body?.showcase),
+      promptHint: String(existing.app_title || '').slice(0, 180),
+    });
+
+    const origin = url.origin;
+    return Response.json(
+      {
+        ok: true,
+        id: saved.id,
+        title: saved.title,
+        url: `${origin}/app/${saved.id}`,
+        adminUrl: `${origin}/app/${saved.id}/admin#key=${saved.adminKey}`,
+        adminKey: saved.adminKey,
+      },
+      { status: 201, headers: { ...cors, 'Cache-Control': 'no-store' } }
     );
   }
 
@@ -4094,25 +4357,29 @@ const VIEW_DESCRIPTIONS = {
   playground: 'Playground (describe-to-build frontend app generator with live preview, device toggles, Voice Mic, Share Static App, and 3-hour Vercel Drop across 20 spare blank slots)',
 };
 
-function buildMalitySystemPrompt(currentView, isSignedIn) {
+function buildMalitySystemPrompt(currentView, isSignedIn, slotSummary = '') {
+  const poolLine = slotSummary
+    ? `Live 3h Vercel Drop pool status right now: ${slotSummary}.`
+    : '3h Vercel Drop pool capacity: 20 temporary Vercel sites.';
   return [
     'You are Mality, the friendly, fast navigation helper built into Tungston.',
     `Current user screen: ${VIEW_DESCRIPTIONS[currentView] || VIEW_DESCRIPTIONS.dashboard}.`,
-    `User sign-in status: ${isSignedIn ? 'Signed in (cloud history synced)' : 'Guest mode (browser local workspace)'}.`,
+    `User sign-in status: ${isSignedIn ? 'Signed in (Cloudflare D1 cross-device sync active)' : 'Guest mode (browser local workspace)'}.`,
+    poolLine,
     '',
     'What exists in Tungston (ONLY explain real features below):',
-    '1. Home (Dashboard): Shows recent workspace projects, quick launch buttons for Tungston AI and Playground, and account sync.',
-    '2. Tungston AI (/ai): Chat with pooled AI models or your own BYOK keys. Includes Web Search toggle, Upload (+) for images/files, Voice Mic button (Groq Whisper speech-to-text) inside the prompt bar, Code/Media Studio side panel, New Chat, and Publish.',
-    '3. Playground (/playground): Type or speak a UI idea to build a full single-file frontend website with live preview, Desktop/Tablet/Mobile viewport checks, Voice Mic inside both the Playground prompt and Drop modal, Share Static (/app/:id), and "3-Hour Vercel Drop" (deploys to 1 of 20 spare blank Vercel sites for 3 hours before auto-wiping back to blank).',
-    '4. Folders / Projects sidebar: Organize Tungston AI chats into workspace folders.',
-    '5. Settings (API Keys / Models): Add personal BYOK keys (Groq / Gemini / Tavily) or inspect pooled usage.',
-    '6. Sign In / Sync: Sign in cleanly with email or account modal to save history across devices.',
+    '1. Home (Dashboard): Voice Mic & quick prompt bar (#home-chat-input), Live 20-Site Drop Capacity gauge, Showcase Gallery ("Built on Tungston" 1-click Remix cards), and quick cards to AI Chat & Playground.',
+    '2. Tungston AI (/ai): Chat with pooled Groq/Gemini/Qwen/GPT-OSS models or BYOK keys. Features: Web Search toggle, Upload (+ for .pdf/.md/.txt/code/images), Read URL button (Tavily webpage extract), Voice Mic (Groq Whisper), Read-Aloud speaker button, Share Chat (/share/:id), "Open in Playground ->" button on HTML code blocks, New Chat, and Project folders.',
+    '3. Playground (/playground): Describe or speak a UI idea to build a live single-file HTML5 app. Features: Compare (2-model Arena: Gemini vs GPT-OSS 120B), Auto-Fix Error banner when preview JS errors happen, Download .ZIP project bundle, Share Permanent App (/app/:id + Showcase opt-in + QR code), and "3-Hour Vercel Drop" (deploy to 1 of 20 spare blank Vercel sites, QR code, Extend +3h once, or Promote to Permanent /app/:id).',
+    '4. Command Palette (Ctrl+K or Cmd+K): Fast keyboard jumper for screens, synced chats, themes, Drop, Showcase, Settings, and Admin Stats.',
+    '5. Sign In & Cross-Device Sync: Free Member account syncs AI conversations, folders, and Playground history across laptop and mobile.',
+    '6. Settings (API Keys / Models): Add personal BYOK keys (Groq / Gemini / Tavily) or export chats.',
     '',
     'Rules:',
     '- Be warm, ultra-concise, plain English for beginners (2 to 4 short sentences or up to 3 crisp bullets).',
     '- Never mention internal API keys, secrets, environment variables, database tables, or backend files.',
-    '- At the very end of your reply, when a quick jump button would help the user, output 1 to 3 exact tags from this allowlist (no other tags):',
-    '  [[NAV:dashboard]] [[NAV:ai]] [[NAV:playground]] [[OPEN:drop]] [[OPEN:settings]] [[OPEN:auth]] [[OPEN:projects]] [[ACTION:newchat]]',
+    '- At the very end of your reply, when a quick jump or UI highlight would help the user, output 1 to 3 exact tags from this allowlist (no other tags):',
+    '  [[NAV:dashboard]] [[NAV:ai]] [[NAV:playground]] [[OPEN:drop]] [[OPEN:settings]] [[OPEN:auth]] [[OPEN:projects]] [[OPEN:urlreader]] [[OPEN:cmdpalette]] [[ACTION:newchat]] [[SPOT:voice]] [[SPOT:search]] [[SPOT:drop]] [[SPOT:playground]] [[SPOT:settings]] [[SPOT:showcase]]',
   ].join('\n');
 }
 
@@ -4162,6 +4429,9 @@ async function __HANDLER__(req) {
     }
 
     const currentView = ALLOWED_VIEWS.has(body?.currentView) ? body.currentView : 'dashboard';
+    const slotSummary = typeof body?.slotSummary === 'string'
+      ? body.slotSummary.replace(/[^0-9a-zA-Z /_-]/g, '').trim().slice(0, 40)
+      : '';
     const rawMessages = Array.isArray(body?.messages) ? body.messages.slice(-10) : [];
 
     // Strip untrusted system messages, attachments, and oversized content
@@ -4177,7 +4447,7 @@ async function __HANDLER__(req) {
       return Response.json({ error: 'Please ask Mality a question.' }, { status: 400, headers: cors });
     }
 
-    const systemPrompt = buildMalitySystemPrompt(currentView, Boolean(user));
+    const systemPrompt = buildMalitySystemPrompt(currentView, Boolean(user), slotSummary);
     const stream = await streamCompletion(sanitized, systemPrompt, {
       modelOverride: MALITY_MODEL,
       strictModel: true,
@@ -4209,6 +4479,648 @@ async function __HANDLER__(req) {
 return __HANDLER__;
 })();
 
+const syncHandler = (() => {
+
+
+const MAX_THREADS_PER_USER = 35;
+const MAX_THREAD_BYTES = 96 * 1024;
+const MAX_WORK_BYTES = 160 * 1024;
+
+let ensuredSyncDbRef = null;
+
+async function ensureSyncTables(db) {
+  if (ensuredSyncDbRef === db) return;
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS user_threads (
+      user_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      payload_json TEXT NOT NULL,
+      PRIMARY KEY (user_id, thread_id)
+    );`,
+    'CREATE INDEX IF NOT EXISTS idx_user_threads_user_time ON user_threads (user_id, updated_at DESC);',
+    `CREATE TABLE IF NOT EXISTS user_work_state (
+      user_id TEXT PRIMARY KEY,
+      projects_json TEXT,
+      playground_json TEXT,
+      updated_at INTEGER NOT NULL
+    );`,
+  ];
+  if (typeof db.batch === 'function') {
+    await db.batch(stmts.map((s) => db.prepare(s)));
+  } else {
+    for (const s of stmts) await db.prepare(s).run();
+  }
+  ensuredSyncDbRef = db;
+}
+
+/**
+ * Strips bulky base64 raster payloads before cloud storage so 500 MB D1 stays lean.
+ */
+function compactThreadForSync(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const threadId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
+  if (!/^[a-zA-Z0-9_.-]{4,80}$/.test(threadId)) return null;
+
+  const title = String(raw.title || 'Untitled Session').trim().slice(0, 140) || 'Untitled Session';
+  const createdAt = Number(raw.createdAt) || Date.now();
+  const updatedAt = Number(raw.updatedAt) || Date.now();
+  const msgs = Array.isArray(raw.messages) ? raw.messages.slice(-45) : [];
+
+  const compactMsgs = msgs.map((m) => {
+    const clean = {
+      role: m?.role === 'assistant' ? 'assistant' : 'user',
+      content: String(m?.content || '').slice(0, 24_000),
+      time: typeof m?.time === 'string' ? m.time.slice(0, 32) : '',
+    };
+    if (m?.model) clean.model = String(m.model).slice(0, 64);
+    if (Array.isArray(m?.sources) && m.sources.length) {
+      clean.sources = m.sources.slice(0, 8).map((s) => ({
+        title: String(s?.title || '').slice(0, 120),
+        url: String(s?.url || '').slice(0, 300),
+        domain: String(s?.domain || '').slice(0, 80),
+      }));
+    }
+    if (Array.isArray(m?.attachments) && m.attachments.length) {
+      clean.attachments = m.attachments.slice(0, 5).map((a) => ({
+        name: String(a?.name || 'file').slice(0, 80),
+        kind: a?.dataUrl ? 'image-local' : String(a?.kind || 'text').slice(0, 24),
+      }));
+    }
+    return clean;
+  });
+
+  const payload = { id: threadId, title, createdAt, updatedAt, messages: compactMsgs };
+  let json = JSON.stringify(payload);
+  while (json.length > MAX_THREAD_BYTES && payload.messages.length > 2) {
+    payload.messages.shift();
+    json = JSON.stringify(payload);
+  }
+  if (json.length > MAX_THREAD_BYTES) return null;
+  return { threadId, title, updatedAt, json };
+}
+
+async function __HANDLER__(req) {
+  setRuntimeEnv(req?.cfEnv);
+  const cors = getCorsHeaders(req);
+
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+
+  const user = await verifySupabaseUser(req.headers.get('Authorization'));
+  if (!user?.id) {
+    return Response.json({ error: 'Sign in required for cloud sync.' }, { status: 401, headers: cors });
+  }
+
+  const db = getD1();
+  if (!db) {
+    return Response.json({ error: 'Cloud sync database unavailable.' }, { status: 503, headers: cors });
+  }
+
+  try {
+    await ensureSyncTables(db);
+    const url = new URL(req.url);
+
+    if (req.method === 'GET') {
+      const rl = checkRateLimit(`sync_read:${user.id}`, 'authenticated');
+      if (!rl.allowed) {
+        return Response.json({ error: 'Sync rate limit reached.' }, { status: 429, headers: cors });
+      }
+
+      const since = Math.max(0, Number(url.searchParams.get('since') || 0));
+      const rowsRes = await db
+        .prepare(
+          'SELECT thread_id, title, updated_at, payload_json FROM user_threads WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?'
+        )
+        .bind(user.id, MAX_THREADS_PER_USER)
+        .all();
+
+      const threads = [];
+      const threadIds = [];
+      for (const row of rowsRes?.results || []) {
+        threadIds.push(row.thread_id);
+        if (!since || Number(row.updated_at) > since) {
+          try {
+            threads.push(JSON.parse(row.payload_json));
+          } catch {}
+        }
+      }
+
+      const workRow = await db
+        .prepare('SELECT projects_json, playground_json, updated_at FROM user_work_state WHERE user_id = ?')
+        .bind(user.id)
+        .first();
+
+      let projects = null;
+      let playground = null;
+      if (workRow && (!since || Number(workRow.updated_at) > since)) {
+        try { if (workRow.projects_json) projects = JSON.parse(workRow.projects_json); } catch {}
+        try { if (workRow.playground_json) playground = JSON.parse(workRow.playground_json); } catch {}
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          serverTime: Date.now(),
+          threadIds,
+          threads,
+          projects,
+          playground,
+        },
+        { headers: { ...cors, 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    if (req.method !== 'POST') {
+      return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+    }
+
+    const rl = checkRateLimit(`sync_write:${user.id}`, 'authenticated');
+    if (!rl.allowed) {
+      return Response.json({ error: 'Sync cooling down briefly.' }, { status: 429, headers: cors });
+    }
+
+    const rawBody = await req.text();
+    if (!rawBody || rawBody.length > MAX_WORK_BYTES + 16_384) {
+      return Response.json({ error: 'Sync payload too large.' }, { status: 413, headers: cors });
+    }
+
+    let body;
+    try { body = JSON.parse(rawBody); } catch {
+      return Response.json({ error: 'Invalid sync JSON.' }, { status: 400, headers: cors });
+    }
+
+    const action = String(body?.action || '').trim();
+
+    if (action === 'upsert_thread') {
+      const compact = compactThreadForSync(body?.thread);
+      if (!compact) {
+        return Response.json({ error: 'Thread invalid or exceeds sync size cap.' }, { status: 400, headers: cors });
+      }
+      await db
+        .prepare(
+          `INSERT INTO user_threads (user_id, thread_id, title, updated_at, payload_json)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, thread_id) DO UPDATE SET
+             title = excluded.title,
+             updated_at = excluded.updated_at,
+             payload_json = excluded.payload_json`
+        )
+        .bind(user.id, compact.threadId, compact.title, compact.updatedAt, compact.json)
+        .run();
+
+      // Auto-prune beyond MAX_THREADS_PER_USER so D1 storage stays bounded per account
+      await db
+        .prepare(
+          `DELETE FROM user_threads
+           WHERE user_id = ? AND thread_id NOT IN (
+             SELECT thread_id FROM user_threads WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?
+           )`
+        )
+        .bind(user.id, user.id, MAX_THREADS_PER_USER)
+        .run();
+
+      return Response.json({ ok: true, syncedAt: Date.now() }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+    }
+
+    if (action === 'delete_thread') {
+      const threadId = typeof body?.threadId === 'string' ? body.threadId.trim() : '';
+      if (!threadId) return Response.json({ error: 'Missing threadId.' }, { status: 400, headers: cors });
+      await db.prepare('DELETE FROM user_threads WHERE user_id = ? AND thread_id = ?').bind(user.id, threadId).run();
+      return Response.json({ ok: true }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+    }
+
+    if (action === 'purge_threads') {
+      await db.prepare('DELETE FROM user_threads WHERE user_id = ?').bind(user.id).run();
+      return Response.json({ ok: true }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+    }
+
+    if (action === 'upsert_work') {
+      let projectsJson = null;
+      if (Array.isArray(body?.projects)) {
+        const cleanProjects = body.projects.slice(0, 12).map((p) => ({
+          id: String(p?.id || '').slice(0, 64),
+          name: String(p?.name || 'Workspace').slice(0, 80),
+          files: Array.isArray(p?.files)
+            ? p.files.slice(0, 5).map((f) => ({
+                name: String(f?.name || 'doc.md').slice(0, 80),
+                content: String(f?.content || '').slice(0, 8000),
+              }))
+            : [],
+        }));
+        const s = JSON.stringify(cleanProjects);
+        if (s.length <= 64 * 1024) projectsJson = s;
+      }
+
+      let playgroundJson = null;
+      if (body?.playground && typeof body.playground === 'object') {
+        const pg = {
+          currentHtml: String(body.playground.currentHtml || '').slice(0, 90_000),
+          history: Array.isArray(body.playground.history)
+            ? body.playground.history.slice(0, 3).map((r) => ({
+                version: Number(r?.version) || 1,
+                prompt: String(r?.prompt || '').slice(0, 500),
+                mode: String(r?.mode || 'fresh').slice(0, 20),
+                html: String(r?.html || '').slice(0, 32_000),
+              }))
+            : [],
+        };
+        const s = JSON.stringify(pg);
+        if (s.length <= MAX_WORK_BYTES) playgroundJson = s;
+      }
+
+      const now = Date.now();
+      const existing = await db
+        .prepare('SELECT projects_json, playground_json FROM user_work_state WHERE user_id = ?')
+        .bind(user.id)
+        .first();
+      await db
+        .prepare(
+          `INSERT INTO user_work_state (user_id, projects_json, playground_json, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             projects_json = excluded.projects_json,
+             playground_json = excluded.playground_json,
+             updated_at = excluded.updated_at`
+        )
+        .bind(
+          user.id,
+          projectsJson !== null ? projectsJson : existing?.projects_json || null,
+          playgroundJson !== null ? playgroundJson : existing?.playground_json || null,
+          now
+        )
+        .run();
+
+      return Response.json({ ok: true, syncedAt: now }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+    }
+
+    return Response.json({ error: 'Unknown sync action.' }, { status: 400, headers: cors });
+  } catch {
+    return Response.json({ error: 'Cloud sync failed.' }, { status: 500, headers: cors });
+  }
+}
+
+return __HANDLER__;
+})();
+
+const shareHandler = (() => {
+
+
+const MAX_SHARE_BYTES = 72 * 1024;
+const SLUG_RE = /^[a-z0-9_-]{6,20}$/i;
+
+let ensuredShareDbRef = null;
+
+async function ensureShareTable(db) {
+  if (ensuredShareDbRef === db) return;
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS chat_shares (id TEXT PRIMARY KEY, title TEXT NOT NULL, messages_json TEXT NOT NULL, creator_id TEXT, created_at INTEGER NOT NULL);'
+    )
+    .run();
+  ensuredShareDbRef = db;
+}
+
+function makeShareSlug() {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderSharePage(row) {
+  let messages = [];
+  try { messages = JSON.parse(row.messages_json || '[]'); } catch {}
+  const dateStr = new Date(Number(row.created_at) || Date.now()).toISOString().slice(0, 10);
+
+  const cardsHtml = messages
+    .map((m) => {
+      const isUser = m.role === 'user';
+      const label = isUser ? 'YOU' : `TUNGSTON AI${m.model ? ` · ${m.model}` : ''}`;
+      return `<article class="msg ${isUser ? 'msg-u' : 'msg-a'}">
+        <div class="msg-head"><span>${escapeHtml(label)}</span><span>${escapeHtml(m.time || '')}</span></div>
+        <pre class="msg-body">${escapeHtml(m.content || '')}</pre>
+      </article>`;
+    })
+    .join('\n');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>${escapeHtml(row.title || 'Shared Chat')} — Tungston AI Snapshot</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#EEEEE6;color:#0B0C0D;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+  .bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-bottom:2px solid #0B0C0D;background:#FFB800}
+  .brand{font-weight:900;letter-spacing:.05em}
+  .cta{border:2px solid #0B0C0D;background:#0B0C0D;color:#FFB800;text-decoration:none;font-weight:900;font-size:12px;padding:6px 11px}
+  main{max-width:860px;margin:24px auto;padding:0 16px}
+  .meta{border:2px solid #0B0C0D;background:#E4E4DC;padding:12px 14px;margin-bottom:18px;box-shadow:4px 4px 0 #0B0C0D}
+  .meta h1{margin:0 0 4px;font-size:17px}
+  .sub{font-size:12px;color:#595951;font-weight:700}
+  .msg{border:2px solid #0B0C0D;padding:12px 14px;margin-bottom:14px;box-shadow:3px 3px 0 #0B0C0D}
+  .msg-u{background:#FFF8DF}
+  .msg-a{background:#FFFFFF}
+  .msg-head{display:flex;justify-content:space-between;font-size:11px;font-weight:900;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #D8D8CF}
+  .msg-body{margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:13px}
+</style>
+</head>
+<body>
+  <header class="bar">
+    <span class="brand">W-74 // TUNGSTON SHARED CHAT</span>
+    <a class="cta" href="/">OPEN TUNGSTON ↗</a>
+  </header>
+  <main>
+    <section class="meta">
+      <h1>${escapeHtml(row.title || 'Shared Tungston Session')}</h1>
+      <div class="sub">READ-ONLY SNAPSHOT · SAVED ${escapeHtml(dateStr)} · ${messages.length} MESSAGES</div>
+    </section>
+    ${cardsHtml || '<div class="meta">Empty conversation snapshot.</div>'}
+  </main>
+</body>
+</html>`;
+}
+
+async function __HANDLER__(req) {
+  setRuntimeEnv(req?.cfEnv);
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/\/+$/, '');
+  const cors = getCorsHeaders(req);
+
+  const shareMatch = path.match(/^\/share\/([^/]+)$/i);
+  if (shareMatch && req.method === 'GET') {
+    const slug = shareMatch[1];
+    if (!SLUG_RE.test(slug)) {
+      return new Response('Invalid share link.', { status: 400, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    const db = getD1();
+    if (!db) return new Response('Share store unavailable.', { status: 503 });
+    await ensureShareTable(db);
+    const row = await db.prepare('SELECT id, title, messages_json, created_at FROM chat_shares WHERE id = ?').bind(slug).first();
+    if (!row) return new Response('Shared chat not found.', { status: 404 });
+    return new Response(renderSharePage(row), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+      },
+    });
+  }
+
+  if (path !== '/api/share') return null;
+
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+  if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+
+  const db = getD1();
+  if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 503, headers: cors });
+
+  try {
+    const user = await verifySupabaseUser(req.headers.get('Authorization'));
+    const rl = checkRateLimit(user ? `share:${user.id}` : `share:ip:${getClientIp(req)}`, user ? 'authenticated' : 'guest');
+    if (!rl.allowed) {
+      return Response.json({ error: `Share cooldown active. Retry in ${rl.reset}s.` }, { status: 429, headers: cors });
+    }
+
+    const rawBody = await req.text();
+    if (!rawBody || rawBody.length > MAX_SHARE_BYTES) {
+      return Response.json({ error: 'Chat snapshot too large (max 72 KB).' }, { status: 413, headers: cors });
+    }
+
+    let body;
+    try { body = JSON.parse(rawBody); } catch {
+      return Response.json({ error: 'Invalid JSON payload.' }, { status: 400, headers: cors });
+    }
+
+    const title = String(body?.title || 'Tungston Chat Snapshot').trim().slice(0, 120) || 'Tungston Chat Snapshot';
+    const rawMsgs = Array.isArray(body?.messages) ? body.messages.slice(-40) : [];
+    const cleanMsgs = rawMsgs
+      .filter((m) => m && typeof m.content === 'string' && m.content.trim())
+      .map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.content.trim().slice(0, 12_000),
+        time: typeof m.time === 'string' ? m.time.slice(0, 24) : '',
+        model: typeof m.model === 'string' ? m.model.slice(0, 48) : '',
+      }));
+
+    if (!cleanMsgs.length) {
+      return Response.json({ error: 'Send at least one message before sharing.' }, { status: 400, headers: cors });
+    }
+
+    await ensureShareTable(db);
+    const id = makeShareSlug();
+    await db
+      .prepare('INSERT INTO chat_shares (id, title, messages_json, creator_id, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, title, JSON.stringify(cleanMsgs), user?.id || null, Date.now())
+      .run();
+
+    return Response.json(
+      { ok: true, id, url: `${url.origin}/share/${id}` },
+      { status: 201, headers: { ...cors, 'Cache-Control': 'no-store' } }
+    );
+  } catch {
+    return Response.json({ error: 'Failed to create share link.' }, { status: 500, headers: cors });
+  }
+}
+
+return __HANDLER__;
+})();
+
+const extractHandler = (() => {
+
+
+function isPrivateOrUnsafeHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (h.includes(':')) return true; // Block direct IPv6 literals for SSRF hygiene
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  return !h.includes('.');
+}
+
+function validatePublicUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.port && parsed.port !== '80' && parsed.port !== '443') return null;
+  if (isPrivateOrUnsafeHost(parsed.hostname)) return null;
+  return parsed.toString();
+}
+
+async function __HANDLER__(req) {
+  setRuntimeEnv(req?.cfEnv);
+  const cors = getCorsHeaders(req);
+
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+  if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+
+  try {
+    const user = await verifySupabaseUser(req.headers.get('Authorization'));
+    const ip = getClientIp(req);
+
+    const rawTavily = req.headers.get('x-tavily-key');
+    const byokTavilyKey = sanitizeHeaderToken(rawTavily);
+    if ((rawTavily && !byokTavilyKey) || (byokTavilyKey && !isValidByokKeyFormat(byokTavilyKey, 'tavily'))) {
+      return Response.json({ error: 'Invalid Tavily API key format.' }, { status: 400, headers: cors });
+    }
+
+    const rl = checkRateLimit(user ? `ext:usr:${user.id}` : `ext:ip:${ip}`, user || byokTavilyKey ? 'authenticated' : 'guest');
+    if (!rl.allowed) {
+      return Response.json({ error: `Extraction cooldown active (${rl.reset}s).` }, { status: 429, headers: cors });
+    }
+
+    const rawBody = await req.text();
+    if (!rawBody || rawBody.length > 4096) {
+      return Response.json({ error: 'Request invalid or too large.' }, { status: 400, headers: cors });
+    }
+
+    let body;
+    try { body = JSON.parse(rawBody); } catch {
+      return Response.json({ error: 'Invalid JSON body.' }, { status: 400, headers: cors });
+    }
+
+    const safeUrl = validatePublicUrl(body?.url);
+    if (!safeUrl) {
+      return Response.json({ error: 'Enter a valid public https:// webpage URL.' }, { status: 400, headers: cors });
+    }
+
+    const extracted = await extractWithTavilyPool(safeUrl, { byokTavilyKey });
+    return Response.json(
+      { ok: true, url: extracted.url, domain: extracted.domain, content: extracted.content },
+      { status: 200, headers: { ...cors, 'Cache-Control': 'no-store' } }
+    );
+  } catch (err) {
+    return Response.json(
+      { error: /readable text/i.test(err?.message || '') ? err.message : 'Could not read webpage content.' },
+      { status: 502, headers: cors }
+    );
+  }
+}
+
+return __HANDLER__;
+})();
+
+const adminHandler = (() => {
+
+
+async function safeCount(db, table) {
+  try {
+    const r = await db.prepare(`SELECT count(*) AS cnt FROM ${table}`).first();
+    return Number(r?.cnt || 0);
+  } catch {
+    return 0;
+  }
+}
+
+async function __HANDLER__(req) {
+  setRuntimeEnv(req?.cfEnv);
+  const cors = getCorsHeaders(req);
+
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (req.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+  if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+
+  const expectedKey = readEnv('ADMIN_DASHBOARD_KEY').trim();
+  const providedKey = sanitizeHeaderToken(req.headers.get('x-admin-key'));
+  if (!expectedKey || !providedKey || !timingSafeStringEqual(providedKey, expectedKey)) {
+    return Response.json({ error: 'Valid owner admin key required.' }, { status: 403, headers: cors });
+  }
+
+  const db = getD1();
+  const supa = getSupabaseConfig();
+
+  const tables = db
+    ? {
+        users: await safeCount(db, 'users'),
+        userThreads: await safeCount(db, 'user_threads'),
+        userWorkState: await safeCount(db, 'user_work_state'),
+        chatShares: await safeCount(db, 'chat_shares'),
+        dropSlots: await safeCount(db, 'drop_slots'),
+        publishedApps: await safeCount(db, 'published_apps'),
+        appRecords: await safeCount(db, 'app_records'),
+        revokedTokens: await safeCount(db, 'revoked_tokens'),
+        authLockouts: await safeCount(db, 'auth_lockouts'),
+      }
+    : null;
+
+  let dropSummary = { total: 0, free: 0, active: 0, slots: [] };
+  if (db) {
+    try {
+      const now = Date.now();
+      const rows = await db
+        .prepare('SELECT slot_id, label, status, app_title, expires_at FROM drop_slots ORDER BY slot_id ASC')
+        .all();
+      const list = rows?.results || [];
+      const activeList = list.filter((s) => s.status === 'active' && Number(s.expires_at) > now);
+      dropSummary = {
+        total: list.length,
+        free: list.length - activeList.length,
+        active: activeList.length,
+        slots: list.map((s) => ({
+          slot_id: s.slot_id,
+          label: s.label,
+          status: s.status === 'active' && Number(s.expires_at) > now ? 'active' : 'free',
+          app_title: s.app_title || '',
+          expires_at: Number(s.expires_at) || null,
+        })),
+      };
+    } catch {}
+  }
+
+  return Response.json(
+    {
+      ok: true,
+      timestamp: Date.now(),
+      auth: {
+        activeProvider: supa.ready ? 'supabase' : db ? 'd1' : 'none',
+        supabaseReady: supa.ready,
+        d1Ready: Boolean(db),
+        turnstileActive: Boolean(getTurnstileSiteKey() && readEnv('TURNSTILE_SECRET_KEY')),
+      },
+      pools: {
+        groqKeyCount: getGroqKeys().length,
+        geminiKeyCount: getGeminiKeys().length,
+        tavilyKeyCount: getTavilyKeys().length,
+        vercelTeamConfigured: Boolean(readEnv('VERCEL_TEAM_ID')),
+      },
+      tables,
+      dropSummary,
+    },
+    { status: 200, headers: { ...cors, 'Cache-Control': 'no-store' } }
+  );
+}
+
+return __HANDLER__;
+})();
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'SAMEORIGIN',
@@ -4219,7 +5131,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' blob: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
 };
 
 function withSecurityHeaders(res, noStore = false) {
@@ -4254,8 +5166,16 @@ export default {
     if (path.startsWith('/api/drop')) return withSecurityHeaders(await dropHandler(request), true);
     if (path === '/api/transcribe') return withSecurityHeaders(await transcribeHandler(request), true);
     if (path === '/api/mality') return withSecurityHeaders(await malityHandler(request), true);
+    if (path === '/api/sync') return withSecurityHeaders(await syncHandler(request), true);
+    if (path === '/api/extract') return withSecurityHeaders(await extractHandler(request), true);
+    if (path === '/api/admin') return withSecurityHeaders(await adminHandler(request), true);
+    if (path === '/api/share' || /^\/share\/[^/]+$/i.test(path)) {
+      const sRes = await shareHandler(request);
+      if (sRes) return withSecurityHeaders(sRes, path === '/api/share');
+    }
     if (
       path === '/api/publish' ||
+      path === '/api/showcase' ||
       /^\/app\/[^/]+(?:\/admin)?$/i.test(path) ||
       /^\/api\/app\/[^/]+\/(?:data|records(?:\/delete)?)$/i.test(path)
     ) {

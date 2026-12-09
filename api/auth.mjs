@@ -7,6 +7,7 @@ import {
   revokeD1Token,
   signD1Jwt,
   verifySupabaseUser,
+  verifyTurnstileToken,
 } from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
@@ -160,6 +161,10 @@ export default async function handler(req) {
       const ipLock = await checkD1Lockout(db, `signup:${ip}`);
       if (ipLock.blocked) {
         return Response.json({ error: `Too many signup attempts. Retry in ${ipLock.reset}s.` }, { status: 429, headers: cors });
+      }
+      const turnstile = await verifyTurnstileToken(body?.turnstileToken, ip);
+      if (!turnstile.ok) {
+        return Response.json({ error: turnstile.error, turnstileRequired: true }, { status: 403, headers: cors });
       }
       if (password.length < 8) {
         return Response.json({ error: 'Password must be 8–128 characters.' }, { status: 400, headers: cors });

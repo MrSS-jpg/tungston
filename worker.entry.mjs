@@ -11,6 +11,10 @@ import publishHandler from './api/publish.mjs';
 import dropHandler from './api/drop.mjs';
 import transcribeHandler from './api/transcribe.mjs';
 import malityHandler from './api/mality.mjs';
+import syncHandler from './api/sync.mjs';
+import shareHandler from './api/share.mjs';
+import extractHandler from './api/extract.mjs';
+import adminHandler from './api/admin.mjs';
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -22,7 +26,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' blob: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
 };
 
 function withSecurityHeaders(res, noStore = false) {
@@ -57,8 +61,16 @@ export default {
     if (path.startsWith('/api/drop')) return withSecurityHeaders(await dropHandler(request), true);
     if (path === '/api/transcribe') return withSecurityHeaders(await transcribeHandler(request), true);
     if (path === '/api/mality') return withSecurityHeaders(await malityHandler(request), true);
+    if (path === '/api/sync') return withSecurityHeaders(await syncHandler(request), true);
+    if (path === '/api/extract') return withSecurityHeaders(await extractHandler(request), true);
+    if (path === '/api/admin') return withSecurityHeaders(await adminHandler(request), true);
+    if (path === '/api/share' || /^\/share\/[^/]+$/i.test(path)) {
+      const sRes = await shareHandler(request);
+      if (sRes) return withSecurityHeaders(sRes, path === '/api/share');
+    }
     if (
       path === '/api/publish' ||
+      path === '/api/showcase' ||
       /^\/app\/[^/]+(?:\/admin)?$/i.test(path) ||
       /^\/api\/app\/[^/]+\/(?:data|records(?:\/delete)?)$/i.test(path)
     ) {

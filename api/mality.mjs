@@ -18,25 +18,29 @@ const VIEW_DESCRIPTIONS = {
   playground: 'Playground (describe-to-build frontend app generator with live preview, device toggles, Voice Mic, Share Static App, and 3-hour Vercel Drop across 20 spare blank slots)',
 };
 
-function buildMalitySystemPrompt(currentView, isSignedIn) {
+function buildMalitySystemPrompt(currentView, isSignedIn, slotSummary = '') {
+  const poolLine = slotSummary
+    ? `Live 3h Vercel Drop pool status right now: ${slotSummary}.`
+    : '3h Vercel Drop pool capacity: 20 temporary Vercel sites.';
   return [
     'You are Mality, the friendly, fast navigation helper built into Tungston.',
     `Current user screen: ${VIEW_DESCRIPTIONS[currentView] || VIEW_DESCRIPTIONS.dashboard}.`,
-    `User sign-in status: ${isSignedIn ? 'Signed in (cloud history synced)' : 'Guest mode (browser local workspace)'}.`,
+    `User sign-in status: ${isSignedIn ? 'Signed in (Cloudflare D1 cross-device sync active)' : 'Guest mode (browser local workspace)'}.`,
+    poolLine,
     '',
     'What exists in Tungston (ONLY explain real features below):',
-    '1. Home (Dashboard): Shows recent workspace projects, quick launch buttons for Tungston AI and Playground, and account sync.',
-    '2. Tungston AI (/ai): Chat with pooled AI models or your own BYOK keys. Includes Web Search toggle, Upload (+) for images/files, Voice Mic button (Groq Whisper speech-to-text) inside the prompt bar, Code/Media Studio side panel, New Chat, and Publish.',
-    '3. Playground (/playground): Type or speak a UI idea to build a full single-file frontend website with live preview, Desktop/Tablet/Mobile viewport checks, Voice Mic inside both the Playground prompt and Drop modal, Share Static (/app/:id), and "3-Hour Vercel Drop" (deploys to 1 of 20 spare blank Vercel sites for 3 hours before auto-wiping back to blank).',
-    '4. Folders / Projects sidebar: Organize Tungston AI chats into workspace folders.',
-    '5. Settings (API Keys / Models): Add personal BYOK keys (Groq / Gemini / Tavily) or inspect pooled usage.',
-    '6. Sign In / Sync: Sign in cleanly with email or account modal to save history across devices.',
+    '1. Home (Dashboard): Voice Mic & quick prompt bar (#home-chat-input), Live 20-Site Drop Capacity gauge, Showcase Gallery ("Built on Tungston" 1-click Remix cards), and quick cards to AI Chat & Playground.',
+    '2. Tungston AI (/ai): Chat with pooled Groq/Gemini/Qwen/GPT-OSS models or BYOK keys. Features: Web Search toggle, Upload (+ for .pdf/.md/.txt/code/images), Read URL button (Tavily webpage extract), Voice Mic (Groq Whisper), Read-Aloud speaker button, Share Chat (/share/:id), "Open in Playground ->" button on HTML code blocks, New Chat, and Project folders.',
+    '3. Playground (/playground): Describe or speak a UI idea to build a live single-file HTML5 app. Features: Compare (2-model Arena: Gemini vs GPT-OSS 120B), Auto-Fix Error banner when preview JS errors happen, Download .ZIP project bundle, Share Permanent App (/app/:id + Showcase opt-in + QR code), and "3-Hour Vercel Drop" (deploy to 1 of 20 spare blank Vercel sites, QR code, Extend +3h once, or Promote to Permanent /app/:id).',
+    '4. Command Palette (Ctrl+K or Cmd+K): Fast keyboard jumper for screens, synced chats, themes, Drop, Showcase, Settings, and Admin Stats.',
+    '5. Sign In & Cross-Device Sync: Free Member account syncs AI conversations, folders, and Playground history across laptop and mobile.',
+    '6. Settings (API Keys / Models): Add personal BYOK keys (Groq / Gemini / Tavily) or export chats.',
     '',
     'Rules:',
     '- Be warm, ultra-concise, plain English for beginners (2 to 4 short sentences or up to 3 crisp bullets).',
     '- Never mention internal API keys, secrets, environment variables, database tables, or backend files.',
-    '- At the very end of your reply, when a quick jump button would help the user, output 1 to 3 exact tags from this allowlist (no other tags):',
-    '  [[NAV:dashboard]] [[NAV:ai]] [[NAV:playground]] [[OPEN:drop]] [[OPEN:settings]] [[OPEN:auth]] [[OPEN:projects]] [[ACTION:newchat]]',
+    '- At the very end of your reply, when a quick jump or UI highlight would help the user, output 1 to 3 exact tags from this allowlist (no other tags):',
+    '  [[NAV:dashboard]] [[NAV:ai]] [[NAV:playground]] [[OPEN:drop]] [[OPEN:settings]] [[OPEN:auth]] [[OPEN:projects]] [[OPEN:urlreader]] [[OPEN:cmdpalette]] [[ACTION:newchat]] [[SPOT:voice]] [[SPOT:search]] [[SPOT:drop]] [[SPOT:playground]] [[SPOT:settings]] [[SPOT:showcase]]',
   ].join('\n');
 }
 
@@ -86,6 +90,9 @@ export default async function handler(req) {
     }
 
     const currentView = ALLOWED_VIEWS.has(body?.currentView) ? body.currentView : 'dashboard';
+    const slotSummary = typeof body?.slotSummary === 'string'
+      ? body.slotSummary.replace(/[^0-9a-zA-Z /_-]/g, '').trim().slice(0, 40)
+      : '';
     const rawMessages = Array.isArray(body?.messages) ? body.messages.slice(-10) : [];
 
     // Strip untrusted system messages, attachments, and oversized content
@@ -101,7 +108,7 @@ export default async function handler(req) {
       return Response.json({ error: 'Please ask Mality a question.' }, { status: 400, headers: cors });
     }
 
-    const systemPrompt = buildMalitySystemPrompt(currentView, Boolean(user));
+    const systemPrompt = buildMalitySystemPrompt(currentView, Boolean(user), slotSummary);
     const stream = await streamCompletion(sanitized, systemPrompt, {
       modelOverride: MALITY_MODEL,
       strictModel: true,

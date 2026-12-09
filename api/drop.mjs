@@ -5,7 +5,10 @@ import {
   getD1,
   isOriginAllowed,
   readEnv,
+  savePublishedAppToD1,
+  validatePublishableHtml,
   verifySupabaseUser,
+  verifyTurnstileToken,
 } from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
@@ -141,6 +144,7 @@ export async function ensureDropTables(db, envOverride) {
     } else {
       for (const s of stmts) await db.prepare(s).run();
     }
+    try { await db.prepare('ALTER TABLE drop_slots ADD COLUMN extended INTEGER NOT NULL DEFAULT 0').run(); } catch {}
     ensuredDropDbRef = db;
   }
 
@@ -301,7 +305,7 @@ export async function reapExpiredSlots(db, envOverride) {
     await db
       .prepare(
         `UPDATE drop_slots
-         SET status = 'free', app_title = NULL, html_code = NULL, claimed_by = NULL, claimed_at = NULL, expires_at = NULL
+         SET status = 'free', app_title = NULL, html_code = NULL, claimed_by = NULL, claimed_at = NULL, expires_at = NULL, extended = 0
          WHERE slot_id = ?`
       )
       .bind(row.slot_id)
@@ -349,23 +353,14 @@ function formatPublicSlot(slot, requestUrl, viewerKey) {
     expires_at: isActive ? slot.expires_at : null,
     remaining_ms: isActive ? Math.max(0, slot.expires_at - now) : 0,
     owned_by_me: Boolean(isActive && viewerKey && slot.claimed_by === viewerKey),
+    extended: Boolean(isActive && slot.extended),
     url: resolveSlotUrl(slot, requestUrl),
     deploy_count: Number(slot.deploy_count || 0),
   };
 }
 
 function validateGeneratedFrontendHtml(htmlCode) {
-  if (!/<(?:!doctype\s+html|html)\b/i.test(htmlCode)) {
-    return 'Frontend must be a valid HTML document starting with <!DOCTYPE html> or <html>.';
-  }
-  // Block external/protocol-relative/javascript form targets and auto-redirect meta tags on shared slots
-  if (
-    /<(?:form|button|input)\b[^>]*(?:form)?action\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)/i.test(htmlCode)
-    || /<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(htmlCode)
-  ) {
-    return 'External redirects and cross-origin form submissions are blocked for security.';
-  }
-  return null;
+  return validatePublishableHtml(htmlCode);
 }
 
 export default async function handler(request) {
@@ -437,6 +432,13 @@ export default async function handler(request) {
       return Response.json({ error: 'Invalid JSON body.' }, { status: 400, headers: cors });
     }
 
+    if (!isLocalSim) {
+      const ts = await verifyTurnstileToken(body?.turnstileToken, ip);
+      if (!ts.ok) {
+        return Response.json({ error: ts.error, turnstileRequired: true }, { status: 403, headers: cors });
+      }
+    }
+
     const htmlCode = typeof body?.html === 'string' ? body.html.trim() : '';
     if (!htmlCode || htmlCode.length < 20) {
       return Response.json({ error: 'Missing generated HTML frontend to deploy.' }, { status: 400, headers: cors });
@@ -504,7 +506,7 @@ export default async function handler(request) {
     await db
       .prepare(
         `UPDATE drop_slots
-         SET status = 'active', app_title = ?, html_code = ?, claimed_by = ?, claimed_at = ?, expires_at = ?, deploy_count = deploy_count + 1
+         SET status = 'active', app_title = ?, html_code = ?, claimed_by = ?, claimed_at = ?, expires_at = ?, extended = 0, deploy_count = deploy_count + 1
          WHERE slot_id = ? AND (status = 'free' OR claimed_by = ? OR ? = 1)`
       )
       .bind(
@@ -555,7 +557,7 @@ export default async function handler(request) {
     await db
       .prepare(
         `UPDATE drop_slots
-         SET status = 'free', app_title = NULL, html_code = NULL, claimed_by = NULL, claimed_at = NULL, expires_at = NULL
+         SET status = 'free', app_title = NULL, html_code = NULL, claimed_by = NULL, claimed_at = NULL, expires_at = NULL, extended = 0
          WHERE slot_id = ?`
       )
       .bind(slotId)
@@ -577,6 +579,94 @@ export default async function handler(request) {
     return Response.json(
       { ok: true, released: slotId, slots: (listRes?.results || []).map((s) => formatPublicSlot(s, request.url, callerKey)) },
       { headers: { ...cors, 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  // 3b. POST /api/drop/extend -> allow single +3h renewal when pool is not crowded
+  if (path === '/api/drop/extend' && request.method === 'POST') {
+    if (!isLocalSim && !user?.id) {
+      return Response.json({ error: 'Sign in required to extend a live site.' }, { status: 401, headers: cors });
+    }
+    let body = null;
+    try { body = JSON.parse(await request.text()); } catch {}
+    const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
+    if (!slotId) return Response.json({ error: 'Missing slotId.' }, { status: 400, headers: cors });
+
+    const existing = await db.prepare('SELECT * FROM drop_slots WHERE slot_id = ?').bind(slotId).first();
+    if (!existing || existing.status !== 'active') {
+      return Response.json({ error: 'Active slot not found.' }, { status: 404, headers: cors });
+    }
+    if (existing.claimed_by !== callerKey && !isLocalSim) {
+      return Response.json({ error: 'You can only extend your own live site.' }, { status: 403, headers: cors });
+    }
+    if (Number(existing.extended) === 1) {
+      return Response.json({ error: 'This site already used its single +3h renewal.' }, { status: 409, headers: cors });
+    }
+
+    const activeRow = await db.prepare("SELECT count(*) AS cnt FROM drop_slots WHERE status = 'active'").first();
+    if (Number(activeRow?.cnt || 0) >= 18) {
+      return Response.json({ error: 'Pool is busy (>= 18 active). Save to Permanent (/app/:id) instead.' }, { status: 409, headers: cors });
+    }
+
+    const baseExp = Math.max(Number(existing.expires_at) || Date.now(), Date.now());
+    const nextExp = baseExp + DROP_TTL_MS;
+    await db.prepare('UPDATE drop_slots SET expires_at = ?, extended = 1 WHERE slot_id = ?').bind(nextExp, slotId).run();
+
+    const listRes = await db.prepare('SELECT * FROM drop_slots ORDER BY slot_id ASC').all();
+    return Response.json(
+      { ok: true, extended: slotId, slots: (listRes?.results || []).map((s) => formatPublicSlot(s, request.url, callerKey)) },
+      { headers: { ...cors, 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  // 3c. POST /api/drop/promote -> snapshot expiring Drop HTML into permanent /app/:id hosting
+  if (path === '/api/drop/promote' && request.method === 'POST') {
+    if (!isLocalSim && !user?.id) {
+      return Response.json({ error: 'Sign in required to save a site permanently.' }, { status: 401, headers: cors });
+    }
+    let body = null;
+    try { body = JSON.parse(await request.text()); } catch {}
+    const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
+    if (!slotId) return Response.json({ error: 'Missing slotId.' }, { status: 400, headers: cors });
+
+    const existing = await db.prepare('SELECT * FROM drop_slots WHERE slot_id = ?').bind(slotId).first();
+    if (!existing || existing.status !== 'active') {
+      return Response.json({ error: 'Active slot not found.' }, { status: 404, headers: cors });
+    }
+    if (existing.claimed_by !== callerKey && !isLocalSim) {
+      return Response.json({ error: 'You can only promote your own active site.' }, { status: 403, headers: cors });
+    }
+
+    let htmlCode = typeof existing.html_code === 'string' && existing.html_code.trim() ? existing.html_code : '';
+    if (!htmlCode && existing.provider === 'vercel' && existing.public_url) {
+      try {
+        const res = await fetch(existing.public_url, { signal: AbortSignal.timeout(8000) });
+        if (res.ok) htmlCode = await res.text();
+      } catch {}
+    }
+    if (!htmlCode || htmlCode.length > MAX_DROP_HTML_BYTES || validatePublishableHtml(htmlCode)) {
+      return Response.json({ error: 'Could not read valid HTML snapshot from live slot.' }, { status: 502, headers: cors });
+    }
+
+    const saved = await savePublishedAppToD1(db, {
+      title: existing.app_title || existing.label,
+      htmlCode,
+      creatorId: user?.id || null,
+      showcase: Boolean(body?.showcase),
+      promptHint: String(existing.app_title || '').slice(0, 180),
+    });
+
+    const origin = url.origin;
+    return Response.json(
+      {
+        ok: true,
+        id: saved.id,
+        title: saved.title,
+        url: `${origin}/app/${saved.id}`,
+        adminUrl: `${origin}/app/${saved.id}/admin#key=${saved.adminKey}`,
+        adminKey: saved.adminKey,
+      },
+      { status: 201, headers: { ...cors, 'Cache-Control': 'no-store' } }
     );
   }
 
