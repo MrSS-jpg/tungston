@@ -243,7 +243,7 @@
           </button>
 
           <div class="popover-wrap" id="ai-more-wrap">
-            <button type="button" id="btn-ai-more" class="subbar-btn" onclick="togglePopover('ai-more-menu')" title="Chat Actions, Sync & Settings">
+            <button type="button" id="btn-ai-more" class="subbar-btn" onclick="toggleMenuPopover('ai-more-menu')" title="Chat Actions, Sync & Settings">
               <span>•••</span>
             </button>
             <div id="ai-more-menu" class="brutalist-popover" role="menu">
@@ -252,11 +252,11 @@
                 <span id="ai-sync-badge" class="sync-pill">LOCAL</span>
               </div>
               <div class="pop-divider"></div>
-              <button type="button" id="ai-share-btn" class="pop-item" onclick="closePopovers(); shareActiveConversation()"><span>Share Chat Snapshot</span><span>/SHARE</span></button>
+              <button type="button" id="ai-share-btn" class="pop-item" onclick="closeMenuPopovers(); shareActiveConversation()"><span>Share Chat Snapshot</span><span>/SHARE</span></button>
               <button type="button" id="btn-auto-speak" class="pop-item" onclick="toggleContinuousVoiceReplies()"><span>Auto-Speak Replies</span><span id="auto-speak-word">OFF</span></button>
-              <button type="button" id="btn-open-settings" class="pop-item" onclick="closePopovers(); openSettingsModal()"><span>API Keys &amp; Export</span><span id="byok-status-badge">SETTINGS</span></button>
-              <button type="button" class="pop-item" onclick="closePopovers(); openCmdPalette()"><span>Quick Palette</span><span>CTRL+K</span></button>
-              <button type="button" class="pop-item" onclick="closePopovers(); openAdminModal()"><span>Owner Telemetry</span><span>ADMIN</span></button>
+              <button type="button" id="btn-open-settings" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal()"><span>API Keys &amp; Export</span><span id="byok-status-badge">SETTINGS</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openCmdPalette()"><span>Quick Palette</span><span>CTRL+K</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openAdminModal()"><span>Owner Telemetry</span><span>ADMIN</span></button>
             </div>
           </div>
         </div>
@@ -365,15 +365,15 @@
               <div class="composer-bottom-row">
                 <div class="composer-tools">
                   <div class="popover-wrap" id="plus-tools-wrap">
-                    <button type="button" id="btn-plus-tools" class="tool-toggle" onclick="togglePopover('composer-plus-menu')" title="Attach Files, Read URL, Project Folder, or Image Diagram">
+                    <button type="button" id="btn-plus-tools" class="tool-toggle" onclick="toggleMenuPopover('composer-plus-menu')" title="Attach Files, Read URL, Project Folder, or Image Diagram">
                       <span class="font-black text-sm leading-none">+</span>
                       <span class="tool-toggle__label">TOOLS</span>
                     </button>
                     <div id="composer-plus-menu" class="brutalist-popover brutalist-popover--up" role="menu">
-                      <button type="button" id="btn-attach-file" class="pop-item" onclick="closePopovers(); document.getElementById('chat-file-input').click()"><span>Attach File / PDF / Image</span><span>+FILE</span></button>
-                      <button type="button" id="btn-url-reader" class="pop-item" onclick="closePopovers(); openUrlExtractModal()"><span>Read Public Webpage URL</span><span>URL</span></button>
-                      <button type="button" id="btn-project-context" class="pop-item" onclick="closePopovers(); openProjectsModal()"><span>Project Context Folder</span><span id="active-project-label">PROJECT</span></button>
-                      <button type="button" id="btn-image-mode" class="pop-item" onclick="closePopovers(); toggleImageComposerMode()"><span>Schematic Image Mode</span><span>/IMAGE</span></button>
+                      <button type="button" id="btn-attach-file" class="pop-item" onclick="closeMenuPopovers(); document.getElementById('chat-file-input').click()"><span>Attach File / PDF / Image</span><span>+FILE</span></button>
+                      <button type="button" id="btn-url-reader" class="pop-item" onclick="closeMenuPopovers(); openUrlExtractModal()"><span>Read Public Webpage URL</span><span>URL</span></button>
+                      <button type="button" id="btn-project-context" class="pop-item" onclick="closeMenuPopovers(); openProjectsModal()"><span>Project Context Folder</span><span id="active-project-label">PROJECT</span></button>
+                      <button type="button" id="btn-image-mode" class="pop-item" onclick="closeMenuPopovers(); toggleImageComposerMode()"><span>Schematic Image Mode</span><span>/IMAGE</span></button>
                     </div>
                   </div>
                   <button type="button" id="btn-web-search" class="tool-toggle active" onclick="cycleWebSearchMode()" title="Cycle Live Web Search (Auto / On / Off)">
@@ -439,16 +439,16 @@
             <span>SHARE</span>
           </button>
           <div class="popover-wrap" id="pg-more-wrap">
-            <button type="button" id="pg-tools-btn" class="subbar-btn" onclick="togglePopover('pg-tools-menu')" title="Export, .ZIP, Arena Compare & Fullscreen">
+            <button type="button" id="pg-tools-btn" class="subbar-btn" onclick="toggleMenuPopover('pg-tools-menu')" title="Export, .ZIP, Arena Compare & Fullscreen">
               <span>TOOLS ▾</span>
             </button>
             <div id="pg-tools-menu" class="brutalist-popover" role="menu">
-              <button type="button" id="copy-html-btn" class="pop-item" onclick="closePopovers(); copyPlaygroundHtml()"><span>Copy HTML Code</span><span>COPY</span></button>
-              <button type="button" class="pop-item" onclick="closePopovers(); exportPlaygroundHtml()"><span>Download Single .HTML</span><span>HTML</span></button>
-              <button type="button" id="zip-pg-btn" class="pop-item" onclick="closePopovers(); downloadPlaygroundZip()"><span>Download Project .ZIP</span><span>.ZIP</span></button>
+              <button type="button" id="copy-html-btn" class="pop-item" onclick="closeMenuPopovers(); copyPlaygroundHtml()"><span>Copy HTML Code</span><span>COPY</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportPlaygroundHtml()"><span>Download Single .HTML</span><span>HTML</span></button>
+              <button type="button" id="zip-pg-btn" class="pop-item" onclick="closeMenuPopovers(); downloadPlaygroundZip()"><span>Download Project .ZIP</span><span>.ZIP</span></button>
               <div class="pop-divider"></div>
-              <button type="button" id="compare-pg-btn" class="pop-item" onclick="closePopovers(); openArenaCompare()"><span>Compare 2 Models (Arena)</span><span>VS</span></button>
-              <button type="button" id="focus-mode-btn" class="pop-item" onclick="closePopovers(); toggleFocusMode()"><span>Fullscreen Preview Focus</span><span>FOCUS</span></button>
+              <button type="button" id="compare-pg-btn" class="pop-item" onclick="closeMenuPopovers(); openArenaCompare()"><span>Compare 2 Models (Arena)</span><span>VS</span></button>
+              <button type="button" id="focus-mode-btn" class="pop-item" onclick="closeMenuPopovers(); toggleFocusMode()"><span>Fullscreen Preview Focus</span><span>FOCUS</span></button>
             </div>
           </div>
         </div>

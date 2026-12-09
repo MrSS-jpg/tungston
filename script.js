@@ -43,23 +43,23 @@ setInterval(tickClock, 1000);
 const ALLOWED_TONES = ['gold', 'cobalt', 'vermilion', 'phosphor', 'violet', 'mono'];
 let lastPublishedApp = null;
 
-function closePopovers(exceptId = null) {
+function closeMenuPopovers(exceptId = null) {
   document.querySelectorAll('.brutalist-popover.open').forEach((menu) => {
     if (!exceptId || menu.id !== exceptId) menu.classList.remove('open');
   });
 }
 
-function togglePopover(id) {
+function toggleMenuPopover(id) {
   const menu = document.getElementById(id);
   if (!menu) return;
   const wasOpen = menu.classList.contains('open');
-  closePopovers(wasOpen ? null : id);
+  closeMenuPopovers(wasOpen ? null : id);
   menu.classList.toggle('open', !wasOpen);
   playMechanicalClick(wasOpen ? 540 : 720);
 }
 
 function toggleToneMenu() {
-  togglePopover('tone-popover');
+  toggleMenuPopover('tone-popover');
 }
 
 function updateToneUI() {
@@ -4595,7 +4595,7 @@ function resetTurnstile(slotName) {
 
 syncMalityLocation();
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('.popover-wrap')) closePopovers();
+  if (!e.target.closest('.popover-wrap')) closeMenuPopovers();
 });
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -4606,7 +4606,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const openPops = document.querySelectorAll('.brutalist-popover.open');
     if (openPops.length) {
-      closePopovers();
+      closeMenuPopovers();
       return;
     }
     const openModals = document.querySelectorAll('.brutalist-modal-overlay.open');
