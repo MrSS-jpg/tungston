@@ -40,6 +40,48 @@ function tickClock() {
 tickClock();
 setInterval(tickClock, 1000);
 
+const ALLOWED_TONES = ['gold', 'cobalt', 'vermilion', 'phosphor', 'violet', 'mono'];
+let lastPublishedApp = null;
+
+function closePopovers(exceptId = null) {
+  document.querySelectorAll('.brutalist-popover.open').forEach((menu) => {
+    if (!exceptId || menu.id !== exceptId) menu.classList.remove('open');
+  });
+}
+
+function togglePopover(id) {
+  const menu = document.getElementById(id);
+  if (!menu) return;
+  const wasOpen = menu.classList.contains('open');
+  closePopovers(wasOpen ? null : id);
+  menu.classList.toggle('open', !wasOpen);
+  playMechanicalClick(wasOpen ? 540 : 720);
+}
+
+function toggleToneMenu() {
+  togglePopover('tone-popover');
+}
+
+function updateToneUI() {
+  const isDark = document.documentElement.classList.contains('dark');
+  const modeWord = document.getElementById('theme-mode-word');
+  if (modeWord) modeWord.textContent = isDark ? 'DARK' : 'LIGHT';
+  const activeTone = document.documentElement.dataset.tone || 'gold';
+  document.querySelectorAll('.tone-swatch[data-tone-opt]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.toneOpt === activeTone);
+  });
+}
+
+function setColorTone(tone) {
+  const clean = ALLOWED_TONES.includes(tone) ? tone : 'gold';
+  playMechanicalClick(760);
+  document.documentElement.dataset.tone = clean;
+  try {
+    localStorage.setItem('tungston:tone', clean);
+  } catch (_) {}
+  updateToneUI();
+}
+
 function toggleTheme() {
   playMechanicalClick(740);
   const isDark = document.documentElement.classList.toggle('dark');
@@ -50,12 +92,7 @@ function toggleTheme() {
 }
 
 function updateThemeIcon() {
-  const icon = document.getElementById('theme-toggle-icon');
-  if (!icon) return;
-  const isDark = document.documentElement.classList.contains('dark');
-  icon.innerHTML = isDark
-    ? '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>'
-    : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+  updateToneUI();
 }
 
 // ============================================================
@@ -699,7 +736,9 @@ try {
     'openai/gpt-oss-120b',
     'gemini-3-flash-preview',
     'gemini-flash-lite-latest',
-    'gemini-flash-latest'
+    'gemini-flash-latest',
+    'openrouter/free',
+    '@cf/zai-org/glm-4.7-flash'
   ];
   if (savedModel && allowedModels.includes(savedModel)) {
     currentChatModel = savedModel;
@@ -2770,9 +2809,20 @@ function openPublishModal(data) {
   const admOpen = document.getElementById('publish-admin-open');
   const qrWrap = document.getElementById('publish-qr-wrap');
   const qrBox = document.getElementById('publish-qr-svg');
+  const showcaseBtn = document.getElementById('publish-showcase-btn');
 
   const publicUrl = data?.url || '';
   const adminUrl = data?.adminUrl || (publicUrl ? `${publicUrl}/admin` : '');
+  const id = data?.id || '';
+  const adminKey = data?.adminKey || (id ? localStorage.getItem(`tungston:app_admin:${id}`) : '') || '';
+  lastPublishedApp = id ? { id, adminKey, showcase: Boolean(data?.showcase) } : null;
+
+  if (showcaseBtn) {
+    const isListed = Boolean(lastPublishedApp?.showcase);
+    showcaseBtn.disabled = !lastPublishedApp?.id || !lastPublishedApp?.adminKey;
+    showcaseBtn.textContent = isListed ? 'LISTED IN HOME GALLERY ✓' : 'FEATURE ON HOME GALLERY';
+    showcaseBtn.classList.toggle('subbar-btn--accent', isListed);
+  }
 
   if (pubInp) pubInp.value = publicUrl;
   if (pubOpen && publicUrl) pubOpen.href = publicUrl;
@@ -2784,6 +2834,45 @@ function openPublishModal(data) {
     qrWrap.classList.toggle('hidden', !svg);
   }
   modal?.classList.add('open');
+}
+
+async function togglePublishedShowcase() {
+  const btn = document.getElementById('publish-showcase-btn');
+  if (!lastPublishedApp?.id || !lastPublishedApp?.adminKey) {
+    return showToast('Publish or open your app first.');
+  }
+  const nextState = !lastPublishedApp.showcase;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = nextState ? 'ADDING...' : 'REMOVING...';
+  }
+  try {
+    const res = await fetch('/api/showcase', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: lastPublishedApp.id,
+        adminKey: lastPublishedApp.adminKey,
+        showcase: nextState,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update Home Gallery.');
+    lastPublishedApp.showcase = Boolean(data.showcase);
+    if (btn) {
+      btn.textContent = lastPublishedApp.showcase ? 'LISTED IN HOME GALLERY ✓' : 'FEATURE ON HOME GALLERY';
+      btn.classList.toggle('subbar-btn--accent', lastPublishedApp.showcase);
+    }
+    if (typeof loadShowcaseApps === 'function') loadShowcaseApps(false);
+    showToast(lastPublishedApp.showcase ? 'Added to Home Gallery!' : 'Removed from Home Gallery.');
+  } catch (err) {
+    if (btn) {
+      btn.textContent = lastPublishedApp.showcase ? 'LISTED IN HOME GALLERY ✓' : 'FEATURE ON HOME GALLERY';
+    }
+    showToast(err?.message || 'Could not update gallery');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function closePublishModal() {
@@ -2820,14 +2909,13 @@ async function sharePlaygroundHtml() {
     const promptInput = document.getElementById('prompt-input');
     const promptVal = promptInput && promptInput.value ? promptInput.value.trim() : '';
     const title = promptVal.slice(0, 60) || 'Tungston App';
-    const showcase = Boolean(document.getElementById('pg-showcase-optin')?.checked);
     const headers = { 'Content-Type': 'application/json' };
     if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
 
     const res = await fetch('/api/publish', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ html, title, showcase, promptHint: promptVal.slice(0, 180) }),
+      body: JSON.stringify({ html, title, showcase: false, promptHint: promptVal.slice(0, 180) }),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -3196,11 +3284,10 @@ async function extendDropSlot(slotId) {
 
 async function promoteDropSlot(slotId) {
   try {
-    const showcase = Boolean(document.getElementById('pg-showcase-optin')?.checked);
     const res = await fetch('/api/drop/promote', {
       method: 'POST',
       headers: buildDropAuthHeaders(true),
-      body: JSON.stringify({ slotId, showcase }),
+      body: JSON.stringify({ slotId, showcase: false }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.url) throw new Error(data.error || 'Could not save permanently.');
@@ -3453,7 +3540,14 @@ function executeMalityAction(token) {
   if (token === 'SPOT:search') return spotlightElement('ai', '#btn-web-search', 'Toggle Live Web Search here');
   if (token === 'SPOT:drop') return spotlightElement('playground', '#drop-site-btn', 'Deploy your app to 1 of 20 spare Vercel sites here');
   if (token === 'SPOT:playground') return spotlightElement('playground', '#prompt-input', 'Describe or speak your frontend app here');
-  if (token === 'SPOT:settings') return spotlightElement('ai', '#btn-open-settings', 'Configure personal BYOK keys & exports here');
+  if (token === 'SPOT:settings') {
+    if (currentView !== 'ai') switchView('ai', true);
+    setTimeout(() => {
+      const menu = document.getElementById('ai-more-menu');
+      if (menu && !menu.classList.contains('open')) menu.classList.add('open');
+    }, 80);
+    return spotlightElement('ai', '#btn-open-settings', 'Configure personal BYOK keys & exports here');
+  }
   if (token === 'SPOT:showcase') return spotlightElement('dashboard', '#home-showcase-section', 'Explore & Remix community builds here');
 }
 
@@ -3918,10 +4012,9 @@ let continuousVoiceReplies = false;
 function toggleContinuousVoiceReplies() {
   continuousVoiceReplies = !continuousVoiceReplies;
   const btn = document.getElementById('btn-auto-speak');
-  if (btn) {
-    btn.classList.toggle('active', continuousVoiceReplies);
-    btn.textContent = continuousVoiceReplies ? 'AUTO-SPEAK: ON' : 'AUTO-SPEAK: OFF';
-  }
+  const word = document.getElementById('auto-speak-word');
+  if (btn) btn.classList.toggle('active', continuousVoiceReplies);
+  if (word) word.textContent = continuousVoiceReplies ? 'ON' : 'OFF';
   if (!continuousVoiceReplies && 'speechSynthesis' in window) window.speechSynthesis.cancel();
 }
 
@@ -4404,6 +4497,7 @@ function renderCmdPaletteResults(query) {
     { label: 'Open 2-Model Playground Arena', tag: 'COMPARE', run: () => { switchView('playground', true); openArenaCompare(); } },
     { label: 'Read Public URL into Chat', tag: 'EXTRACT', run: () => { switchView('ai', true); openUrlExtractModal(); } },
     { label: 'Toggle Light / Dark Theme', tag: 'THEME', run: () => toggleTheme() },
+    { label: 'Switch Brutalist Color Tone (Gold/Cobalt/Vermilion/...)', tag: 'TONE', run: () => toggleToneMenu() },
     { label: 'Open Settings & BYOK Keys', tag: 'CONFIG', run: () => openSettingsModal('keys') },
     { label: 'Open Sign In / Account Sync', tag: 'AUTH', run: () => openAuthModal() },
     { label: 'Owner Telemetry Dashboard (Protected)', tag: 'ADMIN', run: () => openAdminModal() },
@@ -4500,6 +4594,9 @@ function resetTurnstile(slotName) {
 }
 
 syncMalityLocation();
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.popover-wrap')) closePopovers();
+});
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
@@ -4507,6 +4604,11 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
+    const openPops = document.querySelectorAll('.brutalist-popover.open');
+    if (openPops.length) {
+      closePopovers();
+      return;
+    }
     const openModals = document.querySelectorAll('.brutalist-modal-overlay.open');
     if (openModals.length) {
       openModals.forEach((m) => m.classList.remove('open'));

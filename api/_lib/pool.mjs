@@ -23,6 +23,11 @@ export function getD1(envOverride) {
   return src && src.DB && typeof src.DB.prepare === 'function' ? src.DB : null;
 }
 
+export function getCloudflareAi(envOverride) {
+  const src = envOverride || runtimeEnv;
+  return src && src.AI && typeof src.AI.run === 'function' ? src.AI : null;
+}
+
 export function getSupabaseConfig(envOverride) {
   const url = (readEnv('SUPABASE_URL', envOverride) || readEnv('NEXT_PUBLIC_SUPABASE_URL', envOverride)).trim();
   const anonKey = (readEnv('SUPABASE_ANON_KEY', envOverride) || readEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', envOverride)).trim();
@@ -219,9 +224,11 @@ export function sanitizeByokProvider(raw) {
 const groqCooldowns = new Map();
 const tavilyCooldowns = new Map();
 const geminiCooldowns = new Map();
+const openrouterCooldowns = new Map();
 let groqIdx = 0;
 let tavilyIdx = 0;
 let geminiIdx = 0;
+let openrouterIdx = 0;
 
 // In-memory sliding-window burst + quota store
 const rateStore = new Map();
@@ -475,6 +482,15 @@ export function getGeminiKeys() {
   );
 }
 
+export function getOpenRouterKeys() {
+  return parseKeys(
+    readEnv('OPENROUTER_API_KEYS'),
+    'OPENROUTER_API_KEY',
+    readEnv('OPENROUTER_API_KEY'),
+    'sk-or-'
+  );
+}
+
 function getOrderedKeys(keys, cooldownMap, poolType) {
   if (!keys.length) return [];
   const now = Date.now();
@@ -482,7 +498,13 @@ function getOrderedKeys(keys, cooldownMap, poolType) {
     if (now > exp) cooldownMap.delete(k);
   }
 
-  const idx = poolType === 'groq' ? groqIdx++ : poolType === 'gemini' ? geminiIdx++ : tavilyIdx++;
+  const idx = poolType === 'groq'
+    ? groqIdx++
+    : poolType === 'gemini'
+      ? geminiIdx++
+      : poolType === 'openrouter'
+        ? openrouterIdx++
+        : tavilyIdx++;
   const start = idx % keys.length;
   const ordered = [];
   for (let i = 0; i < keys.length; i++) ordered.push(keys[(start + i) % keys.length]);
@@ -498,6 +520,8 @@ export const ACTIVE_GEMINI_MODELS = [
   'gemini-flash-lite-latest',
   'gemini-flash-latest',
 ];
+export const ACTIVE_CLOUDFLARE_MODELS = ['@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.2-3b-instruct'];
+export const ACTIVE_OPENROUTER_MODELS = ['openrouter/free'];
 
 const MODEL_ALIASES = {
   'qwen-2.5-72b': 'qwen/qwen3.8-27b',
@@ -523,6 +547,17 @@ export function isGeminiModel(requested) {
   if (!requested) return false;
   const trimmed = requested.trim().toLowerCase();
   return trimmed.startsWith('gemini');
+}
+
+export function isCloudflareAiModel(requested) {
+  if (!requested) return false;
+  return requested.trim().startsWith('@cf/');
+}
+
+export function isOpenRouterModel(requested) {
+  if (!requested) return false;
+  const trimmed = requested.trim().toLowerCase();
+  return trimmed === 'openrouter/free';
 }
 
 export function resolveGroqModel(requested, fallback = 'qwen/qwen3.8-27b') {
@@ -870,17 +905,117 @@ async function streamGeminiCompletion(messages, system, options = {}) {
   });
 }
 
+async function streamCloudflareAiCompletion(messages, system, options = {}) {
+  const ai = getCloudflareAi();
+  const cfToken = readEnv('CLOUDFLARE_AI_TOKEN').trim();
+  const cfAccId = readEnv('CLOUDFLARE_ACCOUNT_ID').trim();
+  if (!ai && (!cfToken || !cfAccId)) {
+    throw new Error('Cloudflare Workers AI requires the AI binding or CLOUDFLARE_AI_TOKEN.');
+  }
+
+  const wire = system ? [{ role: 'system', content: system }, ...messages] : messages;
+  const payloadMessages = toOpenAIMessages(wire, false);
+  const requested = (options.modelOverride || '').trim();
+  const models = ACTIVE_CLOUDFLARE_MODELS.includes(requested)
+    ? [requested, ...ACTIVE_CLOUDFLARE_MODELS.filter((m) => m !== requested)]
+    : ACTIVE_CLOUDFLARE_MODELS;
+
+  let rawStream = null;
+  let lastErr = '';
+
+  for (const model of models) {
+    try {
+      const payload = {
+        messages: payloadMessages,
+        stream: true,
+        max_tokens: options.max_tokens ?? 2048,
+        temperature: options.temperature ?? 0.6,
+      };
+      if (ai) {
+        const res = await ai.run(model, payload);
+        if (res && typeof res.getReader === 'function') {
+          rawStream = res;
+          break;
+        }
+        if (res && typeof res === 'object') {
+          const text = res.response || res.choices?.[0]?.message?.content || '';
+          if (text) {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode(text));
+                controller.close();
+              },
+            });
+          }
+        }
+      } else {
+        const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${cfAccId}/ai/run/${model}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${cfToken}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok && res.body) {
+          rawStream = res.body;
+          break;
+        }
+        lastErr = `CF AI HTTP ${res.status}`;
+      }
+    } catch (err) {
+      lastErr = err?.message || 'CF AI run failed';
+    }
+  }
+
+  if (!rawStream) {
+    throw new Error(lastErr || 'Cloudflare Workers AI temporarily unavailable.');
+  }
+
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    async start(controller) {
+      const reader = rawStream.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:') || line === 'data: [DONE]' || line === 'data:[DONE]') continue;
+            try {
+              const data = JSON.parse(line.slice(5).trim());
+              const delta = data?.response ?? data?.result?.response ?? data?.choices?.[0]?.delta?.content;
+              if (delta) controller.enqueue(encoder.encode(delta));
+            } catch {}
+          }
+        }
+      } catch {
+        controller.enqueue(encoder.encode('\n\n[stream error: connection interrupted]'));
+      } finally {
+        controller.close();
+      }
+    },
+  });
+}
+
 export async function streamCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
   const byokProvider = (options.byokProvider || 'groq').toLowerCase();
   const hasImages = messages.some((m) => (m.attachments || []).some((a) => a?.dataUrl && a?.mimeType?.startsWith('image/')));
 
+  if (!byokKey && isCloudflareAiModel(options.modelOverride)) {
+    return streamCloudflareAiCompletion(messages, system, options);
+  }
   if ((byokKey && byokProvider === 'gemini') || (!byokKey && isGeminiModel(options.modelOverride))) {
     return streamGeminiCompletion(messages, system, options);
   }
 
   let baseUrl = 'https://api.groq.com/openai/v1/chat/completions';
   let candidateKeys = getOrderedKeys(getGroqKeys(), groqCooldowns, 'groq');
+  let activeCooldowns = groqCooldowns;
   let candidateModels = [];
   const extraHeaders = {};
 
@@ -890,15 +1025,25 @@ export async function streamCompletion(messages, system, options = {}) {
       baseUrl = 'https://openrouter.ai/api/v1/chat/completions';
       candidateModels = hasImages
         ? ['openai/gpt-4o-mini', 'google/gemini-2.0-flash-001', 'meta-llama/llama-3.2-11b-vision-instruct:free']
-        : ['openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct:free', 'meta-llama/llama-3.1-8b-instruct:free'];
-      extraHeaders['HTTP-Referer'] = 'https://tungston-hazel.vercel.app';
+        : ['openrouter/free', 'openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct:free'];
+      extraHeaders['HTTP-Referer'] = 'https://tungston.pages.dev';
       extraHeaders['X-Title'] = 'Tungston AI';
     } else if (byokProvider === 'cerebras') {
       baseUrl = 'https://api.cerebras.ai/v1/chat/completions';
-      candidateModels = ['llama-3.3-70b', 'llama3.1-8b'];
+      candidateModels = ['gpt-oss-120b', 'qwen-3.8-27b'];
     } else {
       const m = resolveGroqModel(options.modelOverride, 'qwen/qwen3.8-27b');
       candidateModels = options.strictModel ? [m] : [m, ...ACTIVE_GROQ_MODELS.filter((x) => x !== m)];
+    }
+  } else if (isOpenRouterModel(options.modelOverride)) {
+    baseUrl = 'https://openrouter.ai/api/v1/chat/completions';
+    candidateKeys = getOrderedKeys(getOpenRouterKeys(), openrouterCooldowns, 'openrouter');
+    activeCooldowns = openrouterCooldowns;
+    candidateModels = ACTIVE_OPENROUTER_MODELS;
+    extraHeaders['HTTP-Referer'] = 'https://tungston.pages.dev';
+    extraHeaders['X-Title'] = 'Tungston AI';
+    if (!candidateKeys.length) {
+      throw new Error('OpenRouter API keys are not configured.');
     }
   } else {
     const defaultM = options.userTier === 'authenticated' ? 'qwen/qwen3.8-27b' : 'openai/gpt-oss-20b';
@@ -910,7 +1055,7 @@ export async function streamCompletion(messages, system, options = {}) {
     throw new Error('Groq API keys are not configured.');
   }
 
-  const supportsVision = Boolean(byokKey && byokProvider === 'openrouter');
+  const supportsVision = Boolean((byokKey && byokProvider === 'openrouter') || (!byokKey && isOpenRouterModel(options.modelOverride)));
   const wire = system ? [{ role: 'system', content: system }, ...messages] : messages;
   const payloadMessages = toOpenAIMessages(wire, supportsVision);
 
@@ -945,11 +1090,11 @@ export async function streamCompletion(messages, system, options = {}) {
         await res.text().catch(() => '');
         lastErr = `Upstream model status ${res.status}`;
         if (res.status === 429) {
-          groqCooldowns.set(keyToTry, Date.now() + 60_000);
+          activeCooldowns.set(keyToTry, Date.now() + 60_000);
           continue;
         }
-        if (res.status === 401) {
-          groqCooldowns.set(keyToTry, Date.now() + 3_600_000);
+        if (res.status === 401 || res.status === 402 || res.status === 403) {
+          activeCooldowns.set(keyToTry, Date.now() + 3_600_000);
           continue;
         }
         if (res.status === 404 || res.status === 400) break;
@@ -976,12 +1121,13 @@ export async function streamCompletion(messages, system, options = {}) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
+          const lines = buffer.split(/\r?\n/);
           buffer = lines.pop() ?? '';
-          for (const line of lines) {
-            if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line.startsWith('data:') || line === 'data: [DONE]' || line === 'data:[DONE]') continue;
             try {
-              const data = JSON.parse(line.slice(6));
+              const data = JSON.parse(line.slice(5).trim());
               const delta = data?.choices?.[0]?.delta?.content;
               if (delta) controller.enqueue(encoder.encode(delta));
             } catch {}

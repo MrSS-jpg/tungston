@@ -999,13 +999,32 @@ export default async function handler(request) {
   const cors = getCorsHeaders(request);
 
   // 0. GET /api/showcase -> list recent opt-in Remix apps or fetch single showcase app HTML
+  //    POST /api/showcase -> allow creator with valid adminKey to toggle public Showcase listing
   if (path === '/api/showcase') {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     if (!isOriginAllowed(request)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
-    if (request.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
     const db = getD1();
     if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 503, headers: cors });
     await ensurePublishedAppsTable(db);
+
+    if (request.method === 'POST') {
+      let body = null;
+      try { body = JSON.parse(await request.text()); } catch {}
+      const appId = typeof body?.id === 'string' ? body.id.trim() : '';
+      const adminKey = typeof body?.adminKey === 'string' ? body.adminKey.trim() : '';
+      if (!SLUG_RE.test(appId) || !adminKey) {
+        return Response.json({ error: 'Missing valid app ID or admin key.' }, { status: 400, headers: cors });
+      }
+      const meta = await db.prepare('SELECT admin_key FROM published_app_meta WHERE app_id = ?').bind(appId).first();
+      if (!meta || !timingSafeStringEqual(adminKey, meta.admin_key)) {
+        return Response.json({ error: 'Invalid creator admin key.' }, { status: 403, headers: cors });
+      }
+      const nextVal = body?.showcase === false ? 0 : 1;
+      await db.prepare('UPDATE published_apps SET is_showcase = ? WHERE id = ?').bind(nextVal, appId).run();
+      return Response.json({ ok: true, id: appId, showcase: Boolean(nextVal) }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+    }
+
+    if (request.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
 
     const remId = (url.searchParams.get('id') || '').trim();
     if (remId) {
