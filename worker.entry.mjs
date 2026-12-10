@@ -58,7 +58,9 @@ export default {
     if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request), true);
     if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request), true);
     if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request), true);
-    if (path.startsWith('/api/drop')) return withSecurityHeaders(await dropHandler(request), true);
+    if (path.startsWith('/api/drop') || /^\/live\/[^/]+$/i.test(path)) {
+      return withSecurityHeaders(await dropHandler(request), true);
+    }
     if (path === '/api/transcribe') return withSecurityHeaders(await transcribeHandler(request), true);
     if (path === '/api/mality') return withSecurityHeaders(await malityHandler(request), true);
     if (path === '/api/sync') return withSecurityHeaders(await syncHandler(request), true);

@@ -135,9 +135,9 @@
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
             <span>Upload PDF / Doc</span>
           </button>
-          <button type="button" id="home-pool-pill" class="quick-pill quick-pill--pool" onclick="switchView('playground', true); openDropModal();" title="View 20 free 3-hour Vercel Drop slots">
+          <button type="button" id="home-pool-pill" class="quick-pill quick-pill--pool" onclick="switchView('playground', true); openDropModal();" title="View 20 free 3-hour Cloudflare Live Drop slots">
             <span class="station__dot"></span>
-            <span id="home-pool-pill-text">20 VERCEL SITES FREE</span>
+            <span id="home-pool-pill-text">20 LIVE SITES FREE</span>
           </button>
         </div>
       </section>
@@ -442,7 +442,7 @@
         </div>
 
         <div class="pg-bar-group">
-          <button id="drop-site-btn" type="button" onclick="openDropModal()" class="subbar-btn subbar-btn--accent" title="Deploy frontend to 1 of 20 blank 3-hour Vercel sites">
+          <button id="drop-site-btn" type="button" onclick="openDropModal()" class="subbar-btn subbar-btn--accent" title="Deploy frontend to 1 of 20 instant 3-hour live Cloudflare slots">
             <span>DROP LIVE (3H)</span>
           </button>
           <button id="share-app-btn" type="button" onclick="sharePlaygroundHtml()" class="subbar-btn" title="Publish Permanent Link (/app/:id)">
@@ -861,23 +861,23 @@
       </div>
       <div class="modal-content space-y-4">
         <div class="form-info text-[11px] leading-relaxed">
-          Deploy any Gemini-generated frontend onto a blank standalone site with a strict <strong>3-hour TTL</strong>. Once 3 hours pass, the deployment automatically wipes itself back to blank and returns the slot to the pool.
+          Deploy any AI-generated frontend onto a blank Cloudflare Edge slot with a strict <strong>3-hour TTL</strong>. Once 3 hours pass, the site wipes itself back to blank automatically (or promote it anytime to a permanent <code class="inline-code">/app/:id</code> link).
         </div>
 
         <div id="drop-auth-notice" class="notice-banner notice-banner--warn hidden">
-          <span>[!] Quick free Member sign-in needed to launch a live 3h Vercel site.</span>
+          <span>[!] Quick free Member sign-in needed to launch a live 3h Cloudflare site.</span>
           <button type="button" onclick="openAuthModal()" class="notice-banner__btn">SIGN IN / FREE ACCOUNT</button>
         </div>
 
         <div class="field-group space-y-2">
-          <label for="drop-prompt-input" class="field-label">GEMINI FRONTEND PROMPT (OR DEPLOY ACTIVE PLAYGROUND CANVAS)</label>
+          <label for="drop-prompt-input" class="field-label">AI FRONTEND PROMPT (OR DEPLOY ACTIVE PLAYGROUND CANVAS)</label>
           <div class="flex flex-col sm:flex-row gap-2">
             <input id="drop-prompt-input" type="text" class="field-input flex-1 text-xs" placeholder="e.g. Build a brutalist SaaS pricing calculator with dark/light switch" maxlength="1000" />
             <button type="button" id="drop-mic-btn" class="subbar-btn tool-mic" onclick="toggleVoicePrompt('drop-prompt-input', 'drop-mic-btn')" title="Speak your prompt (Groq Whisper)" aria-label="Voice input for Drop prompt">
               <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
               <span>VOICE</span>
             </button>
-            <button id="drop-build-btn" type="button" onclick="buildWithGeminiAndDrop()" class="btn-primary-inline">GEMINI BUILD &amp; DROP</button>
+            <button id="drop-build-btn" type="button" onclick="buildWithGeminiAndDrop()" class="btn-primary-inline">BUILD &amp; DROP</button>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
             <button id="drop-current-btn" type="button" onclick="dropCurrentPlaygroundApp()" class="subbar-btn subbar-btn--accent text-[11px]">DROP ACTIVE CANVAS (3H)</button>

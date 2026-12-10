@@ -1694,7 +1694,7 @@ async function __HANDLER__(req) {
     }
 
     // Never allow client messages to forge 'system' role instructions or arbitrary attachment payloads
-    const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]{1,450000}$/;
+    const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]{1,750000}$/;
     const sanitizedMessages = messages.slice(-MAX_HISTORY_MESSAGES).map((m) => {
       const cleanAtts = Array.isArray(m?.attachments)
         ? m.attachments
@@ -4114,7 +4114,13 @@ let ensuredDropDbRef = null;
 
 function buildBlankSlotHtml(slot, hostUrl = '') {
   const label = String(slot?.label || slot?.slot_id || 'SLOT-01').toUpperCase();
-  const portNote = slot?.port ? `LOCAL PORT :${slot.port}` : 'EPHEMERAL VERCEL SLOT';
+  const isVercel = slot?.provider === 'vercel';
+  const portNote = slot?.port
+    ? `LOCAL PORT :${slot.port}`
+    : isVercel
+      ? 'EPHEMERAL VERCEL SLOT'
+      : 'CLOUDFLARE EDGE 3H SLOT';
+  const headingSuffix = isVercel ? 'EMPTY VERCEL SLOT' : 'EMPTY LIVE SLOT';
   const targetHref = hostUrl || 'https://tungston.pages.dev/playground';
   return `<!DOCTYPE html>
 <html lang="en">
@@ -4170,7 +4176,7 @@ function buildBlankSlotHtml(slot, hostUrl = '') {
 <body>
   <div class="box">
     <span class="tag">STATUS: BLANK &amp; READY</span>
-    <h1>${label} // EMPTY VERCEL SLOT</h1>
+    <h1>${label} // ${headingSuffix}</h1>
     <p>This temporary standalone website slot is currently empty. When a frontend is deployed here from Tungston, it stays live for <strong>3 hours</strong> before automatically deleting itself back to this blank state.</p>
     <div class="meta">
       <span>${portNote}</span>
@@ -4182,6 +4188,30 @@ function buildBlankSlotHtml(slot, hostUrl = '') {
 </html>`;
 }
 
+function renderLiveSlotHtml(htmlCode) {
+  const safeJson = JSON.stringify(String(htmlCode || '')).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tungston Live Drop</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, iframe { width: 100%; height: 100%; border: none; display: block; overflow: hidden; background: #fff; }
+  </style>
+</head>
+<body>
+  <iframe id="liveFrame" sandbox="allow-scripts allow-forms allow-downloads allow-popups"></iframe>
+  <script id="liveSlotData" type="application/json">${safeJson}</script>
+  <script>
+    try {
+      document.getElementById('liveFrame').srcdoc = JSON.parse(document.getElementById('liveSlotData').textContent || '""');
+    } catch (_) {}
+  </script>
+</body>
+</html>`;
+}
 function parseConfiguredVercelSlots(rawJson) {
   if (!rawJson) return [];
   try {
@@ -4203,48 +4233,60 @@ function parseConfiguredVercelSlots(rawJson) {
 }
 
 async function ensureDropTables(db, envOverride) {
-  if (!db) return;
-  if (ensuredDropDbRef !== db) {
-    const stmts = [
-      `CREATE TABLE IF NOT EXISTS drop_slots (
-        slot_id TEXT PRIMARY KEY,
-        label TEXT NOT NULL,
-        provider TEXT NOT NULL DEFAULT 'local-sim',
-        vercel_project_id TEXT,
-        port INTEGER,
-        public_url TEXT,
-        status TEXT NOT NULL DEFAULT 'free',
-        app_title TEXT,
-        html_code TEXT,
-        claimed_by TEXT,
-        claimed_at INTEGER,
-        expires_at INTEGER,
-        deploy_count INTEGER NOT NULL DEFAULT 0
-      );`,
-      'CREATE INDEX IF NOT EXISTS idx_drop_slots_status_exp ON drop_slots (status, expires_at);',
-      `CREATE TABLE IF NOT EXISTS service_oauth (
-        provider TEXT PRIMARY KEY,
-        access_token TEXT NOT NULL,
-        refresh_token TEXT,
-        expires_at INTEGER,
-        updated_at INTEGER NOT NULL
-      );`,
-    ];
-    if (typeof db.batch === 'function') {
-      await db.batch(stmts.map((s) => db.prepare(s)));
-    } else {
-      for (const s of stmts) await db.prepare(s).run();
-    }
-    try { await db.prepare('ALTER TABLE drop_slots ADD COLUMN extended INTEGER NOT NULL DEFAULT 0').run(); } catch {}
+  if (!db || ensuredDropDbRef === db) return;
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS drop_slots (
+      slot_id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'cloudflare',
+      vercel_project_id TEXT,
+      port INTEGER,
+      public_url TEXT,
+      status TEXT NOT NULL DEFAULT 'free',
+      app_title TEXT,
+      html_code TEXT,
+      claimed_by TEXT,
+      claimed_at INTEGER,
+      expires_at INTEGER,
+      deploy_count INTEGER NOT NULL DEFAULT 0
+    );`,
+    'CREATE INDEX IF NOT EXISTS idx_drop_slots_status_exp ON drop_slots (status, expires_at);',
+    `CREATE TABLE IF NOT EXISTS service_oauth (
+      provider TEXT PRIMARY KEY,
+      access_token TEXT NOT NULL,
+      refresh_token TEXT,
+      expires_at INTEGER,
+      updated_at INTEGER NOT NULL
+    );`,
+  ];
+  if (typeof db.batch === 'function') {
+    await db.batch(stmts.map((s) => db.prepare(s)));
+  } else {
+    for (const s of stmts) await db.prepare(s).run();
+  }
+  try { await db.prepare('ALTER TABLE drop_slots ADD COLUMN extended INTEGER NOT NULL DEFAULT 0').run(); } catch {}
+
+  if (readEnv('LOCAL_SLOT_SIMULATOR', envOverride) === '1') {
+    const seedStmts = SLOT_PORTS.map((port, idx) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO drop_slots (slot_id, label, provider, vercel_project_id, port, public_url, status, deploy_count)
+           VALUES (?, ?, 'local-sim', NULL, ?, NULL, 'free', 0)`
+        )
+        .bind(`slot-${String(idx + 1).padStart(2, '0')}`, `tungston-slot-${String(idx + 1).padStart(2, '0')}`, port)
+    );
+    if (typeof db.batch === 'function') await db.batch(seedStmts);
+    else for (const q of seedStmts) await q.run();
     ensuredDropDbRef = db;
+    return;
   }
 
-  const configured = parseConfiguredVercelSlots(readEnv('VERCEL_DROP_PROJECTS', envOverride));
-  if (configured.length > 0) {
-    // Switching from simulator to real Vercel pool: remove stale local-sim slots and upsert real Vercel slots cleanly
+  const useVercelEngine = readEnv('DROP_ENGINE', envOverride).trim().toLowerCase() === 'vercel';
+  const configured = useVercelEngine ? parseConfiguredVercelSlots(readEnv('VERCEL_DROP_PROJECTS', envOverride)) : [];
+  if (useVercelEngine && configured.length > 0) {
     await db.prepare("DELETE FROM drop_slots WHERE provider = 'local-sim'").run();
-    for (const s of configured) {
-      await db
+    const vStmts = configured.map((s) =>
+      db
         .prepare(
           `INSERT INTO drop_slots (slot_id, label, provider, vercel_project_id, port, public_url, status, deploy_count)
            VALUES (?, ?, 'vercel', ?, NULL, ?, 'free', 0)
@@ -4256,29 +4298,36 @@ async function ensureDropTables(db, envOverride) {
              public_url = excluded.public_url`
         )
         .bind(s.slot_id, s.label, s.vercel_project_id, s.public_url)
-        .run();
-    }
+    );
+    if (typeof db.batch === 'function') await db.batch(vStmts);
+    else for (const q of vStmts) await q.run();
+    ensuredDropDbRef = db;
     return;
   }
 
-  if (readEnv('LOCAL_SLOT_SIMULATOR', envOverride) !== '1') {
-    return;
+  // Default: Cloudflare Native 20 Instant Live Slots (/live/slot-01 .. /live/slot-20) — zero Hobby TOS or 100/day Vercel caps
+  const cfStmts = [db.prepare("DELETE FROM drop_slots WHERE provider = 'local-sim'")];
+  for (let i = 1; i <= 20; i++) {
+    const num = String(i).padStart(2, '0');
+    const slotId = `slot-${num}`;
+    cfStmts.push(
+      db
+        .prepare(
+          `INSERT INTO drop_slots (slot_id, label, provider, vercel_project_id, port, public_url, status, deploy_count)
+           VALUES (?, ?, 'cloudflare', NULL, NULL, ?, 'free', 0)
+           ON CONFLICT(slot_id) DO UPDATE SET
+             label = excluded.label,
+             provider = 'cloudflare',
+             vercel_project_id = NULL,
+             port = NULL,
+             public_url = excluded.public_url`
+        )
+        .bind(slotId, `tungston-live-${num}`, `/live/${slotId}`)
+    );
   }
-
-  const seedList = SLOT_PORTS.map((port, idx) => ({
-    slot_id: `slot-${String(idx + 1).padStart(2, '0')}`,
-    label: `tungston-slot-${String(idx + 1).padStart(2, '0')}`,
-    port,
-  }));
-  for (const s of seedList) {
-    await db
-      .prepare(
-        `INSERT OR IGNORE INTO drop_slots (slot_id, label, provider, vercel_project_id, port, public_url, status, deploy_count)
-         VALUES (?, ?, 'local-sim', NULL, ?, NULL, 'free', 0)`
-      )
-      .bind(s.slot_id, s.label, s.port)
-      .run();
-  }
+  if (typeof db.batch === 'function') await db.batch(cfStmts);
+  else for (const q of cfStmts) await q.run();
+  ensuredDropDbRef = db;
 }
 
 async function getStoredVercelCreds(db, envOverride) {
@@ -4425,6 +4474,9 @@ function resolveSlotUrl(slot, requestUrl) {
   }
   try {
     const u = new URL(requestUrl);
+    if (slot.provider === 'cloudflare') {
+      return `${u.origin}/live/${slot.slot_id}`;
+    }
     if (slot.port) return `${u.protocol}//${u.hostname}:${slot.port}`;
   } catch {}
   return slot.public_url || '';
@@ -4479,6 +4531,30 @@ async function __HANDLER__(request) {
   const user = await verifySupabaseUser(request.headers.get('Authorization')).catch(() => null);
   const callerKey = user?.id ? `usr:${user.id}` : `ip:${ip}`;
 
+  // 0. GET /live/:slotId -> serve instant Cloudflare-native 3h ephemeral site (sandboxed full-viewport)
+  const liveMatch = path.match(/^\/live\/(slot-\d{2})$/i);
+  if (liveMatch && (request.method === 'GET' || request.method === 'HEAD')) {
+    const slotId = liveMatch[1].toLowerCase();
+    const row = await db.prepare('SELECT * FROM drop_slots WHERE slot_id = ?').bind(slotId).first();
+    if (!row) {
+      return new Response('Live slot not found.', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    const now = Date.now();
+    const isActive = row.status === 'active' && row.expires_at && row.expires_at > now && Boolean(row.html_code);
+    const bodyHtml = isActive ? renderLiveSlotHtml(row.html_code) : buildBlankSlotHtml(row, `${url.origin}/playground`);
+    return new Response(bodyHtml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex, nofollow',
+        'Content-Security-Policy':
+          "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
+      },
+    });
+  }
+
   // 1. GET /api/drop/slots
   if (path === '/api/drop/slots' && request.method === 'GET') {
     const res = await db.prepare('SELECT * FROM drop_slots ORDER BY slot_id ASC').all();
@@ -4488,8 +4564,9 @@ async function __HANDLER__(request) {
       {
         ok: true,
         ttlMs: DROP_TTL_MS,
+        engine: hasVercelPool ? 'vercel' : isLocalSim ? 'local-sim' : 'cloudflare',
         simulator: isLocalSim,
-        requiresAuth: !isLocalSim && hasVercelPool,
+        requiresAuth: !isLocalSim,
         authenticated: Boolean(user?.id),
         slots: rows.map((s) => formatPublicSlot(s, request.url, callerKey)),
       },
@@ -4501,7 +4578,7 @@ async function __HANDLER__(request) {
   if (path === '/api/drop/deploy' && request.method === 'POST') {
     if (!isLocalSim && !user?.id) {
       return Response.json(
-        { error: 'Please sign in (free Member account) before deploying a temporary Vercel website.', requiresAuth: true },
+        { error: 'Please sign in (free Member account) before launching a 3-hour live website.', requiresAuth: true },
         { status: 401, headers: cors }
       );
     }
@@ -4955,14 +5032,14 @@ const ALLOWED_VIEWS = new Set(['dashboard', 'ai', 'playground']);
 
 const VIEW_DESCRIPTIONS = {
   dashboard: 'Home Hub (workspace overview, saved folders, cloud sync, quick cards to Tungston AI and Playground)',
-  ai: 'Tungston AI (chat workspace with model picker, live Web Search, Code/Media Studio, Upload, Voice Mic, New Chat, Publish)',
-  playground: 'Playground (describe-to-build frontend app generator with live preview, device toggles, Voice Mic, Share Static App, and 3-hour Vercel Drop across 20 spare blank slots)',
+  ai: 'Tungston AI (chat workspace with JEV Auto model picker, live Web Search, Code/Media Studio, Upload, Voice Mic, New Chat, Publish)',
+  playground: 'Playground (describe-to-build frontend app generator with live preview, device toggles, Voice Mic, Share Static App, and 3-hour Cloudflare Live Drop across 20 instant blank slots)',
 };
 
 function buildMalitySystemPrompt(currentView, isSignedIn, slotSummary = '') {
   const poolLine = slotSummary
-    ? `Live 3h Vercel Drop pool status right now: ${slotSummary}.`
-    : '3h Vercel Drop pool capacity: 20 temporary Vercel sites.';
+    ? `Live 3h Drop pool status right now: ${slotSummary}.`
+    : '3h Live Drop pool capacity: 20 temporary Cloudflare Edge slots (/live/slot-01 to slot-20).';
   return [
     'You are Mality, the friendly, fast navigation helper built into Tungston.',
     `Current user screen: ${VIEW_DESCRIPTIONS[currentView] || VIEW_DESCRIPTIONS.dashboard}.`,
@@ -5718,6 +5795,7 @@ async function __HANDLER__(req) {
         openCodeKeyCount: getOpenCodeKeys().length,
         openRouterKeyCount: getOpenRouterKeys().length,
         cloudflareAiReady: Boolean(getCloudflareAi() || readEnv('CLOUDFLARE_AI_TOKEN').trim()),
+        dropEngine: readEnv('DROP_ENGINE').trim().toLowerCase() === 'vercel' ? 'vercel' : 'cloudflare',
         vercelTeamConfigured: Boolean(readEnv('VERCEL_TEAM_ID')),
       },
       tables,
@@ -5772,7 +5850,9 @@ export default {
     if (path === '/api/upload') return withSecurityHeaders(await uploadHandler(request), true);
     if (path.startsWith('/api/auth')) return withSecurityHeaders(await authHandler(request), true);
     if (path === '/api/account/delete') return withSecurityHeaders(await deleteAccountHandler(request), true);
-    if (path.startsWith('/api/drop')) return withSecurityHeaders(await dropHandler(request), true);
+    if (path.startsWith('/api/drop') || /^\/live\/[^/]+$/i.test(path)) {
+      return withSecurityHeaders(await dropHandler(request), true);
+    }
     if (path === '/api/transcribe') return withSecurityHeaders(await transcribeHandler(request), true);
     if (path === '/api/mality') return withSecurityHeaders(await malityHandler(request), true);
     if (path === '/api/sync') return withSecurityHeaders(await syncHandler(request), true);

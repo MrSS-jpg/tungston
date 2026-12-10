@@ -800,12 +800,20 @@ function toggleImageComposerMode() {
   imageComposerMode = !imageComposerMode;
   playMechanicalClick(imageComposerMode ? 800 : 520);
   const btn = document.getElementById('btn-image-mode');
+  const plusBtn = document.getElementById('btn-plus-tools');
+  const meta = document.getElementById('composer-status-meta');
   const inp = document.getElementById('chat-input');
   if (btn) btn.classList.toggle('active', imageComposerMode);
+  if (plusBtn) plusBtn.classList.toggle('active', imageComposerMode);
+  if (meta) {
+    meta.textContent = imageComposerMode
+      ? 'SCHEMATIC IMAGE MODE ON · DESCRIBE IMAGE TO FORGE'
+      : 'SIMPLE WORKSPACE · +TOOLS FOR URL / PDF / PROJECTS';
+  }
   if (inp) {
     inp.placeholder = imageComposerMode
       ? 'Describe visual diagram to forge...'
-      : 'Ask Tungston AI...';
+      : 'Message Tungston AI...';
     inp.focus();
   }
 }
@@ -1048,26 +1056,21 @@ async function handleComposerFileAttach(inputEl) {
         showToast(`Could not read ${file.name}`);
       }
     } else if (file.type.startsWith('image/')) {
-      if (file.size > 5 * 1024 * 1024) {
-        showToast(`Skipped ${file.name} (max 5MB image)`);
+      if (file.size > 8 * 1024 * 1024) {
+        showToast(`Skipped ${file.name} (max 8MB image)`);
         continue;
       }
       try {
+        const uploadFile = await downscaleImageForVision(file);
         const form = new FormData();
-        form.append('files', file);
+        form.append('files', uploadFile);
         const res = await fetch(UPLOAD_API_ENDPOINT, { method: 'POST', body: form });
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'Upload failed');
         if (json.attachments?.length) {
           stagedAttachments.push(...json.attachments);
           renderStagedAttachments();
-          const byokKey = localStorage.getItem(BYOK_KEY);
-          const byokProv = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
-          if (byokKey && byokProv === 'openrouter') {
-            showToast(`Attached image: ${file.name}`);
-          } else {
-            showToast(`Attached ${file.name} (pixel vision requires OpenRouter BYOK in Settings)`);
-          }
+          showToast(`Attached image: ${file.name} (Vision ready)`);
         }
       } catch (err) {
         showToast(err?.message || 'File upload failed');
@@ -1077,6 +1080,40 @@ async function handleComposerFileAttach(inputEl) {
     }
   }
   inputEl.value = '';
+}
+
+async function downscaleImageForVision(file) {
+  // Shrink oversized mobile camera shots cleanly so base64 payloads stay crisp and inside edge limits
+  if (file.size <= 310 * 1024 || file.type === 'image/gif') return file;
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = dataUrl;
+    });
+    const maxDim = 1400;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.84));
+    if (blob && blob.size > 0 && blob.size < file.size) {
+      return new File([blob], file.name.replace(/\.\w+$/, '.jpg'), { type: 'image/jpeg' });
+    }
+  } catch (_) {}
+  return file;
+}
+  stagedAttachments = stagedAttachments.filter((a) => a.id !== id);
+  renderStagedAttachments();
 }
 
 function removeStagedAttachment(id) {
@@ -1743,7 +1780,7 @@ async function submitChatPrompt(prompt, attachments = []) {
     const byokKey = localStorage.getItem(BYOK_KEY);
     const byokProvider = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
     const byokTavily = localStorage.getItem(BYOK_TAVILY_KEY);
-    const openRouterVision = Boolean(byokKey && byokProvider === 'openrouter');
+    const supportsImageBytes = Boolean(!byokKey || ['openrouter', 'gemini', 'kilo'].includes(byokProvider));
 
     const wireMessages = convo.messages.slice(0, -1).map((m) => {
       let content = m.content;
@@ -1756,7 +1793,7 @@ async function submitChatPrompt(prompt, attachments = []) {
         .map((a) => ({
           name: a.name,
           mimeType: a.mimeType,
-          ...(openRouterVision && a.dataUrl ? { dataUrl: a.dataUrl } : {})
+          ...(supportsImageBytes && a.dataUrl ? { dataUrl: a.dataUrl } : {})
         }));
       return {
         role: m.role,
@@ -2680,6 +2717,7 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
       updateCodeDisplayOnly(accumulated);
     }
 
+    const routedBy = res.headers.get('x-jev-model') || '';
     const cleanedHtml = stripHtmlFences(accumulated);
     if (cleanedHtml && (cleanedHtml.toLowerCase().includes('<html') || cleanedHtml.toLowerCase().includes('<!doctype'))) {
       currentHtml = cleanedHtml;
@@ -2688,7 +2726,7 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
       playgroundHistory.unshift({ version: playgroundVersion, prompt, html: currentHtml, mode: playgroundGenerationMode });
       renderRevisionsList();
       scheduleWorkSync();
-      showToast(`App v${playgroundVersion} built cleanly`);
+      showToast(routedBy ? `App v${playgroundVersion} built (${routedBy})` : `App v${playgroundVersion} built cleanly`);
     } else if (accumulated.trim()) {
       showToast('Build returned incomplete HTML; previous preview preserved');
     }
@@ -3102,7 +3140,7 @@ function renderDropSlots() {
 
 function updateHomePoolPill(free, total) {
   const txt = document.getElementById('home-pool-pill-text');
-  if (txt && total > 0) txt.textContent = `${free} / ${total} VERCEL SITES FREE`;
+  if (txt && total > 0) txt.textContent = `${free} / ${total} LIVE SITES FREE`;
 }
 
 async function refreshHomeDropPill() {
@@ -3173,7 +3211,7 @@ async function deployHtmlToBlankSlot(html, title) {
     dropAuthenticated = false;
     renderDropSlots();
     openAuthModal();
-    throw new Error(data.error || 'Sign in required to claim a temporary Vercel site.');
+    throw new Error(data.error || 'Sign in required to launch a temporary 3-hour site.');
   }
   if (!res.ok || !data.slot) {
     if (res.status === 403 && data.turnstileRequired) resetTurnstile('drop');
@@ -3218,7 +3256,7 @@ async function buildWithGeminiAndDrop() {
     return;
   }
   const btn = document.getElementById('drop-build-btn');
-  const prev = btn?.textContent || 'GEMINI BUILD & DROP';
+  const prev = btn?.textContent || 'BUILD & DROP';
   if (btn) { btn.disabled = true; btn.textContent = 'GENERATING...'; }
   try {
     const pgInp = document.getElementById('prompt-input');
@@ -3490,7 +3528,7 @@ const MALITY_ACTION_META = {
   'NAV:dashboard': { label: 'Go to Home ->' },
   'NAV:ai': { label: 'Open Tungston AI ->' },
   'NAV:playground': { label: 'Open Playground ->' },
-  'OPEN:drop': { label: 'Open 3h Vercel Drop ->' },
+  'OPEN:drop': { label: 'Open 3h Live Drop ->' },
   'OPEN:settings': { label: 'Open API Keys ->' },
   'OPEN:auth': { label: 'Open Sign In ->' },
   'OPEN:projects': { label: 'Open Projects ->' },
@@ -3558,7 +3596,7 @@ function executeMalityAction(token) {
     return spotlightElement('ai', '#ai-mic-btn', 'Click VOICE to speak into Tungston AI');
   }
   if (token === 'SPOT:search') return spotlightElement('ai', '#btn-web-search', 'Toggle Live Web Search here');
-  if (token === 'SPOT:drop') return spotlightElement('playground', '#drop-site-btn', 'Deploy your app to 1 of 20 spare Vercel sites here');
+  if (token === 'SPOT:drop') return spotlightElement('playground', '#drop-site-btn', 'Deploy your app to 1 of 20 instant 3h Cloudflare slots here');
   if (token === 'SPOT:playground') return spotlightElement('playground', '#prompt-input', 'Describe or speak your frontend app here');
   if (token === 'SPOT:settings') {
     if (currentView !== 'ai') switchView('ai', true);
@@ -3607,7 +3645,7 @@ function renderMalityMessages() {
     chips.className = 'mality-quick-list';
     [
       'Where is voice speech-to-text?',
-      'Are any Vercel Drop sites free?',
+      'Are any 3h Live Drop sites free?',
       'How do I sync chats to my phone?',
     ].forEach((q) => {
       const btn = document.createElement('button');
@@ -4318,6 +4356,7 @@ function sendHtmlToPlayground(rawCode) {
   currentHtml = html;
   switchView('playground', true);
   renderIframe(currentHtml);
+  if (window.innerWidth < 1024) setMobilePlaygroundTab('preview');
   playgroundVersion++;
   playgroundHistory.unshift({ version: playgroundVersion, prompt: 'Imported from AI Chat', html: currentHtml, mode: 'fresh' });
   renderRevisionsList();
@@ -4454,7 +4493,7 @@ async function loadShowcaseApps(toastOnDone = false) {
     const data = await res.json().catch(() => ({}));
     const apps = Array.isArray(data.apps) ? data.apps : [];
     if (!apps.length) {
-      grid.innerHTML = '<div class="empty-box text-xs">No showcase apps yet. Build one in Playground and check "Show in Home Gallery" when sharing!</div>';
+      grid.innerHTML = '<div class="empty-box text-xs">No showcase apps yet. Build one in Playground, publish a link, and tap FEATURE ON HOME GALLERY!</div>';
       return;
     }
     grid.innerHTML = apps.map((app) => {
@@ -4512,7 +4551,7 @@ function renderCmdPaletteResults(query) {
     { label: 'Go to Home Dashboard', tag: 'VIEW', run: () => switchView('dashboard') },
     { label: 'Open Tungston AI Chat', tag: 'VIEW', run: () => switchView('ai') },
     { label: 'Open Playground Studio', tag: 'VIEW', run: () => switchView('playground') },
-    { label: 'Open 3-Hour Vercel Drop (20 Blank Sites)', tag: 'DEPLOY', run: () => { switchView('playground', true); openDropModal(); } },
+    { label: 'Open 3-Hour Live Drop (20 Blank Sites)', tag: 'DEPLOY', run: () => { switchView('playground', true); openDropModal(); } },
     { label: 'Start New AI Conversation', tag: 'CHAT', run: () => { switchView('ai', true); newChat(); } },
     { label: 'Open 2-Model Playground Arena', tag: 'COMPARE', run: () => { switchView('playground', true); openArenaCompare(); } },
     { label: 'Read Public URL into Chat', tag: 'EXTRACT', run: () => { switchView('ai', true); openUrlExtractModal(); } },
@@ -4570,7 +4609,7 @@ async function loadAdminTelemetry(e) {
     body.className = 'space-y-2 text-xs text-left';
     body.innerHTML = `
       <div class="bp-card"><strong>AUTH PROVIDER:</strong> ${escapeHtml(data.auth?.activeProvider)} · TURNSTILE: ${data.auth?.turnstileActive ? 'ON' : 'OFF'} · SUPABASE: ${data.auth?.supabaseReady ? 'READY' : 'OFF'}</div>
-      <div class="bp-card"><strong>POOL KEYS:</strong> Groq (${data.pools?.groqKeyCount}) · Gemini (${data.pools?.geminiKeyCount}) · Kilo (${data.pools?.kiloKeyCount}) · OpenCode (${data.pools?.openCodeKeyCount}) · OpenRouter (${data.pools?.openRouterKeyCount}) · Tavily (${data.pools?.tavilyKeyCount}) · CF AI (${data.pools?.cloudflareAiReady ? 'ON' : 'OFF'}) · 3h Vercel Sites (${data.dropSummary?.free}/${data.dropSummary?.total} free)</div>
+      <div class="bp-card"><strong>POOL KEYS:</strong> Groq (${data.pools?.groqKeyCount}) · Gemini (${data.pools?.geminiKeyCount}) · Kilo (${data.pools?.kiloKeyCount}) · OpenCode (${data.pools?.openCodeKeyCount}) · OpenRouter (${data.pools?.openRouterKeyCount}) · Tavily (${data.pools?.tavilyKeyCount}) · CF AI (${data.pools?.cloudflareAiReady ? 'ON' : 'OFF'}) · 3h Drop [${escapeHtml(data.pools?.dropEngine || 'cloudflare')}] (${data.dropSummary?.free}/${data.dropSummary?.total} free)</div>
       <div class="bp-card"><strong>D1 TABLES:</strong> Users=${data.tables?.users} · SyncedThreads=${data.tables?.userThreads} · WorkStates=${data.tables?.userWorkState} · SharedChats=${data.tables?.chatShares} · PublishedApps=${data.tables?.publishedApps} · AppRecords=${data.tables?.appRecords}</div>
     `;
   } catch (err) {

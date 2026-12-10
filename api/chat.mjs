@@ -105,7 +105,7 @@ export default async function handler(req) {
     }
 
     // Never allow client messages to forge 'system' role instructions or arbitrary attachment payloads
-    const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]{1,450000}$/;
+    const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]{1,750000}$/;
     const sanitizedMessages = messages.slice(-MAX_HISTORY_MESSAGES).map((m) => {
       const cleanAtts = Array.isArray(m?.attachments)
         ? m.attachments

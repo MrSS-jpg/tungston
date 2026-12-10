@@ -106,6 +106,7 @@ export default async function handler(req) {
         openCodeKeyCount: getOpenCodeKeys().length,
         openRouterKeyCount: getOpenRouterKeys().length,
         cloudflareAiReady: Boolean(getCloudflareAi() || readEnv('CLOUDFLARE_AI_TOKEN').trim()),
+        dropEngine: readEnv('DROP_ENGINE').trim().toLowerCase() === 'vercel' ? 'vercel' : 'cloudflare',
         vercelTeamConfigured: Boolean(readEnv('VERCEL_TEAM_ID')),
       },
       tables,

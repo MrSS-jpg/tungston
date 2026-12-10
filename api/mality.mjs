@@ -14,14 +14,14 @@ const ALLOWED_VIEWS = new Set(['dashboard', 'ai', 'playground']);
 
 const VIEW_DESCRIPTIONS = {
   dashboard: 'Home Hub (workspace overview, saved folders, cloud sync, quick cards to Tungston AI and Playground)',
-  ai: 'Tungston AI (chat workspace with model picker, live Web Search, Code/Media Studio, Upload, Voice Mic, New Chat, Publish)',
-  playground: 'Playground (describe-to-build frontend app generator with live preview, device toggles, Voice Mic, Share Static App, and 3-hour Vercel Drop across 20 spare blank slots)',
+  ai: 'Tungston AI (chat workspace with JEV Auto model picker, live Web Search, Code/Media Studio, Upload, Voice Mic, New Chat, Publish)',
+  playground: 'Playground (describe-to-build frontend app generator with live preview, device toggles, Voice Mic, Share Static App, and 3-hour Cloudflare Live Drop across 20 instant blank slots)',
 };
 
 function buildMalitySystemPrompt(currentView, isSignedIn, slotSummary = '') {
   const poolLine = slotSummary
-    ? `Live 3h Vercel Drop pool status right now: ${slotSummary}.`
-    : '3h Vercel Drop pool capacity: 20 temporary Vercel sites.';
+    ? `Live 3h Drop pool status right now: ${slotSummary}.`
+    : '3h Live Drop pool capacity: 20 temporary Cloudflare Edge slots (/live/slot-01 to slot-20).';
   return [
     'You are Mality, the friendly, fast navigation helper built into Tungston.',
     `Current user screen: ${VIEW_DESCRIPTIONS[currentView] || VIEW_DESCRIPTIONS.dashboard}.`,

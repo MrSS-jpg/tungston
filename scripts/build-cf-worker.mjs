@@ -84,7 +84,7 @@ fs.writeFileSync(path.join(distDir, '_worker.js'), output, 'utf8');
 // Route ONLY dynamic API, App, and Share paths through Worker so static pages/CSS/JS serve free & unlimited from Edge CDN
 const routesConfig = {
   version: 1,
-  include: ['/api/*', '/app/*', '/share/*'],
+  include: ['/api/*', '/app/*', '/share/*', '/live/*'],
   exclude: [],
 };
 fs.writeFileSync(path.join(distDir, '_routes.json'), JSON.stringify(routesConfig, null, 2) + '\n', 'utf8');
