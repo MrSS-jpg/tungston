@@ -102,8 +102,10 @@ function updateChristmasUI() {
   const isOn = document.documentElement.dataset.christmas === 'on';
   const word = document.getElementById('xmas-toggle-word');
   const btn = document.getElementById('xmas-toggle-btn');
+  const pill = document.getElementById('xmas-top-pill');
   if (word) word.textContent = isOn ? 'ON' : 'OFF';
   if (btn) btn.classList.toggle('active', isOn);
+  if (pill) pill.classList.toggle('hidden', !isOn);
   const layer = document.getElementById('xmas-snow-layer');
   if (!layer) return;
   if (!isOn) {
@@ -111,15 +113,16 @@ function updateChristmasUI() {
     return;
   }
   if (layer.childElementCount > 0) return;
-  for (let i = 0; i < 14; i++) {
+  const variants = ['a', 'b', 'c'];
+  for (let i = 0; i < 18; i++) {
     const flake = document.createElement('span');
-    flake.className = 'xmas-flake';
-    const size = 4 + (i % 3) * 2;
+    flake.className = `xmas-flake xmas-flake--${variants[i % 3]}`;
+    const size = 5 + (i % 4) * 2;
     flake.style.width = `${size}px`;
     flake.style.height = `${size}px`;
-    flake.style.left = `${(i * 7.2 + (i % 2) * 3) % 98}%`;
-    flake.style.animationDuration = `${7 + (i % 5) * 2.2}s`;
-    flake.style.animationDelay = `${-(i * 0.9)}s`;
+    flake.style.left = `${(i * 5.6 + (i % 3) * 2.1) % 97}%`;
+    flake.style.animationDuration = `${6.5 + (i % 5) * 2}s`;
+    flake.style.animationDelay = `${-(i * 0.75)}s`;
     layer.appendChild(flake);
   }
 }
@@ -1907,7 +1910,15 @@ async function submitChatPrompt(prompt, attachments = []) {
 
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        const tail = decoder.decode();
+        if (tail) {
+          rawStreamBuffer += tail;
+          cleanBodyText = parseStreamBuffer(rawStreamBuffer);
+          convo.messages[assistantIdx].content = cleanBodyText;
+        }
+        break;
+      }
       rawStreamBuffer += decoder.decode(value, { stream: true });
       cleanBodyText = parseStreamBuffer(rawStreamBuffer);
 
@@ -2965,7 +2976,14 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
     const decoder = new TextDecoder();
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        const tail = decoder.decode();
+        if (tail) {
+          accumulated += tail;
+          updateCodeDisplayOnly(accumulated);
+        }
+        break;
+      }
       accumulated += decoder.decode(value, { stream: true });
       updateCodeDisplayOnly(accumulated);
     }

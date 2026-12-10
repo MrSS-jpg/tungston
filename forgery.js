@@ -5,7 +5,7 @@
 
 const FORGERY_BASE_CSS = `
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; line-height: 1.55; color: #111827; background: #ffffff; }
+html, body { margin: 0; padding: 0; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; line-height: 1.55; color: #111827; background: #ffffff; }
 img { max-width: 100%; height: auto; display: block; }
 a { color: inherit; }
 .fg-wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px; }
@@ -43,7 +43,7 @@ const FORGERY_THEMES = {
     name: 'Brutalism',
     swatch: 'linear-gradient(135deg,#FFB800,#0B0C0D)',
     css: `
-html, body { background: #EEEEE6 !important; color: #0B0C0D !important; font-family: 'IBM Plex Mono', ui-monospace, Menlo, monospace !important; }
+html, body { background: #EEEEE6 !important; color: #0B0C0D !important; font-family: 'IBM Plex Mono', 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', ui-monospace, Menlo, monospace !important; }
 .fg-nav, .fg-footer { border-color: #0B0C0D !important; border-width: 2px !important; background: #E4E4DC !important; }
 .fg-card, .fg-faq-item, .fg-input, input:not([type=checkbox]), textarea, select { border: 2px solid #0B0C0D !important; border-radius: 0 !important; box-shadow: 5px 5px 0 #0B0C0D !important; background: #FFFFFF !important; color: #0B0C0D !important; }
 .fg-btn, button { border: 2px solid #0B0C0D !important; border-radius: 0 !important; background: #FFB800 !important; color: #0B0C0D !important; box-shadow: 4px 4px 0 #0B0C0D !important; font-weight: 900 !important; }
@@ -82,7 +82,7 @@ html, body { background: #e0e5ec !important; color: #2d3748 !important; }
     name: 'Minimal Swiss',
     swatch: 'linear-gradient(135deg,#ffffff,#18181b)',
     css: `
-html, body { background: #ffffff !important; color: #09090b !important; font-family: 'Inter', system-ui, sans-serif !important; }
+html, body { background: #ffffff !important; color: #09090b !important; font-family: 'Inter', system-ui, 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif !important; }
 .fg-nav, .fg-footer { background: #ffffff !important; border-color: #e4e4e7 !important; }
 .fg-card, .fg-faq-item { background: #fafafa !important; border: 1px solid #e4e4e7 !important; border-radius: 8px !important; box-shadow: none !important; }
 .fg-input { background: #ffffff !important; border: 1px solid #d4d4d8 !important; border-radius: 6px !important; }
@@ -95,7 +95,7 @@ html, body { background: #ffffff !important; color: #09090b !important; font-fam
     name: 'Cyberpunk',
     swatch: 'linear-gradient(135deg,#00f5d4,#ff2a85)',
     css: `
-html, body { background: #050510 !important; color: #e2f8ff !important; font-family: 'IBM Plex Mono', ui-monospace, monospace !important; }
+html, body { background: #050510 !important; color: #e2f8ff !important; font-family: 'IBM Plex Mono', 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', ui-monospace, monospace !important; }
 .fg-nav, .fg-footer { background: #09091c !important; border-color: #00f5d4 !important; box-shadow: 0 0 18px rgba(0,245,212,0.18) !important; }
 .fg-card, .fg-faq-item { background: #0b0d24 !important; border: 1.5px solid #00f5d4 !important; border-radius: 4px !important; box-shadow: 0 0 22px rgba(0,245,212,0.15), inset 0 0 12px rgba(255,42,133,0.08) !important; color: #e2f8ff !important; }
 .fg-input { background: #070818 !important; border: 1.5px solid #ff2a85 !important; color: #00f5d4 !important; border-radius: 4px !important; }
@@ -482,13 +482,15 @@ function extractBodyAndHeadFromHtml(rawHtml) {
   return { title, bodyHtml, bodyStyle, headExtras: headNodes.join('\n  '), preservedScripts, detectedTheme, hasBase };
 }
 
-function loadHtmlIntoForgery(rawHtml, toastLabel = null, pushUndo = true) {
+function loadHtmlIntoForgery(rawHtml, toastLabel = null, pushUndo = true, overrideTheme = null) {
   const info = extractBodyAndHeadFromHtml(rawHtml);
   forgeryState.docTitle = info.title;
   forgeryState.headExtras = info.headExtras;
   forgeryState.preservedScripts = info.preservedScripts;
   // For imported third-party HTML files that didn't use Forgery's classes, keep their original styling intact by default
-  forgeryState.theme = info.detectedTheme !== 'original' ? info.detectedTheme : info.hasBase ? 'brutalism' : 'original';
+  forgeryState.theme = overrideTheme && FORGERY_THEMES[overrideTheme]
+    ? overrideTheme
+    : info.detectedTheme !== 'original' ? info.detectedTheme : info.hasBase ? 'brutalism' : 'original';
   forgeryState.baseCss = FORGERY_BASE_CSS;
   forgeryState.selectedNode = null;
 
@@ -818,6 +820,8 @@ function updateForgeryThemeCards() {
   document.querySelectorAll('.fg-theme-card[data-fg-theme]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.fgTheme === forgeryState.theme);
   });
+  const topSel = document.getElementById('fg-top-theme-select');
+  if (topSel && topSel.value !== forgeryState.theme) topSel.value = forgeryState.theme;
 }
 
 function syncForgeryInspector() {
@@ -825,6 +829,9 @@ function syncForgeryInspector() {
   const emptyEl = document.getElementById('fg-inspector-empty');
   const formEl = document.getElementById('fg-inspector-controls');
   const tagBadge = document.getElementById('fg-sel-tag');
+  const qIdle = document.getElementById('fg-q-idle');
+  const qSel = document.getElementById('fg-q-sel');
+  const qTag = document.getElementById('fg-q-tag');
 
   const titleEl = document.getElementById('fg-page-title');
   const bgPageEl = document.getElementById('fg-page-bg');
@@ -835,13 +842,21 @@ function syncForgeryInspector() {
   if (!sel || !doc?.body.contains(sel)) {
     emptyEl?.classList.remove('hidden');
     formEl?.classList.add('hidden');
+    qIdle?.classList.remove('hidden');
+    qSel?.classList.add('hidden');
+    qSel?.classList.remove('flex');
     if (tagBadge) tagBadge.textContent = 'PAGE ROOT';
     return;
   }
 
   emptyEl?.classList.add('hidden');
   formEl?.classList.remove('hidden');
-  if (tagBadge) tagBadge.textContent = `<${sel.tagName}>`;
+  qIdle?.classList.add('hidden');
+  qSel?.classList.remove('hidden');
+  qSel?.classList.add('flex');
+  const tagLabel = `<${sel.tagName}>`;
+  if (tagBadge) tagBadge.textContent = tagLabel;
+  if (qTag) qTag.textContent = tagLabel;
 
   const cs = doc.defaultView?.getComputedStyle(sel);
   const textGroup = document.getElementById('fg-text-group');
@@ -882,8 +897,14 @@ function syncForgeryInspector() {
     const bwInp = document.getElementById('fg-prop-borderw');
     const alignInp = document.getElementById('fg-prop-align');
 
-    if (colorInp) colorInp.value = rgbToHex(cs.color) || '#111827';
-    if (bgInp) bgInp.value = rgbToHex(cs.backgroundColor) || '#ffffff';
+    const hexColor = rgbToHex(cs.color) || '#111827';
+    const hexBg = rgbToHex(cs.backgroundColor) || '#ffffff';
+    if (colorInp) colorInp.value = hexColor;
+    if (bgInp) bgInp.value = hexBg;
+    const qColor = document.getElementById('fg-q-color');
+    const qBg = document.getElementById('fg-q-bg');
+    if (qColor) qColor.value = hexColor;
+    if (qBg) qBg.value = hexBg;
     if (borderColInp) borderColInp.value = rgbToHex(cs.borderTopColor) || '#0b0c0d';
     if (padInp) padInp.value = String(parseInt(cs.paddingTop, 10) || 0);
     if (radInp) radInp.value = String(parseInt(cs.borderTopLeftRadius, 10) || 0);
@@ -904,8 +925,22 @@ function updateSelectedForgeryProp(prop, value) {
   else if (prop === 'href') el.setAttribute('href', sanitizeForgeryHref(value));
   else if (prop === 'src') el.setAttribute('src', sanitizeForgeryImgSrc(value));
   else if (prop === 'class') el.className = String(value || '').replace(/[^\w\s-]/g, '');
-  else if (prop === 'color') el.style.color = value;
-  else if (prop === 'bg') el.style.background = value === 'transparent' ? 'transparent' : value;
+  else if (prop === 'color') {
+    el.style.color = value;
+    const ci = document.getElementById('fg-prop-color');
+    const qi = document.getElementById('fg-q-color');
+    if (ci) ci.value = value;
+    if (qi) qi.value = value;
+  }
+  else if (prop === 'bg') {
+    el.style.background = value === 'transparent' ? 'transparent' : value;
+    if (value !== 'transparent') {
+      const bi = document.getElementById('fg-prop-bg');
+      const qb = document.getElementById('fg-q-bg');
+      if (bi) bi.value = value;
+      if (qb) qb.value = value;
+    }
+  }
   else if (prop === 'padding') el.style.padding = `${Math.max(0, Math.min(160, Number(value) || 0))}px`;
   else if (prop === 'margin') el.style.marginBlock = `${Math.max(0, Math.min(160, Number(value) || 0))}px`;
   else if (prop === 'radius') el.style.borderRadius = `${Math.max(0, Math.min(999, Number(value) || 0))}px`;
@@ -1205,6 +1240,32 @@ async function publishForgeryPermanent() {
   }
 }
 
+function setForgeryPresetStyle(kind, val) {
+  if (kind === 'pad') {
+    updateSelectedForgeryProp('padding', val);
+    const inp = document.getElementById('fg-prop-pad');
+    if (inp) inp.value = String(val);
+  } else if (kind === 'radius') {
+    updateSelectedForgeryProp('radius', val);
+    const inp = document.getElementById('fg-prop-radius');
+    if (inp) inp.value = String(val);
+  }
+}
+
+function loadForgeryTemplate(templateId) {
+  const byId = Object.fromEntries(FORGERY_BLOCKS.map((b) => [b.id, b.html]));
+  const specs = {
+    saas: { title: 'SaaS Product — Built in Forgery', theme: 'brutalism', blocks: ['navbar', 'hero', 'features3', 'pricing', 'faq', 'newsletter', 'footer'] },
+    portfolio: { title: 'Creator Portfolio — Built in Forgery', theme: 'glassmorphism', blocks: ['navbar', 'hero', 'bento', 'split2', 'testimonials', 'form', 'footer'] },
+    holiday: { title: 'Holiday Promo — Built in Forgery', theme: 'christmas', blocks: ['navbar', 'hero', 'features3', 'pricing', 'newsletter', 'footer'] },
+    blank: { title: 'New Custom Page', theme: 'original', blocks: ['hero'] },
+  };
+  const spec = specs[templateId] || specs.saas;
+  const body = spec.blocks.map((k) => byId[k] || '').join('\n  ');
+  const full = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><title>${spec.title}</title></head><body>\n  ${body}\n</body></html>`;
+  loadHtmlIntoForgery(full, `${templateId.toUpperCase()} (${FORGERY_THEMES[spec.theme].name})`, true, spec.theme);
+}
+
 function openForgeryWithHtml(html) {
   switchView('forgery', true);
   initForgeryStudio(html);
@@ -1212,6 +1273,8 @@ function openForgeryWithHtml(html) {
 
 window.initForgeryStudio = initForgeryStudio;
 window.openForgeryWithHtml = openForgeryWithHtml;
+window.loadForgeryTemplate = loadForgeryTemplate;
+window.setForgeryPresetStyle = setForgeryPresetStyle;
 window.setForgeryMode = setForgeryMode;
 window.setForgeryViewport = setForgeryViewport;
 window.setForgeryLeftTab = setForgeryLeftTab;

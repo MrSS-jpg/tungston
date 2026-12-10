@@ -8,7 +8,7 @@
   <meta name="description" content="Tungston Foundry unites conversational intelligence with live Tavily web search, project knowledge ingestion, and autonomous single-file HTML app synthesis inside one brutalist workstation.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600;700;800&family=Noto+Color+Emoji&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous">
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
@@ -25,7 +25,7 @@
       if (savedTone && /^(gold|cobalt|vermilion|phosphor|violet|mono)$/.test(savedTone) && savedTone !== 'gold') {
         document.documentElement.dataset.tone = savedTone;
       }
-      if (localStorage.getItem('tungston:christmas') === 'on') {
+      if (localStorage.getItem('tungston:christmas') !== 'off') {
         document.documentElement.dataset.christmas = 'on';
       }
     } catch (_) {}
@@ -82,9 +82,10 @@
       </button>
 
       <div class="popover-wrap" id="tone-popover-wrap">
-        <button type="button" id="theme-toggle-btn" class="auth-btn" onclick="toggleToneMenu()" title="Theme & Brutalist Color Tones" aria-expanded="false" aria-label="Theme and color tones">
+        <button type="button" id="theme-toggle-btn" class="auth-btn" onclick="toggleToneMenu()" title="Theme, Christmas UI & Brutalist Color Tones" aria-expanded="false" aria-label="Theme and color tones">
           <span class="tone-dot" aria-hidden="true"></span>
           <span class="hidden sm:inline">TONE</span>
+          <span id="xmas-top-pill" class="xmas-top-pill">XMAS</span>
         </button>
         <div id="tone-popover" class="brutalist-popover tone-popover" role="menu">
           <button type="button" class="pop-item" onclick="toggleTheme()">
@@ -93,7 +94,7 @@
           </button>
           <button type="button" id="xmas-toggle-btn" class="pop-item" onclick="toggleChristmasTheme()">
             <span>FESTIVE XMAS UI</span>
-            <span id="xmas-toggle-word">OFF</span>
+            <span id="xmas-toggle-word">ON</span>
           </button>
           <div class="pop-divider"></div>
           <div class="text-[10px] font-black opacity-75 px-1">BRUTALIST COLOR TONE</div>
@@ -158,7 +159,7 @@
         </div>
       </section>
 
-      <!-- Clean 2-Station Launchpad -->
+      <!-- Clean 3-Station Main Menu Launchpad -->
       <section class="foundry-grid" aria-label="Core Tungston Tools">
         <article class="station station--ai" onclick="switchView('ai')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('ai');}">
           <div class="station__top">
@@ -186,14 +187,33 @@
           </div>
           <div>
             <h2 class="station__title">HTML APP<br>PLAYGROUND</h2>
-            <p class="station__desc">Describe any calculator, dashboard, timer, or game and watch it build live in an interactive sandbox you can edit and download.</p>
+            <p class="station__desc">Describe any calculator, dashboard, timer, or game and watch AI build it live in an interactive sandbox you can preview and deploy.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
-              <span>LIVE PREVIEW</span>
-              <span>1-CLICK EXPORT</span>
+              <span>LIVE SANDBOX</span>
+              <span>3H LIVE DROP</span>
             </div>
             <span class="station__cta station__cta--dark">OPEN STUDIO →</span>
+          </div>
+        </article>
+
+        <article class="station station--forgery" onclick="switchView('forgery')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('forgery');}">
+          <div class="station__top">
+            <span class="station__code">EDITOR-02 // VISUAL BUILDER</span>
+            <span class="station__arrow">★</span>
+          </div>
+          <div>
+            <h2 class="station__title">FORGERY<br>HTML GUI</h2>
+            <p class="station__desc">Drop in any .html file or drag ready-made blocks onto the canvas. Click anything to edit text, colors, layouts, and switch 10 full design themes in 1 click.</p>
+          </div>
+          <div class="station__bottom">
+            <div class="station__tags">
+              <span>DRAG &amp; DROP</span>
+              <span>10 THEMES</span>
+              <span>1-CLICK EDIT</span>
+            </div>
+            <span class="station__cta">OPEN FORGERY →</span>
           </div>
         </article>
       </section>
@@ -594,19 +614,35 @@
           <button type="button" class="subbar-btn subbar-btn--accent" onclick="document.getElementById('fg-html-file-input').click()" title="Upload or drag an existing .html file to visually edit">
             <span>UPLOAD .HTML</span>
           </button>
-          <button type="button" class="subbar-btn hidden sm:inline-flex" onclick="importPlaygroundToForgery()" title="Load current Playground build into Forgery">
+          <select id="fg-template-select" class="model-select" onchange="if(this.value){loadForgeryTemplate(this.value);this.value='';}" title="Start from a 1-click starter template">
+            <option value="">TEMPLATES ▾</option>
+            <option value="saas">SaaS Landing</option>
+            <option value="portfolio">Creator Bio / Portfolio</option>
+            <option value="holiday">Holiday Promo Store</option>
+            <option value="blank">Blank Canvas</option>
+          </select>
+          <button type="button" class="subbar-btn hidden lg:inline-flex" onclick="importPlaygroundToForgery()" title="Load current Playground build into Forgery">
             <span>FROM PLAYGROUND</span>
           </button>
-          <button type="button" class="subbar-btn" onclick="resetForgeryBlank()" title="Reset to starter layout">
-            <span>STARTER</span>
-          </button>
-          <div class="seg-group hidden md:flex" role="group" aria-label="Forgery mode">
-            <button id="fg-mode-design" type="button" onclick="setForgeryMode('design')" class="seg-btn active">DESIGN</button>
-            <button id="fg-mode-preview" type="button" onclick="setForgeryMode('preview')" class="seg-btn">PREVIEW</button>
+          <div class="seg-group" role="group" aria-label="Forgery mode">
+            <button id="fg-mode-design" type="button" onclick="setForgeryMode('design')" class="seg-btn active">EDIT</button>
+            <button id="fg-mode-preview" type="button" onclick="setForgeryMode('preview')" class="seg-btn">LIVE</button>
           </div>
         </div>
 
         <div class="pg-bar-group">
+          <select id="fg-top-theme-select" class="model-select" onchange="applyForgeryTheme(this.value)" title="1-click visual design theme">
+            <option value="brutalism">Theme: Brutalism</option>
+            <option value="glassmorphism">Theme: Glassmorphism</option>
+            <option value="neumorphism">Theme: Neumorphism</option>
+            <option value="minimal">Theme: Minimal Swiss</option>
+            <option value="cyberpunk">Theme: Cyberpunk</option>
+            <option value="claymorphism">Theme: Claymorphism</option>
+            <option value="editorial">Theme: Editorial Serif</option>
+            <option value="bento-dark">Theme: Bento Dark</option>
+            <option value="christmas">Theme: Festive Xmas</option>
+            <option value="original">Theme: Original</option>
+          </select>
           <div class="seg-group hidden lg:flex" role="group" aria-label="Canvas width">
             <button id="fg-vp-desktop" type="button" onclick="setForgeryViewport('desktop')" class="seg-btn active">DESKTOP</button>
             <button id="fg-vp-mobile" type="button" onclick="setForgeryViewport('mobile')" class="seg-btn">MOBILE</button>
@@ -665,6 +701,29 @@
 
         <!-- Center Visual Canvas -->
         <div id="fg-pane-canvas" class="fg-stage-wrap mob-active">
+          <div id="fg-quick-strip" class="fg-quick-strip">
+            <div id="fg-q-idle" class="flex items-center justify-between gap-2 w-full flex-wrap">
+              <span class="opacity-85">Click any element to customize · Double-click text to type · Drag .html file here</span>
+              <div class="flex items-center gap-1.5">
+                <button type="button" class="subbar-btn" onclick="setForgeryLeftTab('blocks'); if(window.innerWidth<1024) setMobileForgeryTab('blocks');">+ ADD BLOCK</button>
+                <button type="button" class="subbar-btn" onclick="setForgeryLeftTab('themes'); if(window.innerWidth<1024) setMobileForgeryTab('blocks');">THEMES</button>
+              </div>
+            </div>
+            <div id="fg-q-sel" class="hidden items-center justify-between gap-1.5 w-full flex-wrap">
+              <div class="flex items-center gap-1 flex-wrap">
+                <span id="fg-q-tag" class="fg-tag-pill">&lt;EL&gt;</span>
+                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('up')" title="Move Up">↑</button>
+                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('down')" title="Move Down">↓</button>
+                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('duplicate')" title="Duplicate">DUP</button>
+                <button type="button" class="subbar-btn px-1.5 text-[#FF3B30]" onclick="forgeryNodeAction('delete')" title="Delete">DEL</button>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <label class="inline-flex items-center gap-1 text-[10px]">TXT <input id="fg-q-color" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('color', this.value)" /></label>
+                <label class="inline-flex items-center gap-1 text-[10px]">BG <input id="fg-q-bg" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('bg', this.value)" /></label>
+                <button type="button" class="subbar-btn subbar-btn--accent" onclick="if(window.innerWidth<1024) setMobileForgeryTab('style'); document.getElementById('fg-prop-text')?.focus();">MORE STYLES</button>
+              </div>
+            </div>
+          </div>
           <div id="forgery-stage" class="fg-stage">
             <div id="forgery-drop-overlay" class="fg-drop-overlay">DROP .HTML FILE ANYWHERE TO EDIT IN FORGERY</div>
             <iframe id="forgery-canvas" class="fg-canvas-frame" sandbox="allow-same-origin" title="Forgery Visual Canvas"></iframe>
@@ -712,96 +771,133 @@
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 gap-2">
+              <div class="space-y-2">
                 <div class="field-group">
-                  <label for="fg-prop-color" class="field-label">TEXT COLOR</label>
-                  <input id="fg-prop-color" type="color" class="fg-color-inp" oninput="updateSelectedForgeryProp('color', this.value)" />
+                  <label class="field-label">QUICK TEXT COLOR</label>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" class="fg-swatch-dot" style="background:#0B0C0D" onclick="updateSelectedForgeryProp('color','#0B0C0D')" title="Ink Black"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#FFFFFF" onclick="updateSelectedForgeryProp('color','#FFFFFF')" title="White"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#C81E32" onclick="updateSelectedForgeryProp('color','#C81E32')" title="Crimson"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#2563EB" onclick="updateSelectedForgeryProp('color','#2563EB')" title="Cobalt Blue"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#15803D" onclick="updateSelectedForgeryProp('color','#15803D')" title="Forest Green"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#FFB800" onclick="updateSelectedForgeryProp('color','#FFB800')" title="Amber Gold"></button>
+                    <input id="fg-prop-color" type="color" class="fg-color-inp flex-1 min-w-[44px]" oninput="updateSelectedForgeryProp('color', this.value)" />
+                  </div>
                 </div>
                 <div class="field-group">
-                  <label for="fg-prop-bg" class="field-label">BACKGROUND</label>
-                  <div class="flex gap-1">
-                    <input id="fg-prop-bg" type="color" class="fg-color-inp flex-1" oninput="updateSelectedForgeryProp('bg', this.value)" />
+                  <label class="field-label">QUICK BACKGROUND FILL</label>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" class="fg-swatch-dot" style="background:#FFFFFF" onclick="updateSelectedForgeryProp('bg','#FFFFFF')" title="White"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#F3F4F6" onclick="updateSelectedForgeryProp('bg','#F3F4F6')" title="Soft Gray"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#0B0C0D" onclick="updateSelectedForgeryProp('bg','#0B0C0D')" title="Dark Obsidian"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#FFB800" onclick="updateSelectedForgeryProp('bg','#FFB800')" title="Gold"></button>
+                    <button type="button" class="fg-swatch-dot" style="background:#DBEAFE" onclick="updateSelectedForgeryProp('bg','#DBEAFE')" title="Sky Tint"></button>
+                    <input id="fg-prop-bg" type="color" class="fg-color-inp flex-1 min-w-[44px]" oninput="updateSelectedForgeryProp('bg', this.value)" />
                     <button type="button" class="subbar-btn px-1.5 text-[10px]" onclick="updateSelectedForgeryProp('bg', 'transparent')" title="Transparent BG">CLR</button>
                   </div>
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 gap-2">
-                <div class="field-group">
-                  <label for="fg-prop-fontsize" class="field-label">FONT SIZE (PX)</label>
-                  <input id="fg-prop-fontsize" type="number" min="10" max="96" class="field-input text-xs" oninput="updateSelectedForgeryProp('fontSize', this.value)" />
+              <div class="space-y-1.5">
+                <div class="field-label">1-TAP SPACING &amp; SHAPE</div>
+                <div class="fg-preset-row">
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','8')">TIGHT</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','20')">COMFY</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','40')">ROOMY</button>
                 </div>
-                <div class="field-group">
-                  <label for="fg-prop-fontweight" class="field-label">WEIGHT</label>
-                  <select id="fg-prop-fontweight" class="field-input text-xs" onchange="updateSelectedForgeryProp('fontWeight', this.value)">
-                    <option value="400">Regular</option>
-                    <option value="600">Semi-Bold</option>
-                    <option value="800">Bold</option>
-                    <option value="900">Black</option>
-                  </select>
+                <div class="fg-preset-row">
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','0')">SHARP</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','14')">ROUNDED</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','999')">PILL</button>
                 </div>
-              </div>
-
-              <div class="grid grid-cols-2 gap-2">
-                <div class="field-group">
-                  <label for="fg-prop-pad" class="field-label">PADDING (PX)</label>
-                  <input id="fg-prop-pad" type="number" min="0" max="160" class="field-input text-xs" oninput="updateSelectedForgeryProp('padding', this.value)" />
-                </div>
-                <div class="field-group">
-                  <label for="fg-prop-radius" class="field-label">RADIUS (PX)</label>
-                  <input id="fg-prop-radius" type="number" min="0" max="999" class="field-input text-xs" oninput="updateSelectedForgeryProp('radius', this.value)" />
+                <div class="fg-preset-row">
+                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','none')">FLAT</button>
+                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','brutal')">BRUTAL</button>
+                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','soft')">ELEVATED</button>
                 </div>
               </div>
 
-              <div class="grid grid-cols-2 gap-2">
-                <div class="field-group">
-                  <label for="fg-prop-borderw" class="field-label">BORDER (PX)</label>
-                  <input id="fg-prop-borderw" type="number" min="0" max="16" class="field-input text-xs" oninput="updateSelectedForgeryProp('borderWidth', this.value)" />
-                </div>
-                <div class="field-group">
-                  <label for="fg-prop-border-col" class="field-label">BORDER COLOR</label>
-                  <input id="fg-prop-border-col" type="color" class="fg-color-inp" oninput="updateSelectedForgeryProp('borderColor', this.value)" />
-                </div>
-              </div>
+              <details class="fg-pro-drawer">
+                <summary>PRO FINE-TUNING (PX, BORDER, GRID, CSS)</summary>
+                <div class="space-y-2.5 pt-2">
+                  <div class="grid grid-cols-2 gap-2">
+                    <div class="field-group">
+                      <label for="fg-prop-fontsize" class="field-label">FONT SIZE (PX)</label>
+                      <input id="fg-prop-fontsize" type="number" min="10" max="96" class="field-input text-xs" oninput="updateSelectedForgeryProp('fontSize', this.value)" />
+                    </div>
+                    <div class="field-group">
+                      <label for="fg-prop-fontweight" class="field-label">WEIGHT</label>
+                      <select id="fg-prop-fontweight" class="field-input text-xs" onchange="updateSelectedForgeryProp('fontWeight', this.value)">
+                        <option value="400">Regular</option>
+                        <option value="600">Semi-Bold</option>
+                        <option value="800">Bold</option>
+                        <option value="900">Black</option>
+                      </select>
+                    </div>
+                  </div>
 
-              <div class="grid grid-cols-2 gap-2">
-                <div class="field-group">
-                  <label for="fg-prop-align" class="field-label">ALIGN</label>
-                  <select id="fg-prop-align" class="field-input text-xs" onchange="updateSelectedForgeryProp('textAlign', this.value)">
-                    <option value="left">Left</option>
-                    <option value="center">Center</option>
-                    <option value="right">Right</option>
-                  </select>
-                </div>
-                <div class="field-group">
-                  <label class="field-label">SHADOW</label>
-                  <select class="field-input text-xs" onchange="updateSelectedForgeryProp('shadow', this.value)">
-                    <option value="">Choose...</option>
-                    <option value="none">None</option>
-                    <option value="brutal">Hard Brutal</option>
-                    <option value="soft">Soft Card</option>
-                    <option value="neu">Neumorphic</option>
-                    <option value="glow">Neon Glow</option>
-                  </select>
-                </div>
-              </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div class="field-group">
+                      <label for="fg-prop-pad" class="field-label">PADDING (PX)</label>
+                      <input id="fg-prop-pad" type="number" min="0" max="160" class="field-input text-xs" oninput="updateSelectedForgeryProp('padding', this.value)" />
+                    </div>
+                    <div class="field-group">
+                      <label for="fg-prop-radius" class="field-label">RADIUS (PX)</label>
+                      <input id="fg-prop-radius" type="number" min="0" max="999" class="field-input text-xs" oninput="updateSelectedForgeryProp('radius', this.value)" />
+                    </div>
+                  </div>
 
-              <div class="field-group">
-                <label class="field-label">CONTAINER LAYOUT</label>
-                <select class="field-input text-xs" onchange="updateSelectedForgeryProp('layout', this.value)">
-                  <option value="">Keep current</option>
-                  <option value="block">Block Stack</option>
-                  <option value="flex-row">Flex Row (Wrap)</option>
-                  <option value="flex-col">Flex Column</option>
-                  <option value="grid-2">2-Column Grid</option>
-                  <option value="grid-3">3-Column Grid</option>
-                </select>
-              </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div class="field-group">
+                      <label for="fg-prop-borderw" class="field-label">BORDER (PX)</label>
+                      <input id="fg-prop-borderw" type="number" min="0" max="16" class="field-input text-xs" oninput="updateSelectedForgeryProp('borderWidth', this.value)" />
+                    </div>
+                    <div class="field-group">
+                      <label for="fg-prop-border-col" class="field-label">BORDER COLOR</label>
+                      <input id="fg-prop-border-col" type="color" class="fg-color-inp" oninput="updateSelectedForgeryProp('borderColor', this.value)" />
+                    </div>
+                  </div>
 
-              <div class="field-group">
-                <label for="fg-prop-class" class="field-label">CSS CLASSES</label>
-                <input id="fg-prop-class" type="text" class="field-input text-xs" onchange="updateSelectedForgeryProp('class', this.value)" />
-              </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div class="field-group">
+                      <label for="fg-prop-align" class="field-label">ALIGN</label>
+                      <select id="fg-prop-align" class="field-input text-xs" onchange="updateSelectedForgeryProp('textAlign', this.value)">
+                        <option value="left">Left</option>
+                        <option value="center">Center</option>
+                        <option value="right">Right</option>
+                      </select>
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label">SHADOW</label>
+                      <select class="field-input text-xs" onchange="updateSelectedForgeryProp('shadow', this.value)">
+                        <option value="">Choose...</option>
+                        <option value="none">None</option>
+                        <option value="brutal">Hard Brutal</option>
+                        <option value="soft">Soft Card</option>
+                        <option value="neu">Neumorphic</option>
+                        <option value="glow">Neon Glow</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="field-group">
+                    <label class="field-label">CONTAINER LAYOUT</label>
+                    <select class="field-input text-xs" onchange="updateSelectedForgeryProp('layout', this.value)">
+                      <option value="">Keep current</option>
+                      <option value="block">Block Stack</option>
+                      <option value="flex-row">Flex Row (Wrap)</option>
+                      <option value="flex-col">Flex Column</option>
+                      <option value="grid-2">2-Column Grid</option>
+                      <option value="grid-3">3-Column Grid</option>
+                    </select>
+                  </div>
+
+                  <div class="field-group">
+                    <label for="fg-prop-class" class="field-label">CSS CLASSES</label>
+                    <input id="fg-prop-class" type="text" class="field-input text-xs" onchange="updateSelectedForgeryProp('class', this.value)" />
+                  </div>
+                </div>
+              </details>
             </div>
 
             <div class="pop-divider"></div>
