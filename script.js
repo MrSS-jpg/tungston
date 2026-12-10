@@ -229,7 +229,7 @@ function applyViewChange(viewId, pushHistory = true) {
   if (tab) tab.classList.add('active');
 
   const hash = `#${viewId}`;
-  if (window.location.hash !== hash) {
+  if (window.location.hash !== hash && !isSupabaseCallbackHash(window.location.hash)) {
     try {
       if (pushHistory) history.pushState({ view: viewId }, '', hash);
       else history.replaceState({ view: viewId }, '', hash);
@@ -279,7 +279,12 @@ function initInitialRoute() {
 
 function syncViewFromLocation() {
   const rawHash = window.location.hash || '';
-  if (isSupabaseCallbackHash(rawHash)) return;
+  if (isSupabaseCallbackHash(rawHash)) {
+    if (/^#google-(?:setup-needed|auth-cancelled|auth-error)$/i.test(rawHash)) {
+      handleGoogleCallbackHashes();
+    }
+    return;
+  }
   const hash = rawHash.toLowerCase().replace('#', '');
   const target = ['ai', 'playground', 'forgery', 'dashboard'].includes(hash) ? hash : 'dashboard';
   if (target !== currentView) applyViewChange(target, false);
