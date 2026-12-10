@@ -95,6 +95,50 @@ function updateThemeIcon() {
   updateToneUI();
 }
 
+/* ============================================================
+   CHRISTMAS FESTIVE THEME (REMOVABLE MODULE)
+   ============================================================ */
+function updateChristmasUI() {
+  const isOn = document.documentElement.dataset.christmas === 'on';
+  const word = document.getElementById('xmas-toggle-word');
+  const btn = document.getElementById('xmas-toggle-btn');
+  if (word) word.textContent = isOn ? 'ON' : 'OFF';
+  if (btn) btn.classList.toggle('active', isOn);
+  const layer = document.getElementById('xmas-snow-layer');
+  if (!layer) return;
+  if (!isOn) {
+    layer.textContent = '';
+    return;
+  }
+  if (layer.childElementCount > 0) return;
+  for (let i = 0; i < 14; i++) {
+    const flake = document.createElement('span');
+    flake.className = 'xmas-flake';
+    const size = 4 + (i % 3) * 2;
+    flake.style.width = `${size}px`;
+    flake.style.height = `${size}px`;
+    flake.style.left = `${(i * 7.2 + (i % 2) * 3) % 98}%`;
+    flake.style.animationDuration = `${7 + (i % 5) * 2.2}s`;
+    flake.style.animationDelay = `${-(i * 0.9)}s`;
+    layer.appendChild(flake);
+  }
+}
+
+function toggleChristmasTheme() {
+  const wasOn = document.documentElement.dataset.christmas === 'on';
+  playMechanicalClick(wasOn ? 520 : 840);
+  if (wasOn) {
+    delete document.documentElement.dataset.christmas;
+    try { localStorage.setItem('tungston:christmas', 'off'); } catch (_) {}
+    showToast('Festive Christmas UI turned off');
+  } else {
+    document.documentElement.dataset.christmas = 'on';
+    try { localStorage.setItem('tungston:christmas', 'on'); } catch (_) {}
+    showToast('Festive Christmas UI active (turn off anytime in TONE)');
+  }
+  updateChristmasUI();
+}
+
 // ============================================================
 // 2. TOAST & INLINE BANNERS (ZERO NATIVE ALERT/CONFIRM/PROMPT)
 // ============================================================
@@ -132,7 +176,7 @@ let isTransitioning = false;
 
 function switchView(viewId, skipShutter = false) {
   if (currentView === viewId || isTransitioning) return;
-  if (!['dashboard', 'ai', 'playground'].includes(viewId)) viewId = 'dashboard';
+  if (!['dashboard', 'ai', 'playground', 'forgery'].includes(viewId)) viewId = 'dashboard';
 
   if (skipShutter) {
     applyViewChange(viewId);
@@ -144,7 +188,8 @@ function switchView(viewId, skipShutter = false) {
   const labels = {
     dashboard: 'MOUNTING HOME...',
     ai: 'MOUNTING TUNGSTON AI...',
-    playground: 'MOUNTING PLAYGROUND...'
+    playground: 'MOUNTING PLAYGROUND...',
+    forgery: 'MOUNTING FORGERY...'
   };
 
   if (!shutter) {
@@ -201,6 +246,8 @@ function applyViewChange(viewId, pushHistory = true) {
     }
     if (window.innerWidth >= 1024) setDeskTab(playgroundDeskTab);
     else setMobilePlaygroundTab(playgroundMobileTab);
+  } else if (viewId === 'forgery') {
+    if (typeof initForgeryStudio === 'function') initForgeryStudio();
   }
 }
 
@@ -216,7 +263,9 @@ function initInitialRoute() {
     return;
   }
   const hash = rawHash.toLowerCase().replace('#', '');
-  if (hash === 'playground' || path.includes('playground') || path.includes('builder')) {
+  if (hash === 'forgery' || path.includes('forgery')) {
+    applyViewChange('forgery', false);
+  } else if (hash === 'playground' || path.includes('playground') || path.includes('builder')) {
     applyViewChange('playground', false);
   } else if (hash === 'ai' || hash === 'chat' || path.includes('/ai') || path.includes('/chat')) {
     applyViewChange('ai', false);
@@ -229,7 +278,7 @@ function syncViewFromLocation() {
   const rawHash = window.location.hash || '';
   if (isSupabaseCallbackHash(rawHash)) return;
   const hash = rawHash.toLowerCase().replace('#', '');
-  const target = ['ai', 'playground', 'dashboard'].includes(hash) ? hash : 'dashboard';
+  const target = ['ai', 'playground', 'forgery', 'dashboard'].includes(hash) ? hash : 'dashboard';
   if (target !== currentView) applyViewChange(target, false);
 }
 window.addEventListener('hashchange', syncViewFromLocation);
@@ -1703,10 +1752,10 @@ async function submitChatPrompt(prompt, attachments = []) {
 
   const isExplicitSearch = webSearchMode === 'on' || prompt.trim().toLowerCase().startsWith('/search');
   const initialStatus = isExplicitSearch
-    ? 'Searching live web...'
+    ? 'Searching the web...'
     : webSearchMode === 'auto'
-      ? 'Checking live web & thinking...'
-      : 'Thinking...';
+      ? 'Checking & typing...'
+      : 'On it...';
 
   const assistantIdx = convo.messages.length;
   convo.messages.push({
@@ -2295,6 +2344,213 @@ function exportAllChats() {
   showToast('Full archive exported (.md)');
 }
 
+function exportAllChatsJson() {
+  const payload = {
+    source: 'tungston',
+    exportedAt: new Date().toISOString(),
+    conversations: conversations.slice(0, 30),
+  };
+  downloadFile(`tungston-chats-${Date.now()}.json`, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8;');
+  showToast('Full archive exported (.json)');
+}
+
+const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_IMPORT_SESSIONS = 8;
+const MAX_IMPORT_MSGS = 30;
+const MAX_IMPORT_MSG_CHARS = 12000;
+const MAX_IMPORT_THREAD_JSON = 72000;
+
+function extractChatGptMappingMessages(mapping, currentNode) {
+  if (!mapping || typeof mapping !== 'object') return [];
+  const orderedNodes = [];
+  if (currentNode && mapping[currentNode]) {
+    let cur = mapping[currentNode];
+    const seen = new Set();
+    while (cur && cur.id && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      orderedNodes.push(cur);
+      cur = cur.parent ? mapping[cur.parent] : null;
+    }
+    orderedNodes.reverse();
+  } else {
+    orderedNodes.push(
+      ...Object.values(mapping).sort((a, b) => (a?.message?.create_time || 0) - (b?.message?.create_time || 0))
+    );
+  }
+  const out = [];
+  for (const node of orderedNodes) {
+    const msg = node?.message;
+    const roleRaw = msg?.author?.role;
+    if (roleRaw !== 'user' && roleRaw !== 'assistant') continue;
+    const parts = Array.isArray(msg?.content?.parts) ? msg.content.parts : typeof msg?.content?.text === 'string' ? [msg.content.text] : [];
+    const text = parts
+      .map((p) => (typeof p === 'string' ? p : p?.text || ''))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+    if (!text) continue;
+    out.push({ role: roleRaw, content: text.slice(0, MAX_IMPORT_MSG_CHARS), time: '' });
+  }
+  return out;
+}
+
+function extractTextTranscriptMessages(raw) {
+  const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let activeRole = null;
+  let buf = [];
+  const flush = () => {
+    const body = buf.join('\n').trim();
+    if (activeRole && body) {
+      out.push({ role: activeRole, content: body.slice(0, MAX_IMPORT_MSG_CHARS), time: '' });
+    }
+    buf = [];
+  };
+  for (const line of lines) {
+    const roleMatch = line.match(/^(?:#{1,3}\s*)?(?:\*\*)?(user|human|you|assistant|chatgpt|claude|gemini|grok|ai|tungston)(?:\*\*)?(?:\s*:|\s*$)/i);
+    if (roleMatch && roleMatch[0].length < 40) {
+      flush();
+      const kw = roleMatch[1].toLowerCase();
+      activeRole = kw === 'user' || kw === 'human' || kw === 'you' ? 'user' : 'assistant';
+      const remainder = line.slice(roleMatch[0].length).replace(/^[:\-\s]+/, '').trim();
+      if (remainder) buf.push(remainder);
+    } else {
+      buf.push(line);
+    }
+  }
+  flush();
+  return out;
+}
+
+function normalizeImportedConversation(titleRaw, msgsRaw, sourceTag) {
+  const msgs = (Array.isArray(msgsRaw) ? msgsRaw : [])
+    .filter((m) => m && typeof m.content === 'string' && m.content.trim())
+    .slice(-MAX_IMPORT_MSGS)
+    .map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.content.trim().slice(0, MAX_IMPORT_MSG_CHARS),
+      time: typeof m.time === 'string' ? m.time.slice(0, 16) : '',
+      ...(m.role === 'assistant' && sourceTag ? { model: `IMPORTED · ${sourceTag}` } : {}),
+    }));
+  if (!msgs.length) return null;
+  const session = createEmptySession(String(titleRaw || 'Imported Chat').trim().slice(0, 80) || 'Imported Chat');
+  session.messages = msgs;
+  while (JSON.stringify(session).length > MAX_IMPORT_THREAD_JSON && session.messages.length > 2) {
+    session.messages.shift();
+  }
+  return JSON.stringify(session).length <= MAX_IMPORT_THREAD_JSON ? session : null;
+}
+
+function parseExternalChatPayload(rawText, fallbackName = 'Imported Chat') {
+  const text = String(rawText || '').trim();
+  if (!text) return [];
+  const sessions = [];
+
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.conversations)
+          ? parsed.conversations
+          : parsed?.mapping || parsed?.chat_messages || parsed?.messages
+            ? [parsed]
+            : [];
+
+      // Case 1: Array of raw {role, content} messages
+      if (list.length && list[0]?.role && typeof list[0]?.content === 'string' && !list[0]?.messages && !list[0]?.mapping) {
+        const s = normalizeImportedConversation(fallbackName, list, 'JSON');
+        return s ? [s] : [];
+      }
+
+      for (const item of list.slice(0, MAX_IMPORT_SESSIONS)) {
+        if (!item || typeof item !== 'object') continue;
+        if (item.mapping) {
+          const msgs = extractChatGptMappingMessages(item.mapping, item.current_node);
+          const s = normalizeImportedConversation(item.title || 'ChatGPT Chat', msgs, 'CHATGPT');
+          if (s) sessions.push(s);
+        } else if (Array.isArray(item.chat_messages)) {
+          const msgs = item.chat_messages.map((m) => ({
+            role: m?.sender === 'human' || m?.role === 'user' ? 'user' : 'assistant',
+            content: typeof m?.text === 'string'
+              ? m.text
+              : Array.isArray(m?.content)
+                ? m.content.map((p) => p?.text || '').join('\n')
+                : String(m?.content || ''),
+          }));
+          const s = normalizeImportedConversation(item.name || item.title || 'Claude Chat', msgs, 'CLAUDE');
+          if (s) sessions.push(s);
+        } else if (Array.isArray(item.messages)) {
+          const s = normalizeImportedConversation(item.title || fallbackName, item.messages, String(parsed?.source || 'JSON').toUpperCase());
+          if (s) sessions.push(s);
+        }
+      }
+      if (sessions.length) return sessions;
+    } catch (_) {}
+  }
+
+  // Fallback: Markdown or plain text transcript
+  const mdSections = text.split(/\n---\n/);
+  for (const sec of mdSections.slice(0, MAX_IMPORT_SESSIONS)) {
+    const titleMatch = sec.match(/^#{1,2}\s+(.+)$/m);
+    const msgs = extractTextTranscriptMessages(sec);
+    const s = normalizeImportedConversation(titleMatch?.[1] || fallbackName, msgs, 'TEXT');
+    if (s) sessions.push(s);
+  }
+  return sessions;
+}
+
+function applyImportedChats(rawText, label) {
+  const statusEl = document.getElementById('import-chats-status');
+  const setStatus = (msg) => {
+    if (!statusEl) return;
+    statusEl.textContent = msg;
+    statusEl.classList.remove('hidden');
+  };
+  if (rawText.length > MAX_IMPORT_FILE_BYTES) {
+    setStatus('File or paste exceeds the 2 MB browser safety limit.');
+    return showToast('Import capped at 2 MB to keep things fast.');
+  }
+  const imported = parseExternalChatPayload(rawText, label);
+  if (!imported.length) {
+    setStatus('No valid conversations found. Supports ChatGPT JSON, Claude JSON, Tungston JSON, or User:/Assistant: text.');
+    return showToast('Could not detect chats in that input.');
+  }
+  conversations = [...imported, ...conversations].slice(0, 30);
+  activeConversationId = imported[0].id;
+  saveConversations();
+  renderChatUI();
+  updateContextGauge();
+  const totalMsgs = imported.reduce((sum, s) => sum + s.messages.length, 0);
+  setStatus(`Imported ${imported.length} chat(s) (${totalMsgs} msgs) locally — no server bombardment.`);
+  showToast(`Imported ${imported.length} chat(s) into Tungston AI!`);
+}
+
+async function handleImportChatsFile(inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  if (file.size > MAX_IMPORT_FILE_BYTES) {
+    showToast('File too large (max 2 MB)');
+    inputEl.value = '';
+    return;
+  }
+  try {
+    const txt = await file.text();
+    applyImportedChats(txt, file.name.replace(/\.\w+$/, ''));
+  } catch (_) {
+    showToast('Could not read selected file');
+  }
+  inputEl.value = '';
+}
+
+function handleImportChatsPaste() {
+  const ta = document.getElementById('import-chats-paste');
+  const val = (ta?.value || '').trim();
+  if (!val) return showToast('Paste a chat export or transcript first');
+  applyImportedChats(val, 'Pasted Chat');
+  if (ta) ta.value = '';
+}
+
 function downloadFile(filename, content, mime) {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -2839,6 +3095,7 @@ if (chatInputEl) {
 
 window.addEventListener('DOMContentLoaded', () => {
   updateThemeIcon();
+  updateChristmasUI();
   initSupabaseAuth();
   initBlueprints();
   initSplitterDrag();
@@ -3525,6 +3782,7 @@ const MALITY_ACTION_META = {
   'NAV:dashboard': { label: 'Go to Home ->' },
   'NAV:ai': { label: 'Open Tungston AI ->' },
   'NAV:playground': { label: 'Open Playground ->' },
+  'NAV:forgery': { label: 'Open Forgery Editor ->' },
   'OPEN:drop': { label: 'Open 3h Live Drop ->' },
   'OPEN:settings': { label: 'Open API Keys ->' },
   'OPEN:auth': { label: 'Open Sign In ->' },
@@ -3568,6 +3826,7 @@ function executeMalityAction(token) {
   if (token === 'NAV:dashboard') return switchView('dashboard');
   if (token === 'NAV:ai') return switchView('ai');
   if (token === 'NAV:playground') return switchView('playground');
+  if (token === 'NAV:forgery') return switchView('forgery');
   if (token === 'OPEN:settings') return openSettingsModal('keys');
   if (token === 'OPEN:auth') return openAuthModal();
   if (token === 'OPEN:urlreader') {
@@ -4073,20 +4332,42 @@ function toggleContinuousVoiceReplies() {
   if (!continuousVoiceReplies && 'speechSynthesis' in window) window.speechSynthesis.cancel();
 }
 
+function pickNaturalVoice() {
+  if (!('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return null;
+  const preferred = [
+    /Microsoft .*Natural/i,
+    /Google US English/i,
+    /Google UK English Female/i,
+    /Samantha|Ava|Allison|Daniel|Karen/i,
+    /Neural|Natural/i,
+  ];
+  for (const rx of preferred) {
+    const found = voices.find((v) => rx.test(v.name) && /^en/i.test(v.lang || 'en'));
+    if (found) return found;
+  }
+  return voices.find((v) => /^en/i.test(v.lang || '')) || voices[0];
+}
+
 function speakRawText(text) {
   if (!('speechSynthesis' in window)) {
     return showToast('Speech output not supported in this browser');
   }
   window.speechSynthesis.cancel();
   const clean = String(text || '')
-    .replace(/```[\s\S]*?```/g, ' code block omitted ')
+    .replace(/```[\s\S]*?```/g, ' I put that code block on your screen. ')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/[#*_`>]/g, '')
+    .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 1200);
   if (!clean) return;
   const utter = new SpeechSynthesisUtterance(clean);
-  utter.rate = 1.04;
+  const voice = pickNaturalVoice();
+  if (voice) utter.voice = voice;
+  utter.rate = 1.0;
+  utter.pitch = 1.0;
   window.speechSynthesis.speak(utter);
 }
 
@@ -4548,6 +4829,9 @@ function renderCmdPaletteResults(query) {
     { label: 'Go to Home Dashboard', tag: 'VIEW', run: () => switchView('dashboard') },
     { label: 'Open Tungston AI Chat', tag: 'VIEW', run: () => switchView('ai') },
     { label: 'Open Playground Studio', tag: 'VIEW', run: () => switchView('playground') },
+    { label: 'Open Forgery Visual HTML Editor', tag: 'FORGE', run: () => switchView('forgery') },
+    { label: 'Import Chats from ChatGPT / Claude', tag: 'MIGRATE', run: () => openSettingsModal('session') },
+    { label: 'Toggle Festive Christmas UI Mode', tag: 'XMAS', run: () => toggleChristmasTheme() },
     { label: 'Open 3-Hour Live Drop (20 Blank Sites)', tag: 'DEPLOY', run: () => { switchView('playground', true); openDropModal(); } },
     { label: 'Start New AI Conversation', tag: 'CHAT', run: () => { switchView('ai', true); newChat(); } },
     { label: 'Open 2-Model Playground Arena', tag: 'COMPARE', run: () => { switchView('playground', true); openArenaCompare(); } },
@@ -4658,6 +4942,17 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     openCmdPalette();
     return;
+  }
+  if (currentView === 'forgery' && (e.ctrlKey || e.metaKey) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName || '')) {
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey && typeof undoForgery === 'function') {
+      e.preventDefault();
+      return undoForgery();
+    }
+    if ((k === 'y' || (k === 'z' && e.shiftKey)) && typeof redoForgery === 'function') {
+      e.preventDefault();
+      return redoForgery();
+    }
   }
   if (e.key === 'Escape') {
     const openPops = document.querySelectorAll('.brutalist-popover.open');

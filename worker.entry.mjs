@@ -91,7 +91,7 @@ export default {
         ? new Request(new URL(`${lower}${url.search}`, url.origin).toString(), request)
         : request;
       let res = await env.ASSETS.fetch(targetReq);
-      if (res.status === 404 && ['/ai', '/chat', '/playground', '/builder'].includes(lower)) {
+      if (res.status === 404 && ['/ai', '/chat', '/playground', '/builder', '/forgery'].includes(lower)) {
         res = await env.ASSETS.fetch(
           new Request(new URL(`${lower}.html${url.search}`, url.origin).toString(), request)
         );

@@ -25,6 +25,9 @@
       if (savedTone && /^(gold|cobalt|vermilion|phosphor|violet|mono)$/.test(savedTone) && savedTone !== 'gold') {
         document.documentElement.dataset.tone = savedTone;
       }
+      if (localStorage.getItem('tungston:christmas') === 'on') {
+        document.documentElement.dataset.christmas = 'on';
+      }
     } catch (_) {}
   </script>
   <link rel="stylesheet" href="style.css">
@@ -33,6 +36,8 @@
 
   <!-- Subtle Industrial Grain -->
   <div class="grain" aria-hidden="true"></div>
+  <!-- Optional Removable Holiday Snow Layer -->
+  <div id="xmas-snow-layer" class="xmas-snow-layer" aria-hidden="true"></div>
 
   <!-- Mechanical Matrix Shutter Overlay -->
   <div id="matrix-shutter" class="matrix-shutter" aria-hidden="true">
@@ -65,6 +70,9 @@
       <button type="button" id="tab-playground" class="switcher-btn" onclick="switchView('playground')">
         <span class="hidden sm:inline">PLAYGROUND</span><span class="sm:hidden">STUDIO</span>
       </button>
+      <button type="button" id="tab-forgery" class="switcher-btn" onclick="switchView('forgery')">
+        <span class="hidden sm:inline">FORGERY</span><span class="sm:hidden">FORGE</span>
+      </button>
     </nav>
 
     <div class="topbar-right">
@@ -82,6 +90,10 @@
           <button type="button" class="pop-item" onclick="toggleTheme()">
             <span>MODE (LIGHT / DARK)</span>
             <span id="theme-mode-word">LIGHT</span>
+          </button>
+          <button type="button" id="xmas-toggle-btn" class="pop-item" onclick="toggleChristmasTheme()">
+            <span>FESTIVE XMAS UI</span>
+            <span id="xmas-toggle-word">OFF</span>
           </button>
           <div class="pop-divider"></div>
           <div class="text-[10px] font-black opacity-75 px-1">BRUTALIST COLOR TONE</div>
@@ -138,6 +150,10 @@
           <button type="button" id="home-pool-pill" class="quick-pill quick-pill--pool" onclick="switchView('playground', true); openDropModal();" title="View 20 free 3-hour Cloudflare Live Drop slots">
             <span class="station__dot"></span>
             <span id="home-pool-pill-text">20 LIVE SITES FREE</span>
+          </button>
+          <button type="button" class="quick-pill" onclick="switchView('forgery')" title="Open Forgery drag-and-drop visual HTML editor">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            <span>Forgery GUI Editor</span>
           </button>
         </div>
       </section>
@@ -263,6 +279,7 @@
               </div>
               <div class="pop-divider"></div>
               <button type="button" id="ai-share-btn" class="pop-item" onclick="closeMenuPopovers(); shareActiveConversation()"><span>Share Chat Snapshot</span><span>/SHARE</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('session')"><span>Import / Export Chats</span><span>IMPORT</span></button>
               <button type="button" id="btn-auto-speak" class="pop-item" onclick="toggleContinuousVoiceReplies()"><span>Auto-Speak Replies</span><span id="auto-speak-word">OFF</span></button>
               <button type="button" id="btn-open-settings" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal()"><span>API Keys &amp; Export</span><span id="byok-status-badge">SETTINGS</span></button>
               <button type="button" class="pop-item" onclick="closeMenuPopovers(); openCmdPalette()"><span>Quick Palette</span><span>CTRL+K</span></button>
@@ -458,6 +475,7 @@
               <button type="button" id="zip-pg-btn" class="pop-item" onclick="closeMenuPopovers(); downloadPlaygroundZip()"><span>Download Project .ZIP</span><span>.ZIP</span></button>
               <div class="pop-divider"></div>
               <button type="button" id="compare-pg-btn" class="pop-item" onclick="closeMenuPopovers(); openArenaCompare()"><span>Compare 2 Models (Arena)</span><span>VS</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openForgeryWithHtml(currentHtml)"><span>Edit Visually in FORGERY</span><span>FORGE</span></button>
               <button type="button" id="focus-mode-btn" class="pop-item" onclick="closeMenuPopovers(); toggleFocusMode()"><span>Fullscreen Preview Focus</span><span>FOCUS</span></button>
             </div>
           </div>
@@ -561,6 +579,257 @@
             <pre id="code-display" class="pg-code-pre"></pre>
           </div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================
+       VIEW 4: FORGERY — GUI VISUAL HTML WEBSITE EDITOR & THEMER
+       ============================================================ -->
+  <section id="view-forgery" class="app-view">
+    <div class="forgery-view">
+      <div class="playground-subbar">
+        <div class="pg-bar-group">
+          <input id="fg-html-file-input" type="file" accept=".html,.htm,.txt,text/html" class="hidden" onchange="handleForgeryHtmlImport(this)" />
+          <button type="button" class="subbar-btn subbar-btn--accent" onclick="document.getElementById('fg-html-file-input').click()" title="Upload or drag an existing .html file to visually edit">
+            <span>UPLOAD .HTML</span>
+          </button>
+          <button type="button" class="subbar-btn hidden sm:inline-flex" onclick="importPlaygroundToForgery()" title="Load current Playground build into Forgery">
+            <span>FROM PLAYGROUND</span>
+          </button>
+          <button type="button" class="subbar-btn" onclick="resetForgeryBlank()" title="Reset to starter layout">
+            <span>STARTER</span>
+          </button>
+          <div class="seg-group hidden md:flex" role="group" aria-label="Forgery mode">
+            <button id="fg-mode-design" type="button" onclick="setForgeryMode('design')" class="seg-btn active">DESIGN</button>
+            <button id="fg-mode-preview" type="button" onclick="setForgeryMode('preview')" class="seg-btn">PREVIEW</button>
+          </div>
+        </div>
+
+        <div class="pg-bar-group">
+          <div class="seg-group hidden lg:flex" role="group" aria-label="Canvas width">
+            <button id="fg-vp-desktop" type="button" onclick="setForgeryViewport('desktop')" class="seg-btn active">DESKTOP</button>
+            <button id="fg-vp-mobile" type="button" onclick="setForgeryViewport('mobile')" class="seg-btn">MOBILE</button>
+          </div>
+          <button type="button" class="subbar-btn" onclick="undoForgery()" title="Undo (Ctrl+Z)">UNDO</button>
+          <button type="button" class="subbar-btn hidden sm:inline-flex" onclick="redoForgery()" title="Redo (Ctrl+Y)">REDO</button>
+          <div class="popover-wrap" id="fg-export-wrap">
+            <button type="button" id="fg-export-btn" class="subbar-btn subbar-btn--accent" onclick="toggleMenuPopover('fg-export-menu')">
+              <span>EXPORT / LIVE ▾</span>
+            </button>
+            <div id="fg-export-menu" class="brutalist-popover" role="menu">
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportForgeryHtml()"><span>Download .HTML File</span><span>HTML</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportForgeryZip()"><span>Download Project .ZIP</span><span>.ZIP</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openForgeryCodeModal()"><span>Edit / Copy Raw HTML</span><span>&lt;/&gt;</span></button>
+              <div class="pop-divider"></div>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); publishForgeryPermanent()"><span>Publish Link (/app/:id)</span><span>SHARE</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); sendForgeryToPlayground(true)"><span>Deploy to 3h Live Drop</span><span>DROP</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); sendForgeryToPlayground(false)"><span>Send to AI Playground</span><span>STUDIO</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile Forgery Tabs (<1024px) -->
+      <div class="pg-mobile-tabs flex lg:hidden">
+        <button id="fg-mob-blocks" type="button" onclick="setMobileForgeryTab('blocks')" class="mob-pg-tab">BLOCKS &amp; THEMES</button>
+        <button id="fg-mob-canvas" type="button" onclick="setMobileForgeryTab('canvas')" class="mob-pg-tab active">CANVAS</button>
+        <button id="fg-mob-style" type="button" onclick="setMobileForgeryTab('style')" class="mob-pg-tab">INSPECT</button>
+      </div>
+
+      <!-- 3-Pane Visual HTML Workspace -->
+      <div class="fg-workspace">
+        <!-- Left Palette: Blocks / Themes / Layers -->
+        <aside id="fg-pane-blocks" class="fg-sidebar fg-sidebar--left">
+          <div class="pg-drawer__tabs">
+            <button id="fg-ltab-blocks" type="button" onclick="setForgeryLeftTab('blocks')" class="pg-drawer__tab active">BLOCKS</button>
+            <button id="fg-ltab-themes" type="button" onclick="setForgeryLeftTab('themes')" class="pg-drawer__tab">THEMES</button>
+            <button id="fg-ltab-layers" type="button" onclick="setForgeryLeftTab('layers')" class="pg-drawer__tab">LAYERS</button>
+          </div>
+
+          <div id="fg-lpane-blocks" class="fg-scroll-pane">
+            <div class="text-[10px] font-bold opacity-70 mb-2">DRAG ONTO CANVAS OR CLICK TO ADD</div>
+            <div id="fg-blocks-list" class="space-y-1.5"></div>
+          </div>
+
+          <div id="fg-lpane-themes" class="fg-scroll-pane hidden">
+            <div class="text-[10px] font-bold opacity-70 mb-2">1-CLICK FULL DESIGN SYSTEM</div>
+            <div id="fg-themes-grid" class="fg-themes-grid"></div>
+          </div>
+
+          <div id="fg-lpane-layers" class="fg-scroll-pane hidden">
+            <div class="text-[10px] font-bold opacity-70 mb-2">PAGE ELEMENT TREE</div>
+            <div id="fg-layers-list" class="space-y-1"></div>
+          </div>
+        </aside>
+
+        <!-- Center Visual Canvas -->
+        <div id="fg-pane-canvas" class="fg-stage-wrap mob-active">
+          <div id="forgery-stage" class="fg-stage">
+            <div id="forgery-drop-overlay" class="fg-drop-overlay">DROP .HTML FILE ANYWHERE TO EDIT IN FORGERY</div>
+            <iframe id="forgery-canvas" class="fg-canvas-frame" sandbox="allow-same-origin" title="Forgery Visual Canvas"></iframe>
+          </div>
+        </div>
+
+        <!-- Right Property Inspector -->
+        <aside id="fg-pane-style" class="fg-sidebar fg-sidebar--right">
+          <div class="fg-insp-head">
+            <span class="font-black text-[11px]">INSPECTOR</span>
+            <span id="fg-sel-tag" class="fg-tag-pill">PAGE ROOT</span>
+          </div>
+
+          <div class="fg-scroll-pane space-y-3">
+            <div id="fg-inspector-empty" class="bp-card text-[11px] space-y-1.5">
+              <div class="font-black">CLICK ANY ELEMENT ON CANVAS</div>
+              <div class="opacity-80 leading-relaxed">Click an item to edit colors, spacing, links, fonts, and layout — or <strong>double-click</strong> text to edit inline. Drag in any <code class="inline-code">.html</code> file anytime.</div>
+            </div>
+
+            <div id="fg-inspector-controls" class="space-y-2.5 hidden">
+              <div class="grid grid-cols-5 gap-1">
+                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('up')" title="Move Up">↑</button>
+                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('down')" title="Move Down">↓</button>
+                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('parent')" title="Select Parent Box">↖</button>
+                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('duplicate')" title="Duplicate Element">DUP</button>
+                <button type="button" class="subbar-btn justify-center text-[#FF3B30]" onclick="forgeryNodeAction('delete')" title="Remove Element">DEL</button>
+              </div>
+
+              <div id="fg-text-group" class="field-group">
+                <label for="fg-prop-text" class="field-label">TEXT CONTENT</label>
+                <textarea id="fg-prop-text" rows="2" class="pg-textarea text-xs" oninput="updateSelectedForgeryProp('text', this.value)"></textarea>
+              </div>
+
+              <div id="fg-href-group" class="field-group hidden">
+                <label for="fg-prop-href" class="field-label">LINK URL (HREF)</label>
+                <input id="fg-prop-href" type="text" class="field-input text-xs" placeholder="#contact or https://..." onchange="updateSelectedForgeryProp('href', this.value)" />
+              </div>
+
+              <div id="fg-src-group" class="field-group hidden">
+                <label for="fg-prop-src" class="field-label">IMAGE URL OR UPLOAD</label>
+                <div class="flex gap-1.5">
+                  <input id="fg-prop-src" type="text" class="field-input flex-1 text-xs" onchange="updateSelectedForgeryProp('src', this.value)" />
+                  <input id="fg-img-upload" type="file" accept="image/*" class="hidden" onchange="handleForgeryImgUpload(this)" />
+                  <button type="button" class="subbar-btn" onclick="document.getElementById('fg-img-upload').click()">UP</button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div class="field-group">
+                  <label for="fg-prop-color" class="field-label">TEXT COLOR</label>
+                  <input id="fg-prop-color" type="color" class="fg-color-inp" oninput="updateSelectedForgeryProp('color', this.value)" />
+                </div>
+                <div class="field-group">
+                  <label for="fg-prop-bg" class="field-label">BACKGROUND</label>
+                  <div class="flex gap-1">
+                    <input id="fg-prop-bg" type="color" class="fg-color-inp flex-1" oninput="updateSelectedForgeryProp('bg', this.value)" />
+                    <button type="button" class="subbar-btn px-1.5 text-[10px]" onclick="updateSelectedForgeryProp('bg', 'transparent')" title="Transparent BG">CLR</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div class="field-group">
+                  <label for="fg-prop-fontsize" class="field-label">FONT SIZE (PX)</label>
+                  <input id="fg-prop-fontsize" type="number" min="10" max="96" class="field-input text-xs" oninput="updateSelectedForgeryProp('fontSize', this.value)" />
+                </div>
+                <div class="field-group">
+                  <label for="fg-prop-fontweight" class="field-label">WEIGHT</label>
+                  <select id="fg-prop-fontweight" class="field-input text-xs" onchange="updateSelectedForgeryProp('fontWeight', this.value)">
+                    <option value="400">Regular</option>
+                    <option value="600">Semi-Bold</option>
+                    <option value="800">Bold</option>
+                    <option value="900">Black</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div class="field-group">
+                  <label for="fg-prop-pad" class="field-label">PADDING (PX)</label>
+                  <input id="fg-prop-pad" type="number" min="0" max="160" class="field-input text-xs" oninput="updateSelectedForgeryProp('padding', this.value)" />
+                </div>
+                <div class="field-group">
+                  <label for="fg-prop-radius" class="field-label">RADIUS (PX)</label>
+                  <input id="fg-prop-radius" type="number" min="0" max="999" class="field-input text-xs" oninput="updateSelectedForgeryProp('radius', this.value)" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div class="field-group">
+                  <label for="fg-prop-borderw" class="field-label">BORDER (PX)</label>
+                  <input id="fg-prop-borderw" type="number" min="0" max="16" class="field-input text-xs" oninput="updateSelectedForgeryProp('borderWidth', this.value)" />
+                </div>
+                <div class="field-group">
+                  <label for="fg-prop-border-col" class="field-label">BORDER COLOR</label>
+                  <input id="fg-prop-border-col" type="color" class="fg-color-inp" oninput="updateSelectedForgeryProp('borderColor', this.value)" />
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <div class="field-group">
+                  <label for="fg-prop-align" class="field-label">ALIGN</label>
+                  <select id="fg-prop-align" class="field-input text-xs" onchange="updateSelectedForgeryProp('textAlign', this.value)">
+                    <option value="left">Left</option>
+                    <option value="center">Center</option>
+                    <option value="right">Right</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label">SHADOW</label>
+                  <select class="field-input text-xs" onchange="updateSelectedForgeryProp('shadow', this.value)">
+                    <option value="">Choose...</option>
+                    <option value="none">None</option>
+                    <option value="brutal">Hard Brutal</option>
+                    <option value="soft">Soft Card</option>
+                    <option value="neu">Neumorphic</option>
+                    <option value="glow">Neon Glow</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label">CONTAINER LAYOUT</label>
+                <select class="field-input text-xs" onchange="updateSelectedForgeryProp('layout', this.value)">
+                  <option value="">Keep current</option>
+                  <option value="block">Block Stack</option>
+                  <option value="flex-row">Flex Row (Wrap)</option>
+                  <option value="flex-col">Flex Column</option>
+                  <option value="grid-2">2-Column Grid</option>
+                  <option value="grid-3">3-Column Grid</option>
+                </select>
+              </div>
+
+              <div class="field-group">
+                <label for="fg-prop-class" class="field-label">CSS CLASSES</label>
+                <input id="fg-prop-class" type="text" class="field-input text-xs" onchange="updateSelectedForgeryProp('class', this.value)" />
+              </div>
+            </div>
+
+            <div class="pop-divider"></div>
+
+            <div class="space-y-2">
+              <div class="field-label">PAGE SETTINGS</div>
+              <div class="field-group">
+                <label for="fg-page-title" class="field-label text-[9px]">PAGE TITLE</label>
+                <input id="fg-page-title" type="text" class="field-input text-xs" onchange="updateForgeryPageMeta('title', this.value)" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="field-group">
+                  <label for="fg-page-bg" class="field-label text-[9px]">PAGE BG</label>
+                  <input id="fg-page-bg" type="color" class="fg-color-inp" oninput="updateForgeryPageMeta('bg', this.value)" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label text-[9px]">PAGE FONT</label>
+                  <select class="field-input text-xs" onchange="updateForgeryPageMeta('font', this.value)">
+                    <option value="sans">Modern Sans</option>
+                    <option value="mono">IBM Plex Mono</option>
+                    <option value="serif">Editorial Serif</option>
+                    <option value="display">Brutal Display</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
   </section>
@@ -762,9 +1031,27 @@
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <button type="button" onclick="exportChat()" class="btn-secondary-full">EXPORT ACTIVE (.MD)</button>
-            <button type="button" onclick="exportAllChats()" class="btn-secondary-full">EXPORT ALL ARCHIVE</button>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button type="button" onclick="exportChat()" class="btn-secondary-full">ACTIVE (.MD)</button>
+            <button type="button" onclick="exportAllChats()" class="btn-secondary-full">ALL (.MD)</button>
+            <button type="button" onclick="exportAllChatsJson()" class="btn-secondary-full">ALL (.JSON)</button>
+          </div>
+
+          <div class="member-card space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="field-label">IMPORT CHATS FROM OTHER AIs</span>
+              <span class="text-[10px] opacity-70 font-bold">MAX 2MB · 8 CHATS</span>
+            </div>
+            <p class="text-[11px] opacity-80 leading-relaxed">
+              Bring conversations from <strong>ChatGPT</strong> (<code class="inline-code">conversations.json</code>), <strong>Claude</strong>, <strong>Tungston JSON</strong>, or pasted transcripts (<code class="inline-code">User: ... Assistant: ...</code>). Parsed locally in your browser so servers stay fast.
+            </p>
+            <div class="flex flex-wrap gap-2 items-center">
+              <input id="import-chats-file" type="file" accept=".json,.md,.txt,application/json,text/markdown,text/plain" class="hidden" onchange="handleImportChatsFile(this)" />
+              <button type="button" onclick="document.getElementById('import-chats-file').click()" class="subbar-btn subbar-btn--accent">CHOOSE .JSON / .MD FILE</button>
+              <button type="button" onclick="handleImportChatsPaste()" class="subbar-btn">IMPORT PASTED TEXT</button>
+            </div>
+            <textarea id="import-chats-paste" rows="3" maxlength="200000" placeholder="Or paste JSON / ChatGPT / Claude / Markdown transcript here..." class="pg-textarea text-xs"></textarea>
+            <div id="import-chats-status" class="text-[11px] font-bold opacity-80 hidden"></div>
           </div>
 
           <button type="button" id="btn-settings-clear" onclick="handleClearAllFromSettings()" class="btn-danger-outline w-full py-2">
@@ -1033,9 +1320,27 @@
     </div>
   </div>
 
+  <!-- 7.6 Forgery Raw HTML Code Modal -->
+  <div id="forgery-code-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="fg-code-title">
+    <div class="brutalist-modal max-w-3xl">
+      <div class="modal-header">
+        <span id="fg-code-title" class="modal-title">FORGERY // RAW HTML SOURCE</span>
+        <button type="button" class="modal-close" onclick="closeForgeryCodeModal()" aria-label="Close">[X]</button>
+      </div>
+      <div class="modal-content space-y-3">
+        <textarea id="forgery-code-editor" rows="14" class="pg-textarea text-xs font-mono"></textarea>
+        <div class="flex gap-2 justify-end">
+          <button type="button" onclick="closeForgeryCodeModal()" class="subbar-btn">CANCEL</button>
+          <button type="button" onclick="applyForgeryRawCode()" class="btn-primary-inline">APPLY HTML TO CANVAS</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 7. Global Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script src="script.js"></script>
+  <script src="forgery.js"></script>
 </body>
 </html>

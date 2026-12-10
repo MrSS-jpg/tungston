@@ -67,8 +67,10 @@ const publicAssets = [
   'chat.html',
   'playground.html',
   'builder.html',
+  'forgery.html',
   'style.css',
   'script.js',
+  'forgery.js',
   'LICENSE',
   'README.md',
 ];
