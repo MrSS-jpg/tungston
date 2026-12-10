@@ -528,8 +528,18 @@ function updateAuthUI() {
   }
 }
 
+function resetGoogleButtonState() {
+  const gBtn = document.getElementById('google-signin-btn');
+  if (gBtn) {
+    gBtn.disabled = false;
+    gBtn.style.opacity = '';
+  }
+}
+window.addEventListener('pageshow', resetGoogleButtonState);
+
 function openAuthModal() {
   playMechanicalClick(620);
+  resetGoogleButtonState();
   const modal = document.getElementById('auth-modal');
   if (modal) {
     modal.classList.add('open');

@@ -323,6 +323,7 @@ export default async function handler(req) {
 
       const handoff = await signCookieValue(
         {
+          hid: 'hnd_' + crypto.randomUUID(),
           access_token: accessToken,
           user: { id: userId, email, name: displayName, auth_provider: 'google', provider: 'd1', email_confirmed_at: 'verified' },
           view: cookieData.view || 'ai',
@@ -357,14 +358,29 @@ export default async function handler(req) {
   }
 
   if (action === 'google/exchange') {
-    const secret = getAuthSecret();
-    const cookies = parseCookies(req);
-    const handoff = await verifyCookieValue(cookies[OAUTH_HANDOFF_COOKIE], secret);
+    const ip = getClientIp(req);
+    const limit = checkRateLimit(`gex:${ip}`, 'guest');
     const clearHandoff = `${OAUTH_HANDOFF_COOKIE}=; ${cookieAttrs(origin, 0)}`;
     const headers = new Headers({ ...cors, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });
     headers.append('Set-Cookie', clearHandoff);
-    if (!handoff?.access_token || !handoff?.user) {
+    if (!limit.allowed) {
+      return new Response(JSON.stringify({ error: `Rate limit active. Retry in ${limit.reset}s.` }), { status: 429, headers });
+    }
+    const secret = getAuthSecret();
+    const cookies = parseCookies(req);
+    const handoff = await verifyCookieValue(cookies[OAUTH_HANDOFF_COOKIE], secret);
+    if (!handoff?.access_token || !handoff?.user || !handoff?.hid) {
       return new Response(JSON.stringify({ error: 'Google sign-in session expired. Please try again.' }), { status: 401, headers });
+    }
+    const db = getD1();
+    if (!db) {
+      return new Response(JSON.stringify({ error: 'Auth database not configured.' }), { status: 503, headers });
+    }
+    try {
+      await db.prepare('CREATE TABLE IF NOT EXISTS revoked_tokens (jti TEXT PRIMARY KEY, exp INTEGER NOT NULL);').run();
+      await db.prepare('INSERT INTO revoked_tokens (jti, exp) VALUES (?, ?)').bind(handoff.hid, Math.ceil(handoff.exp / 1000)).run();
+    } catch {
+      return new Response(JSON.stringify({ error: 'Google sign-in link already used. Please sign in again.' }), { status: 401, headers });
     }
     return new Response(
       JSON.stringify({ access_token: handoff.access_token, user: handoff.user, view: handoff.view || 'ai' }),
