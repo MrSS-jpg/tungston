@@ -1112,9 +1112,6 @@ async function downscaleImageForVision(file) {
   } catch (_) {}
   return file;
 }
-  stagedAttachments = stagedAttachments.filter((a) => a.id !== id);
-  renderStagedAttachments();
-}
 
 function removeStagedAttachment(id) {
   stagedAttachments = stagedAttachments.filter((a) => a.id !== id);
