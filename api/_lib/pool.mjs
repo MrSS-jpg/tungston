@@ -55,8 +55,9 @@ export function validatePublishableHtml(htmlCode) {
   if (
     /<(?:form|button|input)\b[^>]*(?:form)?action\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)/i.test(htmlCode)
     || /<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(htmlCode)
+    || /<base\b[^>]*href\s*=/i.test(htmlCode)
   ) {
-    return 'External redirects and cross-origin form submissions are blocked for security.';
+    return 'External redirects, base-URL hijacks, and cross-origin form submissions are blocked for security.';
   }
   return null;
 }
@@ -395,7 +396,9 @@ export async function verifySupabaseUser(authHeader) {
         try {
           const rev = await db.prepare('SELECT jti FROM revoked_tokens WHERE jti = ?').bind(claims.jti).first();
           if (rev) return null;
-        } catch {}
+        } catch (revErr) {
+          if (!/no such table/i.test(revErr?.message || '')) return null;
+        }
       }
       const row = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(claims.sub).first();
       return row?.id

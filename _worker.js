@@ -56,8 +56,9 @@ function validatePublishableHtml(htmlCode) {
   if (
     /<(?:form|button|input)\b[^>]*(?:form)?action\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)/i.test(htmlCode)
     || /<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(htmlCode)
+    || /<base\b[^>]*href\s*=/i.test(htmlCode)
   ) {
-    return 'External redirects and cross-origin form submissions are blocked for security.';
+    return 'External redirects, base-URL hijacks, and cross-origin form submissions are blocked for security.';
   }
   return null;
 }
@@ -396,7 +397,9 @@ async function verifySupabaseUser(authHeader) {
         try {
           const rev = await db.prepare('SELECT jti FROM revoked_tokens WHERE jti = ?').bind(claims.jti).first();
           if (rev) return null;
-        } catch {}
+        } catch (revErr) {
+          if (!/no such table/i.test(revErr?.message || '')) return null;
+        }
       }
       const row = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(claims.sub).first();
       return row?.id
@@ -2578,9 +2581,12 @@ async function __HANDLER__(req) {
     if (user.provider === 'd1') {
       const db = getD1();
       if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 500, headers: cors });
+      if (user.jti) await revokeD1Token(user.jti, user.exp);
       await db.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
       try { await db.prepare('DELETE FROM user_threads WHERE user_id = ?').bind(user.id).run(); } catch {}
       try { await db.prepare('DELETE FROM user_work_state WHERE user_id = ?').bind(user.id).run(); } catch {}
+      try { await db.prepare('UPDATE published_app_meta SET creator_id = NULL WHERE creator_id = ?').bind(user.id).run(); } catch {}
+      try { await db.prepare('UPDATE chat_shares SET creator_id = NULL WHERE creator_id = ?').bind(user.id).run(); } catch {}
       return Response.json({ success: true, message: 'Account permanently deleted.' }, { headers: cors });
     }
 
@@ -2690,10 +2696,7 @@ async function verifyAdminAccess(request, db, appId) {
     return { authorized: false, meta: null };
   }
 
-  const url = new URL(request.url);
-  const providedKey =
-    sanitizeHeaderToken(request.headers.get('x-admin-key')) ||
-    sanitizeHeaderToken(url.searchParams.get('key'));
+  const providedKey = sanitizeHeaderToken(request.headers.get('x-admin-key'));
   if (providedKey && timingSafeStringEqual(providedKey, meta.admin_key)) {
     return { authorized: true, meta };
   }
@@ -2834,10 +2837,11 @@ function renderViewerPage(appRow, origin) {
 </html>`;
 }
 
-function renderAdminPage(appRow, origin) {
+function renderAdminPage(appRow, origin, scriptNonce = '') {
   const safeTitle = escapeHtmlAttr(appRow.title || 'Tungston App');
   const safeAppId = escapeHtmlAttr(appRow.id || '');
   const safeOrigin = escapeHtmlAttr(origin || '/');
+  const safeNonce = escapeHtmlAttr(scriptNonce || '');
   const safeJsonMeta = JSON.stringify({
     id: String(appRow.id || ''),
     title: String(appRow.title || 'Tungston App'),
@@ -3194,7 +3198,7 @@ function renderAdminPage(appRow, origin) {
 <div id="admin-toast" class="toast"></div>
 
 <script id="adminMetaData" type="application/json">${safeJsonMeta}</script>
-<script>
+<script${safeNonce ? ` nonce="${safeNonce}"` : ''}>
   (function () {
     const meta = JSON.parse(document.getElementById('adminMetaData').textContent || '{}');
     const appId = meta.id;
@@ -3614,6 +3618,11 @@ async function __HANDLER__(request) {
     await ensurePublishedAppsTable(db);
 
     if (request.method === 'POST') {
+      const ip = getClientIp(request);
+      const rl = checkAppDataRateLimit(`showcase_act:${ip}`, 15, 60_000);
+      if (!rl.allowed) {
+        return Response.json({ error: `Gallery update cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
+      }
       let body = null;
       try { body = JSON.parse(await request.text()); } catch {}
       const appId = typeof body?.id === 'string' ? body.id.trim() : '';
@@ -3626,6 +3635,12 @@ async function __HANDLER__(request) {
         return Response.json({ error: 'Invalid creator admin key.' }, { status: 403, headers: cors });
       }
       const nextVal = body?.showcase === false ? 0 : 1;
+      if (nextVal === 1) {
+        const pubQuota = checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
+        if (!pubQuota.allowed) {
+          return Response.json({ error: `Home Gallery posting limit reached (${pubQuota.reset}s).` }, { status: 429, headers: cors });
+        }
+      }
       await db.prepare('UPDATE published_apps SET is_showcase = ? WHERE id = ?').bind(nextVal, appId).run();
       return Response.json({ ok: true, id: appId, showcase: Boolean(nextVal) }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
     }
@@ -3711,6 +3726,12 @@ async function __HANDLER__(request) {
 
     const rawTitle = typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : 'Tungston App';
     const showcase = Boolean(body?.showcase);
+    if (showcase) {
+      const scQuota = checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
+      if (!scQuota.allowed) {
+        return Response.json({ error: `Home Gallery posting limit reached (${scQuota.reset}s).` }, { status: 429, headers: cors });
+      }
+    }
     const promptHint = typeof body?.promptHint === 'string' ? body.promptHint.trim().slice(0, 180) : '';
     const user = await verifySupabaseUser(request.headers.get('Authorization')).catch(() => null);
 
@@ -3882,6 +3903,12 @@ async function __HANDLER__(request) {
       return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
     }
 
+    const ip = getClientIp(request);
+    const admReadRl = checkAppDataRateLimit(`adm_read:${ip}:${appId}`, 60, 60_000);
+    if (!admReadRl.allowed) {
+      return Response.json({ error: `Admin rate limit reached (${admReadRl.reset}s).` }, { status: 429, headers: cors });
+    }
+
     await ensurePublishedAppsTable(db);
     const appRow = await db.prepare('SELECT id, title, created_at FROM published_apps WHERE id = ?').bind(appId).first();
     if (!appRow) {
@@ -3966,6 +3993,12 @@ async function __HANDLER__(request) {
       return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
     }
 
+    const ip = getClientIp(request);
+    const admDelRl = checkAppDataRateLimit(`adm_del:${ip}:${appId}`, 30, 60_000);
+    if (!admDelRl.allowed) {
+      return Response.json({ error: `Delete cooldown active (${admDelRl.reset}s).` }, { status: 429, headers: cors });
+    }
+
     await ensurePublishedAppsTable(db);
     const auth = await verifyAdminAccess(request, db, appId);
     if (!auth.authorized) {
@@ -4009,12 +4042,16 @@ async function __HANDLER__(request) {
     }
 
     const origin = new URL(request.url).origin;
-    return new Response(renderAdminPage(row, origin), {
+    const nonceBytes = crypto.getRandomValues(new Uint8Array(16));
+    const nonce = btoa(String.fromCharCode(...nonceBytes));
+    return new Response(renderAdminPage(row, origin, nonce), {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
+        'X-Frame-Options': 'DENY',
+        'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       },
     });
   }
@@ -4052,6 +4089,8 @@ async function __HANDLER__(request) {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'public, max-age=60',
         'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy':
+          "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
       },
     });
   }
@@ -4595,6 +4634,8 @@ async function __HANDLER__(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to release a live slot.' }, { status: 401, headers: cors });
     }
+    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}
     const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
@@ -4639,6 +4680,8 @@ async function __HANDLER__(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to extend a live site.' }, { status: 401, headers: cors });
     }
+    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}
     const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
@@ -4676,6 +4719,8 @@ async function __HANDLER__(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to save a site permanently.' }, { status: 401, headers: cors });
     }
+    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}
     const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
@@ -4692,8 +4737,11 @@ async function __HANDLER__(request) {
     let htmlCode = typeof existing.html_code === 'string' && existing.html_code.trim() ? existing.html_code : '';
     if (!htmlCode && existing.provider === 'vercel' && existing.public_url) {
       try {
-        const res = await fetch(existing.public_url, { signal: AbortSignal.timeout(8000) });
-        if (res.ok) htmlCode = await res.text();
+        const safeSlotUrl = new URL(existing.public_url);
+        if (safeSlotUrl.protocol === 'https:' && safeSlotUrl.hostname.endsWith('.vercel.app')) {
+          const res = await fetch(safeSlotUrl.toString(), { redirect: 'error', signal: AbortSignal.timeout(8000) });
+          if (res.ok) htmlCode = await res.text();
+        }
       } catch {}
     }
     if (!htmlCode || htmlCode.length > MAX_DROP_HTML_BYTES || validatePublishableHtml(htmlCode)) {
@@ -5601,6 +5649,9 @@ async function __HANDLER__(req) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (req.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
   if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+
+  const rl = checkRateLimit(`owner_adm:${getClientIp(req)}`, 'guest');
+  if (!rl.allowed) return Response.json({ error: `Admin rate limit active (${rl.reset}s).` }, { status: 429, headers: cors });
 
   const expectedKey = readEnv('ADMIN_DASHBOARD_KEY').trim();
   const providedKey = sanitizeHeaderToken(req.headers.get('x-admin-key'));

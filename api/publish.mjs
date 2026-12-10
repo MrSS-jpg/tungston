@@ -84,10 +84,7 @@ async function verifyAdminAccess(request, db, appId) {
     return { authorized: false, meta: null };
   }
 
-  const url = new URL(request.url);
-  const providedKey =
-    sanitizeHeaderToken(request.headers.get('x-admin-key')) ||
-    sanitizeHeaderToken(url.searchParams.get('key'));
+  const providedKey = sanitizeHeaderToken(request.headers.get('x-admin-key'));
   if (providedKey && timingSafeStringEqual(providedKey, meta.admin_key)) {
     return { authorized: true, meta };
   }
@@ -228,10 +225,11 @@ function renderViewerPage(appRow, origin) {
 </html>`;
 }
 
-function renderAdminPage(appRow, origin) {
+function renderAdminPage(appRow, origin, scriptNonce = '') {
   const safeTitle = escapeHtmlAttr(appRow.title || 'Tungston App');
   const safeAppId = escapeHtmlAttr(appRow.id || '');
   const safeOrigin = escapeHtmlAttr(origin || '/');
+  const safeNonce = escapeHtmlAttr(scriptNonce || '');
   const safeJsonMeta = JSON.stringify({
     id: String(appRow.id || ''),
     title: String(appRow.title || 'Tungston App'),
@@ -588,7 +586,7 @@ function renderAdminPage(appRow, origin) {
 <div id="admin-toast" class="toast"></div>
 
 <script id="adminMetaData" type="application/json">${safeJsonMeta}</script>
-<script>
+<script${safeNonce ? ` nonce="${safeNonce}"` : ''}>
   (function () {
     const meta = JSON.parse(document.getElementById('adminMetaData').textContent || '{}');
     const appId = meta.id;
@@ -1008,6 +1006,11 @@ export default async function handler(request) {
     await ensurePublishedAppsTable(db);
 
     if (request.method === 'POST') {
+      const ip = getClientIp(request);
+      const rl = checkAppDataRateLimit(`showcase_act:${ip}`, 15, 60_000);
+      if (!rl.allowed) {
+        return Response.json({ error: `Gallery update cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
+      }
       let body = null;
       try { body = JSON.parse(await request.text()); } catch {}
       const appId = typeof body?.id === 'string' ? body.id.trim() : '';
@@ -1020,6 +1023,12 @@ export default async function handler(request) {
         return Response.json({ error: 'Invalid creator admin key.' }, { status: 403, headers: cors });
       }
       const nextVal = body?.showcase === false ? 0 : 1;
+      if (nextVal === 1) {
+        const pubQuota = checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
+        if (!pubQuota.allowed) {
+          return Response.json({ error: `Home Gallery posting limit reached (${pubQuota.reset}s).` }, { status: 429, headers: cors });
+        }
+      }
       await db.prepare('UPDATE published_apps SET is_showcase = ? WHERE id = ?').bind(nextVal, appId).run();
       return Response.json({ ok: true, id: appId, showcase: Boolean(nextVal) }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
     }
@@ -1105,6 +1114,12 @@ export default async function handler(request) {
 
     const rawTitle = typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : 'Tungston App';
     const showcase = Boolean(body?.showcase);
+    if (showcase) {
+      const scQuota = checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
+      if (!scQuota.allowed) {
+        return Response.json({ error: `Home Gallery posting limit reached (${scQuota.reset}s).` }, { status: 429, headers: cors });
+      }
+    }
     const promptHint = typeof body?.promptHint === 'string' ? body.promptHint.trim().slice(0, 180) : '';
     const user = await verifySupabaseUser(request.headers.get('Authorization')).catch(() => null);
 
@@ -1276,6 +1291,12 @@ export default async function handler(request) {
       return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
     }
 
+    const ip = getClientIp(request);
+    const admReadRl = checkAppDataRateLimit(`adm_read:${ip}:${appId}`, 60, 60_000);
+    if (!admReadRl.allowed) {
+      return Response.json({ error: `Admin rate limit reached (${admReadRl.reset}s).` }, { status: 429, headers: cors });
+    }
+
     await ensurePublishedAppsTable(db);
     const appRow = await db.prepare('SELECT id, title, created_at FROM published_apps WHERE id = ?').bind(appId).first();
     if (!appRow) {
@@ -1360,6 +1381,12 @@ export default async function handler(request) {
       return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
     }
 
+    const ip = getClientIp(request);
+    const admDelRl = checkAppDataRateLimit(`adm_del:${ip}:${appId}`, 30, 60_000);
+    if (!admDelRl.allowed) {
+      return Response.json({ error: `Delete cooldown active (${admDelRl.reset}s).` }, { status: 429, headers: cors });
+    }
+
     await ensurePublishedAppsTable(db);
     const auth = await verifyAdminAccess(request, db, appId);
     if (!auth.authorized) {
@@ -1403,12 +1430,16 @@ export default async function handler(request) {
     }
 
     const origin = new URL(request.url).origin;
-    return new Response(renderAdminPage(row, origin), {
+    const nonceBytes = crypto.getRandomValues(new Uint8Array(16));
+    const nonce = btoa(String.fromCharCode(...nonceBytes));
+    return new Response(renderAdminPage(row, origin, nonce), {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
+        'X-Frame-Options': 'DENY',
+        'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       },
     });
   }
@@ -1446,6 +1477,8 @@ export default async function handler(request) {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'public, max-age=60',
         'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy':
+          "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
       },
     });
   }

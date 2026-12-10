@@ -543,6 +543,8 @@ export default async function handler(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to release a live slot.' }, { status: 401, headers: cors });
     }
+    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}
     const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
@@ -587,6 +589,8 @@ export default async function handler(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to extend a live site.' }, { status: 401, headers: cors });
     }
+    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}
     const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
@@ -624,6 +628,8 @@ export default async function handler(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to save a site permanently.' }, { status: 401, headers: cors });
     }
+    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}
     const slotId = typeof body?.slotId === 'string' ? body.slotId.trim() : '';
@@ -640,8 +646,11 @@ export default async function handler(request) {
     let htmlCode = typeof existing.html_code === 'string' && existing.html_code.trim() ? existing.html_code : '';
     if (!htmlCode && existing.provider === 'vercel' && existing.public_url) {
       try {
-        const res = await fetch(existing.public_url, { signal: AbortSignal.timeout(8000) });
-        if (res.ok) htmlCode = await res.text();
+        const safeSlotUrl = new URL(existing.public_url);
+        if (safeSlotUrl.protocol === 'https:' && safeSlotUrl.hostname.endsWith('.vercel.app')) {
+          const res = await fetch(safeSlotUrl.toString(), { redirect: 'error', signal: AbortSignal.timeout(8000) });
+          if (res.ok) htmlCode = await res.text();
+        }
       } catch {}
     }
     if (!htmlCode || htmlCode.length > MAX_DROP_HTML_BYTES || validatePublishableHtml(htmlCode)) {

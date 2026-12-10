@@ -1,6 +1,8 @@
 import {
   setRuntimeEnv,
   readEnv,
+  getClientIp,
+  checkRateLimit,
   getCorsHeaders,
   isOriginAllowed,
   getD1,
@@ -35,6 +37,9 @@ export default async function handler(req) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (req.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
   if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+
+  const rl = checkRateLimit(`owner_adm:${getClientIp(req)}`, 'guest');
+  if (!rl.allowed) return Response.json({ error: `Admin rate limit active (${rl.reset}s).` }, { status: 429, headers: cors });
 
   const expectedKey = readEnv('ADMIN_DASHBOARD_KEY').trim();
   const providedKey = sanitizeHeaderToken(req.headers.get('x-admin-key'));
