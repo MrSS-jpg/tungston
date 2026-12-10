@@ -218,6 +218,7 @@
           </button>
 
           <select id="chat-model-select" class="model-select" onchange="setChatModel(this.value)" aria-label="AI Model">
+            <option value="jev-auto" selected>JEV · AUTO (BEST MODEL)</option>
             <optgroup label="GROQ LPU">
               <option value="qwen/qwen3.8-27b">SMART · QWEN 27B</option>
               <option value="openai/gpt-oss-20b">FAST · GPT 20B</option>
@@ -227,6 +228,15 @@
               <option value="gemini-3-flash-preview">GOOGLE · GEMINI 3 FLASH</option>
               <option value="gemini-flash-lite-latest">GOOGLE · GEMINI FLASH LITE</option>
               <option value="gemini-flash-latest">GOOGLE · GEMINI FLASH</option>
+            </optgroup>
+            <optgroup label="KILO CODE GATEWAY (FREE)">
+              <option value="nvidia/nemotron-3.5-lightning:free">KILO · NEMOTRON LIGHTNING</option>
+              <option value="nvidia/nemotron-3.5-super-vl:free">KILO · NEMOTRON SUPER VL</option>
+              <option value="kilo-auto/free">KILO · AUTO FREE</option>
+            </optgroup>
+            <optgroup label="OPENCODE ZEN">
+              <option value="opencode/deepseek-v4.1-flash-free">OPENCODE · DEEPSEEK V4.1</option>
+              <option value="opencode/jev-1.13-free">OPENCODE · JEV 1.13</option>
             </optgroup>
             <optgroup label="CLOUDFLARE NEURONS (10K/DAY)">
               <option value="@cf/zai-org/glm-4.7-flash">CF EDGE · GLM 4.7 FLASH</option>
@@ -717,6 +727,8 @@
             <select id="byok-provider-select" class="field-input">
               <option value="groq">Groq (Ultra-Low Latency LPUs)</option>
               <option value="gemini">Google Gemini (Free Tier &amp; Vision)</option>
+              <option value="kilo">Kilo Code Gateway (kilo_pat_...)</option>
+              <option value="opencode">OpenCode Zen (oc_sk_...)</option>
               <option value="openrouter">OpenRouter (Multi-Model Hub)</option>
               <option value="cerebras">Cerebras (Fast Inference)</option>
             </select>

@@ -4,12 +4,14 @@ import {
   formulateSearchQuery,
   getClientIp,
   getCorsHeaders,
+  isJevAutoModel,
   isOriginAllowed,
   isValidByokKeyFormat,
   sanitizeByokProvider,
   sanitizeHeaderToken,
   searchWithTavilyPool,
   streamCompletion,
+  streamWithJevAuto,
   verifySupabaseUser,
 } from './_lib/pool.mjs';
 
@@ -196,12 +198,27 @@ export default async function handler(req) {
       }
     }
 
-    const modelStream = await streamCompletion(sanitizedMessages, effectiveSystemPrompt, {
-      userTier,
-      modelOverride: body.modelOverride || body.selectedModel,
-      byokApiKey: byokKey,
-      byokProvider,
-    });
+    const requestedModel = body.modelOverride || body.selectedModel;
+    let modelStream;
+    let routeMeta = null;
+
+    if (!byokKey && isJevAutoModel(requestedModel)) {
+      const jevRes = await streamWithJevAuto(sanitizedMessages, effectiveSystemPrompt, {
+        userTier,
+        hasProjectContext: Boolean(typeof body.projectContext === 'string' && body.projectContext.trim()),
+        hasSearchResults: preamblePacket.includes('[[TUNGSTON_SOURCES]]'),
+      });
+      modelStream = jevRes.stream;
+      routeMeta = { model: jevRes.chosen.model, provider: jevRes.chosen.provider, tier: jevRes.tier };
+      preamblePacket = `[[TUNGSTON_ROUTE]]${JSON.stringify(routeMeta)}[[/TUNGSTON_ROUTE]]\n` + preamblePacket;
+    } else {
+      modelStream = await streamCompletion(sanitizedMessages, effectiveSystemPrompt, {
+        userTier,
+        modelOverride: requestedModel,
+        byokApiKey: byokKey,
+        byokProvider,
+      });
+    }
 
     const combinedStream = preamblePacket
       ? new ReadableStream({
@@ -226,16 +243,21 @@ export default async function handler(req) {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-User-Tier': userTier,
+        ...(routeMeta ? { 'X-Jev-Model': routeMeta.model, 'X-Jev-Provider': routeMeta.provider, 'X-Jev-Tier': routeMeta.tier } : {}),
         ...cors,
       },
     });
   } catch (err) {
-    const safeMsg = /All .* exhausted/i.test(err?.message || '')
-      ? 'AI capacity temporarily busy; please retry in a moment.'
-      : 'Chat inference failed.';
+    const msg = err?.message || '';
+    const isOcLimit = msg.includes('OPENCODE_FREE_LIMIT_REACHED');
+    const safeMsg = isOcLimit
+      ? 'OpenCode Zen free usage limit reached. Switch to JEV Auto, Groq, Gemini, or Kilo Code.'
+      : /All .* exhausted|temporarily unavailable/i.test(msg)
+        ? 'AI capacity temporarily busy; please retry in a moment.'
+        : 'Chat inference failed.';
     return Response.json(
       { error: safeMsg },
-      { status: 500, headers: cors }
+      { status: isOcLimit ? 429 : 500, headers: cors }
     );
   }
 }

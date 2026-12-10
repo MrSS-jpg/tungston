@@ -696,7 +696,7 @@ let conversations = [];
 let activeConversationId = null;
 let isChatStreaming = false;
 let chatAbortController = null;
-let currentChatModel = 'qwen/qwen3.8-27b';
+let currentChatModel = 'jev-auto';
 let webSearchMode = 'auto'; // 'auto' | 'on' | 'off'
 let imageComposerMode = false;
 let stagedAttachments = [];
@@ -731,12 +731,18 @@ try {
   activeProjectId = localStorage.getItem(ACTIVE_PROJ_KEY) || null;
   const savedModel = localStorage.getItem(MODEL_KEY);
   const allowedModels = [
+    'jev-auto',
     'openai/gpt-oss-20b',
     'qwen/qwen3.8-27b',
     'openai/gpt-oss-120b',
     'gemini-3-flash-preview',
     'gemini-flash-lite-latest',
     'gemini-flash-latest',
+    'nvidia/nemotron-3.5-lightning:free',
+    'nvidia/nemotron-3.5-super-vl:free',
+    'kilo-auto/free',
+    'opencode/deepseek-v4.1-flash-free',
+    'opencode/jev-1.13-free',
     'openrouter/free',
     '@cf/zai-org/glm-4.7-flash'
   ];
@@ -1478,7 +1484,7 @@ function renderChatUI() {
         <div class="msg-bubble-assistant">
           <div class="msg-header">
             <span class="msg-tag-assistant"><span class="dot"></span>W-74 // TUNGSTON AI</span>
-            <span>${escapeHtml((msg.model || currentChatModel).toUpperCase())}</span>
+            <span id="msg-model-${idx}">${escapeHtml((msg.model || currentChatModel).toUpperCase())}</span>
           </div>
           <div id="msg-sources-${idx}">${sourcesHtml}${warnHtml}</div>
           <div class="msg-body" id="msg-body-${idx}">${bodyHtml}</div>
@@ -1689,12 +1695,19 @@ async function submitChatPrompt(prompt, attachments = []) {
   let rawStreamBuffer = '';
   let parsedSources = null;
   let parsedWarn = null;
+  let parsedRoute = null;
   let cleanBodyText = '';
   let streamRenderTimer = null;
 
   const parseStreamBuffer = (buf) => {
     let working = buf;
     while (true) {
+      const routeMatch = working.match(/^\[\[TUNGSTON_ROUTE\]\]([\s\S]*?)\[\[\/TUNGSTON_ROUTE\]\]\n?/);
+      if (routeMatch) {
+        try { parsedRoute = JSON.parse(routeMatch[1]); } catch (_) {}
+        working = working.slice(routeMatch[0].length);
+        continue;
+      }
       const srcMatch = working.match(/^\[\[TUNGSTON_SOURCES\]\]([\s\S]*?)\[\[\/TUNGSTON_SOURCES\]\]\n?/);
       if (srcMatch) {
         try { parsedSources = JSON.parse(srcMatch[1]); } catch (_) {}
@@ -1711,9 +1724,9 @@ async function submitChatPrompt(prompt, attachments = []) {
     }
 
     if (working.startsWith('[')) {
-      const prefixes = ['[[TUNGSTON_SOURCES]]', '[[TUNGSTON_WARN]]'];
+      const prefixes = ['[[TUNGSTON_ROUTE]]', '[[TUNGSTON_SOURCES]]', '[[TUNGSTON_WARN]]'];
       if (prefixes.some((p) => p.startsWith(working))) return '';
-      if (working.startsWith('[[TUNGSTON_SOURCES]]') || working.startsWith('[[TUNGSTON_WARN]]')) return '';
+      if (prefixes.some((p) => working.startsWith(p))) return '';
     }
     return working;
   };
@@ -1786,6 +1799,12 @@ async function submitChatPrompt(prompt, attachments = []) {
     const flushStreamingBody = () => {
       streamRenderTimer = null;
       if (activeConversationId !== convo.id) return;
+      if (parsedRoute) {
+        const badgeText = `JEV -> ${parsedRoute.model} [${parsedRoute.tier}]`.toUpperCase();
+        convo.messages[assistantIdx].model = badgeText;
+        const modelEl = document.getElementById(`msg-model-${assistantIdx}`);
+        if (modelEl && modelEl.textContent !== badgeText) modelEl.textContent = badgeText;
+      }
       if ((parsedSources || parsedWarn) && !renderedSourcesOnce) {
         renderedSourcesOnce = true;
         const srcContainer = document.getElementById(`msg-sources-${assistantIdx}`);
@@ -1810,6 +1829,7 @@ async function submitChatPrompt(prompt, attachments = []) {
       cleanBodyText = parseStreamBuffer(rawStreamBuffer);
 
       convo.messages[assistantIdx].content = cleanBodyText;
+      if (parsedRoute) convo.messages[assistantIdx].model = `JEV -> ${parsedRoute.model} [${parsedRoute.tier}]`.toUpperCase();
       if (parsedSources) convo.messages[assistantIdx].sources = parsedSources;
       if (parsedWarn) convo.messages[assistantIdx].searchWarn = parsedWarn;
 
@@ -4550,7 +4570,7 @@ async function loadAdminTelemetry(e) {
     body.className = 'space-y-2 text-xs text-left';
     body.innerHTML = `
       <div class="bp-card"><strong>AUTH PROVIDER:</strong> ${escapeHtml(data.auth?.activeProvider)} · TURNSTILE: ${data.auth?.turnstileActive ? 'ON' : 'OFF'} · SUPABASE: ${data.auth?.supabaseReady ? 'READY' : 'OFF'}</div>
-      <div class="bp-card"><strong>POOL KEYS:</strong> Groq (${data.pools?.groqKeyCount}) · Gemini (${data.pools?.geminiKeyCount}) · Tavily (${data.pools?.tavilyKeyCount}) · 3h Vercel Sites (${data.dropSummary?.free}/${data.dropSummary?.total} free)</div>
+      <div class="bp-card"><strong>POOL KEYS:</strong> Groq (${data.pools?.groqKeyCount}) · Gemini (${data.pools?.geminiKeyCount}) · Kilo (${data.pools?.kiloKeyCount}) · OpenCode (${data.pools?.openCodeKeyCount}) · OpenRouter (${data.pools?.openRouterKeyCount}) · Tavily (${data.pools?.tavilyKeyCount}) · CF AI (${data.pools?.cloudflareAiReady ? 'ON' : 'OFF'}) · 3h Vercel Sites (${data.dropSummary?.free}/${data.dropSummary?.total} free)</div>
       <div class="bp-card"><strong>D1 TABLES:</strong> Users=${data.tables?.users} · SyncedThreads=${data.tables?.userThreads} · WorkStates=${data.tables?.userWorkState} · SharedChats=${data.tables?.chatShares} · PublishedApps=${data.tables?.publishedApps} · AppRecords=${data.tables?.appRecords}</div>
     `;
   } catch (err) {

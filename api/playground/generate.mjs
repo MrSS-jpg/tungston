@@ -6,6 +6,7 @@ import {
   isValidByokKeyFormat,
   sanitizeByokProvider,
   sanitizeHeaderToken,
+  selectPlaygroundJevPlan,
   streamCompletion,
   verifySupabaseUser,
 } from '../_lib/pool.mjs';
@@ -81,7 +82,8 @@ export default async function handler(req) {
     const userPrompt = body.prompt.trim().slice(0, 4000);
     const fixError = typeof body.fixError === 'string' ? body.fixError.trim().slice(0, 800) : '';
     const existingHtml = typeof body.existingHtml === 'string' ? body.existingHtml.slice(0, 80000) : '';
-    const ALLOWED_PG_MODELS = new Set(['gemini-flash-lite-latest', 'gemini-flash-latest', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    const ALLOWED_PG_MODELS = new Set(['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3-flash-preview', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    const useJev = !byokKey && (!body.model || body.model === 'jev-auto');
     const chosenModel = ALLOWED_PG_MODELS.has(body.model) ? body.model : 'gemini-flash-lite-latest';
     const messages = [];
 
@@ -102,19 +104,43 @@ export default async function handler(req) {
       });
     }
 
-    const stream = await streamCompletion(messages, PLAYGROUND_SYSTEM_PROMPT, {
-      userTier,
-      modelOverride: chosenModel,
-      byokApiKey: byokKey,
-      byokProvider,
-      temperature: 0.4,
-      max_tokens: 8192,
-    });
+    let stream = null;
+    let routedModel = chosenModel;
+    if (useJev) {
+      const plan = selectPlaygroundJevPlan(userPrompt, Boolean(existingHtml && !fixError), Boolean(existingHtml && fixError));
+      let lastErr = null;
+      for (const cand of plan.candidates) {
+        try {
+          stream = await streamCompletion(messages, PLAYGROUND_SYSTEM_PROMPT, {
+            userTier,
+            modelOverride: cand.model,
+            strictModel: true,
+            temperature: 0.4,
+            max_tokens: 8192,
+          });
+          routedModel = cand.model;
+          break;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (!stream) throw lastErr || new Error('Playground JEV routing unavailable');
+    } else {
+      stream = await streamCompletion(messages, PLAYGROUND_SYSTEM_PROMPT, {
+        userTier,
+        modelOverride: chosenModel,
+        byokApiKey: byokKey,
+        byokProvider,
+        temperature: 0.4,
+        max_tokens: 8192,
+      });
+    }
 
     return new Response(stream, {
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
+        'X-Jev-Model': routedModel,
         ...cors,
       },
     });

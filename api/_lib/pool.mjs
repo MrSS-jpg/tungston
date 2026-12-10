@@ -197,7 +197,7 @@ export function getCorsHeaders(req) {
   return noCorsOrigin;
 }
 
-const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras', 'gemini']);
+const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras', 'gemini', 'kilo', 'opencode']);
 
 export function sanitizeHeaderToken(raw) {
   if (typeof raw !== 'string') return undefined;
@@ -213,6 +213,8 @@ export function isValidByokKeyFormat(key, provider) {
   if (provider === 'groq') return key.startsWith('gsk_') && key.length >= 24;
   if (provider === 'gemini') return (key.startsWith('AIza') || key.startsWith('AQ.')) && key.length >= 24;
   if (provider === 'tavily') return key.startsWith('tvly-') && key.length >= 20;
+  if (provider === 'kilo') return key.startsWith('kilo_') && key.length >= 24;
+  if (provider === 'opencode') return key.startsWith('oc_') && key.length >= 20;
   return true;
 }
 
@@ -225,10 +227,16 @@ const groqCooldowns = new Map();
 const tavilyCooldowns = new Map();
 const geminiCooldowns = new Map();
 const openrouterCooldowns = new Map();
-let groqIdx = 0;
-let tavilyIdx = 0;
-let geminiIdx = 0;
-let openrouterIdx = 0;
+const kiloCooldowns = new Map();
+const opencodeCooldowns = new Map();
+const poolIndices = {
+  groq: 0,
+  tavily: 0,
+  gemini: 0,
+  openrouter: 0,
+  kilo: 0,
+  opencode: 0,
+};
 
 // In-memory sliding-window burst + quota store
 const rateStore = new Map();
@@ -491,6 +499,24 @@ export function getOpenRouterKeys() {
   );
 }
 
+export function getKiloKeys() {
+  return parseKeys(
+    readEnv('KILO_API_KEYS'),
+    'KILO_API_KEY',
+    readEnv('KILO_API_KEY'),
+    'kilo_'
+  );
+}
+
+export function getOpenCodeKeys() {
+  return parseKeys(
+    readEnv('OPENCODE_API_KEYS'),
+    'OPENCODE_API_KEY',
+    readEnv('OPENCODE_API_KEY'),
+    'oc_'
+  );
+}
+
 function getOrderedKeys(keys, cooldownMap, poolType) {
   if (!keys.length) return [];
   const now = Date.now();
@@ -498,13 +524,7 @@ function getOrderedKeys(keys, cooldownMap, poolType) {
     if (now > exp) cooldownMap.delete(k);
   }
 
-  const idx = poolType === 'groq'
-    ? groqIdx++
-    : poolType === 'gemini'
-      ? geminiIdx++
-      : poolType === 'openrouter'
-        ? openrouterIdx++
-        : tavilyIdx++;
+  const idx = (poolIndices[poolType] = (poolIndices[poolType] || 0) + 1) - 1;
   const start = idx % keys.length;
   const ordered = [];
   for (let i = 0; i < keys.length; i++) ordered.push(keys[(start + i) % keys.length]);
@@ -522,6 +542,17 @@ export const ACTIVE_GEMINI_MODELS = [
 ];
 export const ACTIVE_CLOUDFLARE_MODELS = ['@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.2-3b-instruct'];
 export const ACTIVE_OPENROUTER_MODELS = ['openrouter/free'];
+export const ACTIVE_KILO_MODELS = [
+  'nvidia/nemotron-3.5-lightning:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'kilo-auto/free',
+];
+export const ACTIVE_OPENCODE_MODELS = [
+  'opencode/deepseek-v4.1-flash-free',
+  'opencode/jev-1.13-free',
+  'opencode/mimo-v2.6-flash-free',
+  'opencode/big-pickle',
+];
 
 const MODEL_ALIASES = {
   'qwen-2.5-72b': 'qwen/qwen3.8-27b',
@@ -558,6 +589,189 @@ export function isOpenRouterModel(requested) {
   if (!requested) return false;
   const trimmed = requested.trim().toLowerCase();
   return trimmed === 'openrouter/free';
+}
+
+export function isKiloModel(requested) {
+  if (!requested) return false;
+  const trimmed = requested.trim();
+  return ACTIVE_KILO_MODELS.includes(trimmed) || trimmed.startsWith('kilo-auto/') || trimmed.endsWith(':free');
+}
+
+export function isOpenCodeModel(requested) {
+  if (!requested) return false;
+  const trimmed = requested.trim().toLowerCase();
+  return trimmed.startsWith('opencode/') || ACTIVE_OPENCODE_MODELS.includes(`opencode/${trimmed}`);
+}
+
+export function isJevAutoModel(requested) {
+  return !requested || requested.trim().toLowerCase() === 'jev-auto';
+}
+
+function isPoolHealthy(keys, cooldownMap) {
+  if (!keys.length) return false;
+  const now = Date.now();
+  return keys.some((k) => {
+    const exp = cooldownMap.get(k);
+    return !exp || now > exp;
+  });
+}
+
+function getProviderAvailability() {
+  return {
+    groq: isPoolHealthy(getGroqKeys(), groqCooldowns) || getGroqKeys().length > 0,
+    gemini: isPoolHealthy(getGeminiKeys(), geminiCooldowns) || getGeminiKeys().length > 0,
+    kilo: isPoolHealthy(getKiloKeys(), kiloCooldowns),
+    openrouter: isPoolHealthy(getOpenRouterKeys(), openrouterCooldowns),
+    // OpenCode free tier hits 429 externally often; only include in auto-router when un-throttled
+    opencode: isPoolHealthy(getOpenCodeKeys(), opencodeCooldowns),
+    cloudflare: Boolean(getCloudflareAi() || (readEnv('CLOUDFLARE_AI_TOKEN').trim() && readEnv('CLOUDFLARE_ACCOUNT_ID').trim())),
+  };
+}
+
+function detectProviderForModel(modelId) {
+  if (isCloudflareAiModel(modelId)) return { provider: 'cloudflare', label: 'Cloudflare Workers AI' };
+  if (isGeminiModel(modelId)) return { provider: 'gemini', label: 'Google Gemini' };
+  if (isKiloModel(modelId)) return { provider: 'kilo', label: 'Kilo Code Gateway' };
+  if (isOpenCodeModel(modelId)) return { provider: 'opencode', label: 'OpenCode Zen' };
+  if (isOpenRouterModel(modelId)) return { provider: 'openrouter', label: 'OpenRouter' };
+  return { provider: 'groq', label: 'Groq LPU' };
+}
+
+/**
+ * Classifies prompt intent + attachments + context size and returns a ranked fallback plan
+ * across all healthy configured Tungston providers ("Jev" Auto-Router).
+ */
+export function selectJevRoutePlan(messages = [], options = {}) {
+  const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+  const promptText = (lastUser?.content || '').trim();
+  const totalChars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
+  const avail = getProviderAvailability();
+
+  let tier = 'FAST';
+  let rankedModels = [];
+
+  if (options.hasImages) {
+    tier = 'VISION';
+    rankedModels = [
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'nvidia/nemotron-3.5-super-vl:free',
+      'openrouter/free',
+    ];
+  } else if (options.hasProjectContext || totalChars > 18000) {
+    tier = 'LONG-CTX';
+    rankedModels = [
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+      'qwen/qwen3.8-27b',
+      'nvidia/nemotron-3.5-lightning:free',
+      '@cf/zai-org/glm-4.7-flash',
+    ];
+  } else if (
+    /```[\s\S]*```/.test(promptText) ||
+    /\b(code|bug|debug|fix|refactor|function|class|component|react|next\.?js|python|rust|golang|typescript|javascript|sql|regex|api|endpoint|docker|kubernetes|css|html|tailwind|algorithm|error|stacktrace|traceback|compile|build)\b/i.test(promptText)
+  ) {
+    tier = 'CODE';
+    rankedModels = [
+      'qwen/qwen3.8-27b',
+      'gemini-3-flash-preview',
+      'openai/gpt-oss-120b',
+      'opencode/deepseek-v4.1-flash-free',
+      'nvidia/nemotron-3.5-lightning:free',
+      '@cf/zai-org/glm-4.7-flash',
+      'openrouter/free',
+    ];
+  } else if (
+    promptText.length > 420 ||
+    /\b(prove|derive|math|equation|calculus|theorem|probability|architecture|tradeoff|compare|analyze|strategy|roadmap|step[- ]by[- ]step|first[- ]principles|why does|explain deeply)\b/i.test(promptText)
+  ) {
+    tier = 'DEEP';
+    rankedModels = [
+      'openai/gpt-oss-120b',
+      'gemini-3-flash-preview',
+      'qwen/qwen3.8-27b',
+      'nvidia/nemotron-3.5-lightning:free',
+      'opencode/jev-1.13-free',
+      '@cf/zai-org/glm-4.7-flash',
+      'openrouter/free',
+    ];
+  } else if (options.hasSearchResults) {
+    tier = 'SEARCH';
+    rankedModels = [
+      'qwen/qwen3.8-27b',
+      'gemini-flash-latest',
+      'openai/gpt-oss-20b',
+      '@cf/zai-org/glm-4.7-flash',
+      'openrouter/free',
+    ];
+  } else if (
+    /\b(write|story|poem|essay|script|caption|headline|rewrite|polish|summarize|translate|tone|email|blog|marketing)\b/i.test(promptText)
+  ) {
+    tier = 'WRITE';
+    rankedModels = [
+      'gemini-flash-latest',
+      'qwen/qwen3.8-27b',
+      'openrouter/free',
+      '@cf/zai-org/glm-4.7-flash',
+      'nvidia/nemotron-3.5-lightning:free',
+    ];
+  } else {
+    tier = 'FAST';
+    rankedModels = [
+      'openai/gpt-oss-20b',
+      'gemini-flash-lite-latest',
+      '@cf/zai-org/glm-4.7-flash',
+      'openrouter/free',
+      'nvidia/nemotron-3.5-lightning:free',
+    ];
+  }
+
+  const allDefaults = [
+    ...rankedModels,
+    'qwen/qwen3.8-27b',
+    'gemini-flash-lite-latest',
+    'openai/gpt-oss-20b',
+    '@cf/zai-org/glm-4.7-flash',
+    'openrouter/free',
+    'nvidia/nemotron-3.5-lightning:free',
+  ];
+
+  const seen = new Set();
+  const candidates = [];
+  for (const model of allDefaults) {
+    if (seen.has(model)) continue;
+    seen.add(model);
+    const meta = detectProviderForModel(model);
+    if (avail[meta.provider]) {
+      candidates.push({ model, provider: meta.provider, label: meta.label, tier });
+    }
+  }
+  return { tier, candidates };
+}
+
+export function selectPlaygroundJevPlan(prompt = '', isRefine = false, isFix = false) {
+  const avail = getProviderAvailability();
+  const text = String(prompt || '').toLowerCase();
+  let tier = 'BUILD';
+  let ranked = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'qwen/qwen3.8-27b'];
+
+  if (isFix) {
+    tier = 'FIX';
+    ranked = ['qwen/qwen3.8-27b', 'gemini-3-flash-preview', 'gemini-flash-lite-latest'];
+  } else if (isRefine || /\b(3d|webgl|three\.js|canvas|game|synth|audio|physics|particle|dashboard|editor|studio)\b/.test(text)) {
+    tier = 'STUDIO';
+    ranked = ['gemini-3-flash-preview', 'gemini-flash-latest', 'qwen/qwen3.8-27b', 'gemini-flash-lite-latest'];
+  }
+
+  const seen = new Set();
+  const candidates = [];
+  for (const model of [...ranked, 'gemini-flash-lite-latest', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b']) {
+    if (seen.has(model)) continue;
+    seen.add(model);
+    const meta = detectProviderForModel(model);
+    if (avail[meta.provider]) candidates.push({ model, provider: meta.provider, tier });
+  }
+  return { tier, candidates };
 }
 
 export function resolveGroqModel(requested, fallback = 'qwen/qwen3.8-27b') {
@@ -1001,6 +1215,134 @@ async function streamCloudflareAiCompletion(messages, system, options = {}) {
   });
 }
 
+function resolveOpenAiProviderConfig(options, hasImages) {
+  const byokKey = options.byokApiKey?.trim();
+  const byokProvider = (options.byokProvider || 'groq').toLowerCase();
+  const requested = (options.modelOverride || '').trim();
+
+  if (byokKey) {
+    if (byokProvider === 'openrouter') {
+      return {
+        provider: 'openrouter',
+        baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+        candidateKeys: [byokKey],
+        cooldowns: openrouterCooldowns,
+        candidateModels: hasImages
+          ? ['openai/gpt-4o-mini', 'google/gemini-2.0-flash-001', 'meta-llama/llama-3.2-11b-vision-instruct:free']
+          : ['openrouter/free', 'openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct:free'],
+        extraHeaders: { 'HTTP-Referer': 'https://tungston.pages.dev', 'X-Title': 'Tungston AI' },
+        supportsVision: true,
+        emptyErr: 'OpenRouter API key is missing.',
+      };
+    }
+    if (byokProvider === 'kilo') {
+      return {
+        provider: 'kilo',
+        baseUrl: 'https://api.kilo.ai/api/gateway/chat/completions',
+        candidateKeys: [byokKey],
+        cooldowns: kiloCooldowns,
+        candidateModels: ACTIVE_KILO_MODELS,
+        extraHeaders: { 'X-KiloCode-Version': '1.0', 'HTTP-Referer': 'https://tungston.pages.dev', 'X-Title': 'Tungston AI' },
+        supportsVision: true,
+        emptyErr: 'Kilo Code API key is missing.',
+      };
+    }
+    if (byokProvider === 'opencode') {
+      const m = ACTIVE_OPENCODE_MODELS.includes(requested) ? requested : ACTIVE_OPENCODE_MODELS[0];
+      return {
+        provider: 'opencode',
+        baseUrl: 'https://opencode.ai/zen/v1/chat/completions',
+        candidateKeys: [byokKey],
+        cooldowns: opencodeCooldowns,
+        candidateModels: options.strictModel ? [m] : [m, ...ACTIVE_OPENCODE_MODELS.filter((x) => x !== m)],
+        extraHeaders: { 'x-opencode-client': 'tungston' },
+        supportsVision: false,
+        mapWireModel: (id) => id.replace(/^opencode\//i, ''),
+        emptyErr: 'OpenCode API key is missing.',
+      };
+    }
+    if (byokProvider === 'cerebras') {
+      return {
+        provider: 'cerebras',
+        baseUrl: 'https://api.cerebras.ai/v1/chat/completions',
+        candidateKeys: [byokKey],
+        cooldowns: new Map(),
+        candidateModels: ['gpt-oss-120b', 'qwen-3.8-27b'],
+        extraHeaders: {},
+        supportsVision: false,
+        emptyErr: 'Cerebras API key is missing.',
+      };
+    }
+    const m = resolveGroqModel(requested, 'qwen/qwen3.8-27b');
+    return {
+      provider: 'groq',
+      baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
+      candidateKeys: [byokKey],
+      cooldowns: groqCooldowns,
+      candidateModels: options.strictModel ? [m] : [m, ...ACTIVE_GROQ_MODELS.filter((x) => x !== m)],
+      extraHeaders: {},
+      supportsVision: false,
+      emptyErr: 'Groq API key is missing.',
+    };
+  }
+
+  if (isKiloModel(requested)) {
+    const chosen = ACTIVE_KILO_MODELS.includes(requested) ? requested : ACTIVE_KILO_MODELS[0];
+    return {
+      provider: 'kilo',
+      baseUrl: 'https://api.kilo.ai/api/gateway/chat/completions',
+      candidateKeys: getOrderedKeys(getKiloKeys(), kiloCooldowns, 'kilo'),
+      cooldowns: kiloCooldowns,
+      candidateModels: options.strictModel ? [chosen] : [chosen, ...ACTIVE_KILO_MODELS.filter((x) => x !== chosen)],
+      extraHeaders: { 'X-KiloCode-Version': '1.0', 'HTTP-Referer': 'https://tungston.pages.dev', 'X-Title': 'Tungston AI' },
+      supportsVision: chosen.includes('super-vl'),
+      emptyErr: 'Kilo Code API keys are not configured.',
+    };
+  }
+
+  if (isOpenCodeModel(requested)) {
+    const normalized = requested.startsWith('opencode/') ? requested : `opencode/${requested}`;
+    const chosen = ACTIVE_OPENCODE_MODELS.includes(normalized) ? normalized : ACTIVE_OPENCODE_MODELS[0];
+    return {
+      provider: 'opencode',
+      baseUrl: 'https://opencode.ai/zen/v1/chat/completions',
+      candidateKeys: getOrderedKeys(getOpenCodeKeys(), opencodeCooldowns, 'opencode'),
+      cooldowns: opencodeCooldowns,
+      candidateModels: options.strictModel ? [chosen] : [chosen, ...ACTIVE_OPENCODE_MODELS.filter((x) => x !== chosen)],
+      extraHeaders: { 'x-opencode-client': 'tungston' },
+      supportsVision: false,
+      mapWireModel: (id) => id.replace(/^opencode\//i, ''),
+      emptyErr: 'OpenCode API keys are not configured.',
+    };
+  }
+
+  if (isOpenRouterModel(requested)) {
+    return {
+      provider: 'openrouter',
+      baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+      candidateKeys: getOrderedKeys(getOpenRouterKeys(), openrouterCooldowns, 'openrouter'),
+      cooldowns: openrouterCooldowns,
+      candidateModels: ACTIVE_OPENROUTER_MODELS,
+      extraHeaders: { 'HTTP-Referer': 'https://tungston.pages.dev', 'X-Title': 'Tungston AI' },
+      supportsVision: true,
+      emptyErr: 'OpenRouter API keys are not configured.',
+    };
+  }
+
+  const defaultM = options.userTier === 'authenticated' ? 'qwen/qwen3.8-27b' : 'openai/gpt-oss-20b';
+  const chosen = resolveGroqModel(requested, defaultM);
+  return {
+    provider: 'groq',
+    baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
+    candidateKeys: getOrderedKeys(getGroqKeys(), groqCooldowns, 'groq'),
+    cooldowns: groqCooldowns,
+    candidateModels: options.strictModel ? [chosen] : [chosen, ...ACTIVE_GROQ_MODELS.filter((x) => x !== chosen)],
+    extraHeaders: {},
+    supportsVision: false,
+    emptyErr: 'Groq API keys are not configured.',
+  };
+}
+
 export async function streamCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
   const byokProvider = (options.byokProvider || 'groq').toLowerCase();
@@ -1013,73 +1355,37 @@ export async function streamCompletion(messages, system, options = {}) {
     return streamGeminiCompletion(messages, system, options);
   }
 
-  let baseUrl = 'https://api.groq.com/openai/v1/chat/completions';
-  let candidateKeys = getOrderedKeys(getGroqKeys(), groqCooldowns, 'groq');
-  let activeCooldowns = groqCooldowns;
-  let candidateModels = [];
-  const extraHeaders = {};
-
-  if (byokKey) {
-    candidateKeys = [byokKey];
-    if (byokProvider === 'openrouter') {
-      baseUrl = 'https://openrouter.ai/api/v1/chat/completions';
-      candidateModels = hasImages
-        ? ['openai/gpt-4o-mini', 'google/gemini-2.0-flash-001', 'meta-llama/llama-3.2-11b-vision-instruct:free']
-        : ['openrouter/free', 'openai/gpt-4o-mini', 'meta-llama/llama-3.3-70b-instruct:free'];
-      extraHeaders['HTTP-Referer'] = 'https://tungston.pages.dev';
-      extraHeaders['X-Title'] = 'Tungston AI';
-    } else if (byokProvider === 'cerebras') {
-      baseUrl = 'https://api.cerebras.ai/v1/chat/completions';
-      candidateModels = ['gpt-oss-120b', 'qwen-3.8-27b'];
-    } else {
-      const m = resolveGroqModel(options.modelOverride, 'qwen/qwen3.8-27b');
-      candidateModels = options.strictModel ? [m] : [m, ...ACTIVE_GROQ_MODELS.filter((x) => x !== m)];
-    }
-  } else if (isOpenRouterModel(options.modelOverride)) {
-    baseUrl = 'https://openrouter.ai/api/v1/chat/completions';
-    candidateKeys = getOrderedKeys(getOpenRouterKeys(), openrouterCooldowns, 'openrouter');
-    activeCooldowns = openrouterCooldowns;
-    candidateModels = ACTIVE_OPENROUTER_MODELS;
-    extraHeaders['HTTP-Referer'] = 'https://tungston.pages.dev';
-    extraHeaders['X-Title'] = 'Tungston AI';
-    if (!candidateKeys.length) {
-      throw new Error('OpenRouter API keys are not configured.');
-    }
-  } else {
-    const defaultM = options.userTier === 'authenticated' ? 'qwen/qwen3.8-27b' : 'openai/gpt-oss-20b';
-    const chosen = resolveGroqModel(options.modelOverride, defaultM);
-    candidateModels = options.strictModel ? [chosen] : [chosen, ...ACTIVE_GROQ_MODELS.filter((x) => x !== chosen)];
+  const cfg = resolveOpenAiProviderConfig(options, hasImages);
+  if (!cfg.candidateKeys.length) {
+    throw new Error(cfg.emptyErr);
   }
 
-  if (!candidateKeys.length) {
-    throw new Error('Groq API keys are not configured.');
-  }
-
-  const supportsVision = Boolean((byokKey && byokProvider === 'openrouter') || (!byokKey && isOpenRouterModel(options.modelOverride)));
   const wire = system ? [{ role: 'system', content: system }, ...messages] : messages;
-  const payloadMessages = toOpenAIMessages(wire, supportsVision);
+  const payloadMessages = toOpenAIMessages(wire, cfg.supportsVision);
 
   let activeRes = null;
   let lastErr = '';
 
-  for (const modelToTry of candidateModels) {
-    for (const keyToTry of candidateKeys) {
+  for (const modelToTry of cfg.candidateModels) {
+    const wireModel = cfg.mapWireModel ? cfg.mapWireModel(modelToTry) : modelToTry;
+    for (const keyToTry of cfg.candidateKeys) {
       try {
-        const res = await fetch(baseUrl, {
+        const res = await fetch(cfg.baseUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${keyToTry}`,
-            ...extraHeaders,
+            ...cfg.extraHeaders,
           },
           body: JSON.stringify({
-            model: modelToTry,
+            model: wireModel,
             stream: true,
             temperature: options.temperature ?? 0.6,
             max_tokens: options.max_tokens ?? 4096,
-            ...(modelToTry.startsWith('openai/gpt-oss') ? { reasoning_effort: options.reasoningEffort || 'low' } : {}),
+            ...(wireModel.startsWith('openai/gpt-oss') ? { reasoning_effort: options.reasoningEffort || 'low' } : {}),
             messages: payloadMessages,
           }),
+          signal: AbortSignal.timeout(22000),
         });
 
         if (res.ok && res.body) {
@@ -1087,14 +1393,19 @@ export async function streamCompletion(messages, system, options = {}) {
           break;
         }
 
-        await res.text().catch(() => '');
-        lastErr = `Upstream model status ${res.status}`;
+        const errTxt = await res.text().catch(() => '');
+        if (res.status === 429 && cfg.provider === 'opencode' && /free usage limit/i.test(errTxt)) {
+          lastErr = 'OPENCODE_FREE_LIMIT_REACHED';
+          cfg.cooldowns.set(keyToTry, Date.now() + 900_000);
+          continue;
+        }
+        lastErr = `Upstream ${cfg.provider} status ${res.status}`;
         if (res.status === 429) {
-          activeCooldowns.set(keyToTry, Date.now() + 60_000);
+          cfg.cooldowns.set(keyToTry, Date.now() + 60_000);
           continue;
         }
         if (res.status === 401 || res.status === 402 || res.status === 403) {
-          activeCooldowns.set(keyToTry, Date.now() + 3_600_000);
+          cfg.cooldowns.set(keyToTry, Date.now() + 3_600_000);
           continue;
         }
         if (res.status === 404 || res.status === 400) break;
@@ -1107,7 +1418,7 @@ export async function streamCompletion(messages, system, options = {}) {
   }
 
   if (!activeRes?.body) {
-    throw new Error(lastErr || 'All Groq key pool accounts exhausted.');
+    throw new Error(lastErr || `All ${cfg.provider} key pool accounts exhausted.`);
   }
 
   const encoder = new TextEncoder();
@@ -1140,6 +1451,25 @@ export async function streamCompletion(messages, system, options = {}) {
       }
     },
   });
+}
+
+export async function streamWithJevAuto(messages, system, options = {}) {
+  const hasImages = messages.some((m) => (m.attachments || []).some((a) => a?.dataUrl && a?.mimeType?.startsWith('image/')));
+  const plan = selectJevRoutePlan(messages, { ...options, hasImages });
+  let lastErr = null;
+  for (const cand of plan.candidates) {
+    try {
+      const stream = await streamCompletion(messages, system, {
+        ...options,
+        modelOverride: cand.model,
+        strictModel: true,
+      });
+      return { stream, chosen: cand, tier: plan.tier };
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('All JEV Auto-Router providers temporarily unavailable.');
 }
 
 /**
