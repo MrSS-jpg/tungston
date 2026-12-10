@@ -1567,6 +1567,25 @@ body.canvas-focus-mode .playground-view { height: 100dvh !important; }
   box-shadow: 2px 2px 0 var(--shadow-col);
 }
 .btn-secondary-full:hover { background: var(--surface2); }
+.btn-google-oauth {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  border: var(--border-w) solid var(--line);
+  background: var(--card-bg);
+  color: var(--ink);
+  padding: 9px 12px;
+  font-size: 0.76rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: 3px 3px 0 var(--shadow-col);
+  transition: transform 0.08s ease, background 0.1s ease;
+}
+.btn-google-oauth:hover { background: var(--filament); color: var(--filament-ink); }
+.btn-google-oauth:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--shadow-col); }
 
 .inline-cite {
   display: inline-block;

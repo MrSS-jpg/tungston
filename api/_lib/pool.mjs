@@ -400,9 +400,30 @@ export async function verifySupabaseUser(authHeader) {
           if (!/no such table/i.test(revErr?.message || '')) return null;
         }
       }
-      const row = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(claims.sub).first();
+      let row = null;
+      try {
+        row = await db
+          .prepare('SELECT id, email, auth_provider, display_name FROM users WHERE id = ?')
+          .bind(claims.sub)
+          .first();
+      } catch (colErr) {
+        if (/no such column/i.test(colErr?.message || '')) {
+          row = await db.prepare('SELECT id, email FROM users WHERE id = ?').bind(claims.sub).first();
+        } else {
+          throw colErr;
+        }
+      }
       return row?.id
-        ? { id: row.id, email: row.email, email_confirmed_at: 'verified', provider: 'd1', jti: claims.jti || null, exp: claims.exp }
+        ? {
+            id: row.id,
+            email: row.email,
+            name: row.display_name || claims.name || null,
+            auth_provider: row.auth_provider || claims.auth_provider || 'password',
+            email_confirmed_at: 'verified',
+            provider: 'd1',
+            jti: claims.jti || null,
+            exp: claims.exp,
+          }
         : null;
     } catch {
       return null;

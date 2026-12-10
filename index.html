@@ -979,6 +979,19 @@
       <!-- Guest / Auth Form View -->
       <div id="auth-modal-logged-out" class="modal-content space-y-3">
         <div id="auth-config-notice" class="form-info" style="display:none;"></div>
+        <button id="google-signin-btn" type="button" onclick="signInWithGoogle()" class="btn-google-oauth">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.05 3.01l3.31 2.57c1.93-1.78 3.04-4.4 3.04-7.5 0-.72-.06-1.42-.19-2.08H12z"/>
+            <path fill="#4285F4" d="M21.8 12.18c0-.72-.06-1.42-.19-2.08H12v3.9h5.5c-.24 1.25-.96 2.3-2.05 3.01l3.31 2.57c1.93-1.78 3.04-4.4 3.04-7.5z" opacity="0"/>
+            <path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.42l-3.31-2.57c-.92.62-2.1.99-3.31.99-2.54 0-4.7-1.72-5.47-4.03H3.1v2.64C4.75 19.88 8.11 22 12 22z"/>
+            <path fill="#FBBC05" d="M6.53 13.97A5.96 5.96 0 0 1 6.2 12c0-.68.12-1.35.33-1.97V7.39H3.1A9.98 9.98 0 0 0 2 12c0 1.61.39 3.14 1.1 4.61l3.43-2.64z"/>
+            <path fill="#4285F4" d="M12 6c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.95 3 14.7 2 12 2 8.11 2 4.75 4.12 3.1 7.39l3.43 2.64C7.3 7.72 9.46 6 12 6z"/>
+          </svg>
+          <span>CONTINUE WITH GOOGLE</span>
+        </button>
+
+        <div class="divider-row"><span>OR WITH EMAIL</span></div>
+
         <div class="tab-strip">
           <button type="button" id="tab-btn-signin" onclick="setAuthModalTab('signin')" class="tab-btn active">SIGN IN</button>
           <button type="button" id="tab-btn-signup" onclick="setAuthModalTab('signup')" class="tab-btn">SIGN UP</button>

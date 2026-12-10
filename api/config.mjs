@@ -5,6 +5,7 @@ import {
   ACTIVE_KILO_MODELS,
   ACTIVE_OPENCODE_MODELS,
   ACTIVE_OPENROUTER_MODELS,
+  getAuthSecret,
   getCloudflareAi,
   getCorsHeaders,
   getD1,
@@ -29,6 +30,12 @@ export default async function handler(req) {
   }
   const supa = getSupabaseConfig();
   const d1Ready = Boolean(getD1());
+  const googleAuthReady = Boolean(
+    d1Ready &&
+      readEnv('GOOGLE_CLIENT_ID').trim() &&
+      readEnv('GOOGLE_CLIENT_SECRET').trim() &&
+      getAuthSecret()
+  );
   const cfAiReady = Boolean(getCloudflareAi() || (readEnv('CLOUDFLARE_AI_TOKEN').trim() && readEnv('CLOUDFLARE_ACCOUNT_ID').trim()));
   return Response.json(
     {
@@ -45,6 +52,7 @@ export default async function handler(req) {
       extractReady: getTavilyKeys().length > 0,
       supabaseReady: supa.ready,
       d1AuthReady: d1Ready,
+      googleAuthReady,
       syncReady: d1Ready,
       shareReady: d1Ready,
       turnstileSiteKey: getTurnstileSiteKey(),

@@ -255,7 +255,7 @@ function applyViewChange(viewId, pushHistory = true) {
 }
 
 function isSupabaseCallbackHash(rawHash = window.location.hash) {
-  return /(access_token=|refresh_token=|error_description=|type=recovery|type=signup)/i.test(rawHash || '');
+  return /(access_token=|refresh_token=|error_description=|type=recovery|type=signup|google-auth=|google-setup-needed|google-auth-cancelled|google-auth-error)/i.test(rawHash || '');
 }
 
 function initInitialRoute() {
@@ -296,11 +296,59 @@ const D1_SESSION_KEY = 'tungston:d1_session';
 let supabaseClient = null;
 let supabaseConfigured = false;
 let d1AuthConfigured = false;
+let googleAuthConfigured = false;
 let turnstileSiteKey = null;
 let authMode = 'none'; // 'supabase' | 'd1' | 'none'
 let currentAuthSession = null;
 let currentAuthUser = null;
 let authModalTab = 'signin'; // 'signin' | 'signup' | 'reset' | 'update-password'
+
+function handleGoogleCallbackHashes() {
+  const hash = window.location.hash || '';
+  if (hash === '#google-setup-needed') {
+    try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+    openAuthModal();
+    const notice = document.getElementById('auth-config-notice');
+    if (notice) {
+      notice.textContent = `Google Sign-In needs GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Cloudflare Pages secrets (Callback URL: ${window.location.origin}/api/auth/google/callback).`;
+      notice.style.display = 'block';
+    }
+    return 'handled';
+  }
+  if (hash === '#google-auth-cancelled' || hash === '#google-auth-error') {
+    const msg = hash === '#google-auth-cancelled'
+      ? 'Google sign-in was cancelled. You can retry anytime or use Guest Pass.'
+      : 'Google sign-in could not be verified. Please try again.';
+    try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+    openAuthModal();
+    setAuthError(msg);
+    return 'handled';
+  }
+  if (hash === '#google-auth=ready') {
+    return 'exchange';
+  }
+  return null;
+}
+
+function signInWithGoogle() {
+  playMechanicalClick(720);
+  clearAuthMessages();
+  if (!d1AuthConfigured) {
+    return setAuthError('Cloudflare D1 database is not bound on this deployment.');
+  }
+  if (!googleAuthConfigured) {
+    const notice = document.getElementById('auth-config-notice');
+    if (notice) {
+      notice.textContent = `Add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Cloudflare Pages -> Settings -> Variables & Secrets (Redirect URI: ${window.location.origin}/api/auth/google/callback).`;
+      notice.style.display = 'block';
+    }
+    return showToast('Google Client ID/Secret not set in Cloudflare yet');
+  }
+  const btn = document.getElementById('google-signin-btn');
+  if (btn) { btn.disabled = true; btn.style.opacity = '0.7'; }
+  const targetView = ['dashboard', 'ai', 'playground', 'forgery'].includes(currentView) ? currentView : 'ai';
+  window.location.href = `${API_BASE}/api/auth/google?view=${encodeURIComponent(targetView)}`;
+}
 
 async function initSupabaseAuth() {
   const noticeEl = document.getElementById('auth-config-notice');
@@ -313,6 +361,7 @@ async function initSupabaseAuth() {
     const supaAnon = cfg?.supabaseAnonKey || '';
     supabaseConfigured = Boolean(cfg?.supabaseReady && supaUrl && supaAnon);
     d1AuthConfigured = Boolean(cfg?.d1AuthReady);
+    googleAuthConfigured = Boolean(cfg?.googleAuthReady);
     turnstileSiteKey = cfg?.turnstileSiteKey || null;
 
     if (supabaseConfigured && window.supabase && typeof window.supabase.createClient === 'function') {
@@ -366,6 +415,37 @@ async function initSupabaseAuth() {
       if (titleSpan) titleSpan.textContent = 'IDENTITY // CLOUDFLARE D1';
       if (resetTabBtn) resetTabBtn.style.display = 'none';
       if (noticeEl) { noticeEl.textContent = ''; noticeEl.style.display = 'none'; }
+      const gState = handleGoogleCallbackHashes();
+      if (gState === 'exchange') {
+        try {
+          const exRes = await fetch(`${API_BASE}/api/auth/google/exchange`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+          });
+          const exData = await exRes.json().catch(() => ({}));
+          if (exRes.ok && exData?.access_token && exData?.user) {
+            currentAuthSession = { access_token: exData.access_token };
+            currentAuthUser = exData.user;
+            try { localStorage.setItem(D1_SESSION_KEY, JSON.stringify({ access_token: exData.access_token })); } catch (_) {}
+            const dest = ['dashboard', 'ai', 'playground', 'forgery'].includes(exData.view) ? exData.view : 'ai';
+            try { history.replaceState({ view: dest }, '', `#${dest}`); } catch (_) {}
+            if (dest !== currentView) applyViewChange(dest, false);
+            updateAuthUI();
+            closeAuthModal();
+            showToast(`Signed in with Google: ${exData.user.email}`);
+            syncFromCloud();
+            return;
+          }
+          try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+          openAuthModal();
+          setAuthError(exData?.error || 'Google sign-in session expired. Try again.');
+        } catch (_) {
+          try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+          openAuthModal();
+          setAuthError('Could not complete Google sign-in. Try again.');
+        }
+      }
       try {
         const saved = JSON.parse(localStorage.getItem(D1_SESSION_KEY) || 'null');
         if (saved?.access_token) {
@@ -411,14 +491,20 @@ function updateAuthUI() {
   const welcomeStatus = document.getElementById('chat-welcome-status');
 
   if (currentAuthUser && currentAuthUser.email) {
+    const labelName = currentAuthUser.name || currentAuthUser.email.split('@')[0];
     if (dotEl) dotEl.className = 'auth-dot member';
-    if (textEl) textEl.textContent = currentAuthUser.email.split('@')[0].slice(0, 10).toUpperCase();
+    if (textEl) textEl.textContent = labelName.slice(0, 10).toUpperCase();
     if (loggedInView) loggedInView.style.display = 'block';
     if (loggedOutView) loggedOutView.style.display = 'none';
-    if (userEmailDisplay) userEmailDisplay.textContent = currentAuthUser.email;
+    if (userEmailDisplay) {
+      userEmailDisplay.textContent = currentAuthUser.name
+        ? `${currentAuthUser.name} (${currentAuthUser.email})`
+        : currentAuthUser.email;
+    }
 
     const isVerified = Boolean(currentAuthUser.email_confirmed_at);
-    if (verifiedChip) verifiedChip.textContent = isVerified ? 'VERIFIED' : 'UNVERIFIED';
+    const isGoogle = currentAuthUser.auth_provider === 'google';
+    if (verifiedChip) verifiedChip.textContent = isVerified ? (isGoogle ? 'GOOGLE VERIFIED' : 'VERIFIED') : 'UNVERIFIED';
     if (resendModalBtn) resendModalBtn.style.display = isVerified ? 'none' : 'block';
     if (unverifiedBanner) unverifiedBanner.style.display = isVerified ? 'none' : 'flex';
     if (unverifiedEmail) unverifiedEmail.textContent = currentAuthUser.email;
