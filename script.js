@@ -430,6 +430,79 @@ async function initSupabaseAuth() {
       return;
     }
 
+    if (d1AuthConfigured) {
+      authMode = 'd1';
+      if (titleSpan) titleSpan.textContent = 'IDENTITY // CLOUDFLARE D1';
+      if (resetTabBtn) resetTabBtn.style.display = 'none';
+      if (noticeEl) { noticeEl.textContent = ''; noticeEl.style.display = 'none'; }
+      const gState = handleGoogleCallbackHashes();
+      if (gState === 'exchange') {
+        try {
+          const exRes = await fetch(`${API_BASE}/api/auth/google/exchange`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+          });
+          const exData = await exRes.json().catch(() => ({}));
+          if (exRes.ok && exData?.user) {
+            currentAuthSession = { mode: 'cookie', sessionId: exData.sessionId || null };
+            currentAuthUser = exData.user;
+            try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
+            const dest = ['dashboard', 'ai', 'playground', 'forgery'].includes(exData.view) ? exData.view : 'ai';
+            try { history.replaceState({ view: dest }, '', `#${dest}`); } catch (_) {}
+            if (dest !== currentView) applyViewChange(dest, false);
+            updateAuthUI();
+            closeAuthModal();
+            showToast(`Signed in with Google: ${exData.user.email}`);
+            syncFromCloud();
+            return;
+          }
+          try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+          openAuthModal();
+          setAuthError(exData?.error || 'Google sign-in session expired. Try again.');
+        } catch (_) {
+          try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+          openAuthModal();
+          setAuthError('Could not complete Google sign-in. Try again.');
+        }
+      }
+      try {
+        // Prefer HttpOnly tg_session cookie automatically; support one-time legacy Bearer migration cleanly
+        const legacySaved = JSON.parse(localStorage.getItem(D1_SESSION_KEY) || 'null');
+        const meHeaders = legacySaved?.access_token ? { Authorization: `Bearer ${legacySaved.access_token}` } : {};
+        const meRes = await fetch(`${API_BASE}/api/auth/me`, {
+          headers: meHeaders,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (meRes.ok) {
+          const me = await meRes.json();
+          currentAuthSession = legacySaved?.access_token && !me.sessionId
+            ? { access_token: legacySaved.access_token }
+            : { mode: 'cookie', sessionId: me.sessionId || null };
+          if (me.sessionId) try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
+          currentAuthUser = me.user;
+          syncFromCloud();
+        } else {
+          try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
+        }
+      } catch (_) {}
+      updateAuthUI();
+      return;
+    }
+  } catch (_) {}
+
+  authMode = 'none';
+  supabaseClient = null;
+  supabaseConfigured = false;
+  d1AuthConfigured = false;
+  if (noticeEl) {
+    noticeEl.textContent = 'Member auth requires an active Supabase project or Cloudflare D1 binding. Continue immediately with Free Guest Pass below.';
+    noticeEl.style.display = 'block';
+  }
+  updateAuthUI();
+}
+
 function isMemberSignedIn() {
   return Boolean(currentAuthUser && (currentAuthSession?.mode === 'cookie' || currentAuthSession?.access_token));
 }
@@ -509,79 +582,6 @@ async function revokeCloudSessionById(sessionId) {
       loadCloudSessions();
     }
   } catch (_) {}
-}
-
-    if (d1AuthConfigured) {
-      authMode = 'd1';
-      if (titleSpan) titleSpan.textContent = 'IDENTITY // CLOUDFLARE D1';
-      if (resetTabBtn) resetTabBtn.style.display = 'none';
-      if (noticeEl) { noticeEl.textContent = ''; noticeEl.style.display = 'none'; }
-      const gState = handleGoogleCallbackHashes();
-      if (gState === 'exchange') {
-        try {
-          const exRes = await fetch(`${API_BASE}/api/auth/google/exchange`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'same-origin',
-          });
-          const exData = await exRes.json().catch(() => ({}));
-          if (exRes.ok && exData?.user) {
-            currentAuthSession = { mode: 'cookie', sessionId: exData.sessionId || null };
-            currentAuthUser = exData.user;
-            try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
-            const dest = ['dashboard', 'ai', 'playground', 'forgery'].includes(exData.view) ? exData.view : 'ai';
-            try { history.replaceState({ view: dest }, '', `#${dest}`); } catch (_) {}
-            if (dest !== currentView) applyViewChange(dest, false);
-            updateAuthUI();
-            closeAuthModal();
-            showToast(`Signed in with Google: ${exData.user.email}`);
-            syncFromCloud();
-            return;
-          }
-          try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
-          openAuthModal();
-          setAuthError(exData?.error || 'Google sign-in session expired. Try again.');
-        } catch (_) {
-          try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
-          openAuthModal();
-          setAuthError('Could not complete Google sign-in. Try again.');
-        }
-      }
-      try {
-        // Prefer HttpOnly tg_session cookie automatically; support one-time legacy Bearer migration cleanly
-        const legacySaved = JSON.parse(localStorage.getItem(D1_SESSION_KEY) || 'null');
-        const meHeaders = legacySaved?.access_token ? { Authorization: `Bearer ${legacySaved.access_token}` } : {};
-        const meRes = await fetch(`${API_BASE}/api/auth/me`, {
-          headers: meHeaders,
-          credentials: 'same-origin',
-          cache: 'no-store',
-        });
-        if (meRes.ok) {
-          const me = await meRes.json();
-          currentAuthSession = legacySaved?.access_token && !me.sessionId
-            ? { access_token: legacySaved.access_token }
-            : { mode: 'cookie', sessionId: me.sessionId || null };
-          if (me.sessionId) try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
-          currentAuthUser = me.user;
-          syncFromCloud();
-        } else {
-          try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
-        }
-      } catch (_) {}
-      updateAuthUI();
-      return;
-    }
-  } catch (_) {}
-
-  authMode = 'none';
-  supabaseClient = null;
-  supabaseConfigured = false;
-  d1AuthConfigured = false;
-  if (noticeEl) {
-    noticeEl.textContent = 'Member auth requires an active Supabase project or Cloudflare D1 binding. Continue immediately with Free Guest Pass below.';
-    noticeEl.style.display = 'block';
-  }
-  updateAuthUI();
 }
 
 function updateAuthUI() {
