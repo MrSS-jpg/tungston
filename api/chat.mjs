@@ -249,15 +249,12 @@ export default async function handler(req) {
     });
   } catch (err) {
     const msg = err?.message || '';
-    const isOcLimit = msg.includes('OPENCODE_FREE_LIMIT_REACHED');
-    const safeMsg = isOcLimit
-      ? 'OpenCode Zen free usage limit reached. Switch to JEV Auto, Groq, Gemini, or Kilo Code.'
-      : /All .* exhausted|temporarily unavailable/i.test(msg)
-        ? 'AI capacity temporarily busy; please retry in a moment.'
-        : 'Chat inference failed.';
+    const safeMsg = /All .* exhausted|temporarily unavailable/i.test(msg)
+      ? 'AI capacity temporarily busy; please retry in a moment.'
+      : 'Chat inference failed.';
     return Response.json(
       { error: safeMsg },
-      { status: isOcLimit ? 429 : 500, headers: cors }
+      { status: 500, headers: cors }
     );
   }
 }

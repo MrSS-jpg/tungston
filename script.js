@@ -894,8 +894,6 @@ try {
     'nvidia/nemotron-3.5-lightning:free',
     'nvidia/nemotron-3.5-super-vl:free',
     'kilo-auto/free',
-    'opencode/deepseek-v4.1-flash-free',
-    'opencode/jev-1.13-free',
     'openrouter/free',
     '@cf/zai-org/glm-4.7-flash'
   ];
@@ -2937,11 +2935,14 @@ function updateCodeDisplayOnly(html) {
 
 const PREVIEW_DB_PREFIX = 'tungston:preview_db:';
 let lastPreviewErrorMsg = '';
+let lastPreviewNavToastAt = 0;
 
-const TUNGSTON_PREVIEW_SHIM = `<script>(function(){var p=new Map(),s=0;window.addEventListener('error',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:(e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':'')},'*');}catch(_){}});window.addEventListener('unhandledrejection',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:'Promise rejected: '+(e.reason?.message||String(e.reason||'error'))},'*');}catch(_){}});window.addEventListener('message',function(e){var m=e&&e.data;if(!m||m.__tungston_db_res!==true)return;var entry=p.get(m.reqId);if(!entry)return;p.delete(m.reqId);clearTimeout(entry.t);if(m.ok)entry.res(m.result);else entry.rej(new Error(m.error||'Tungston DB error'));});function callHost(action,col,data,opts){return new Promise(function(resolve,reject){if(typeof col!=='string'||!col.trim()){reject(new Error('Collection name must be a non-empty string.'));return;}var cleanCol=col.trim();var payloadData=undefined;if(action==='save'){if(data===undefined){reject(new Error('Tungston.save requires data to save.'));return;}try{payloadData=data===null?null:JSON.parse(JSON.stringify(data));}catch(err){reject(new Error('Data must be JSON-serializable.'));return;}}if(!window.parent||window.parent===window){reject(new Error('Tungston host unavailable.'));return;}var reqId='tdb_'+(++s)+'_'+Math.random().toString(36).slice(2,7);var t=setTimeout(function(){if(p.has(reqId)){p.delete(reqId);reject(new Error('Tungston DB request timed out.'));}},15000);p.set(reqId,{res:resolve,rej:reject,t:t});window.parent.postMessage({__tungston_db:true,reqId:reqId,action:action,collection:cleanCol,data:payloadData,options:opts||null},'*');});}window.Tungston={save:function(collection,data){return callHost('save',collection,data);},load:function(collection,options){return callHost('load',collection,undefined,options);}};})();<\/script>`;
+const TUNGSTON_PREVIEW_SHIM = `<script>(function(){var p=new Map(),s=0;var SELF_RE=/^https?:\\/\\/(?:tungston\\.pages\\.dev|[a-z0-9-]+\\.tungston\\.pages\\.dev|tungston\\.saisaran-llt723\\.workers\\.dev|tungston-hazel\\.vercel\\.app|localhost(?::\\d+)?|127\\.0\\.0\\.1(?::\\d+)?)(?:\\/|$|\\?|#)/i;function notifyNav(h){try{window.parent.postMessage({__tungston_preview_nav:String(h||'/').slice(0,120)},'*');}catch(_){}}document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;var raw=(a.getAttribute('href')||'').trim();if(!raw)return;if(raw.charAt(0)==='#'){e.preventDefault();if(raw==='#'||raw==='#top'){window.scrollTo({top:0,behavior:'smooth'});return;}var id=raw.slice(1);var tgt=document.getElementById(id)||document.getElementsByName(id)[0];if(tgt)tgt.scrollIntoView({behavior:'smooth'});return;}if(/^(?:mailto:|tel:|sms:|blob:|data:)/i.test(raw)||a.hasAttribute('download'))return;if(/^https?:\\/\\//i.test(raw)&&!SELF_RE.test(raw)){a.target='_blank';a.rel='noopener noreferrer';return;}e.preventDefault();if(raw==='/'||raw==='./'||raw==='index.html'||raw==='/index.html')window.scrollTo({top:0,behavior:'smooth'});notifyNav(raw);});document.addEventListener('submit',function(e){if(e.defaultPrevented)return;var f=e.target;if(!f||f.tagName!=='FORM')return;var act=(f.getAttribute('action')||'').trim();if(!act||act.charAt(0)==='/'||!/^https?:\\/\\//i.test(act)||SELF_RE.test(act)){e.preventDefault();notifyNav('form submit');}});window.addEventListener('error',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:(e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':'')},'*');}catch(_){}});window.addEventListener('unhandledrejection',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:'Promise rejected: '+(e.reason?.message||String(e.reason||'error'))},'*');}catch(_){}});window.addEventListener('message',function(e){var m=e&&e.data;if(!m||m.__tungston_db_res!==true)return;var entry=p.get(m.reqId);if(!entry)return;p.delete(m.reqId);clearTimeout(entry.t);if(m.ok)entry.res(m.result);else entry.rej(new Error(m.error||'Tungston DB error'));});function callHost(action,col,data,opts){return new Promise(function(resolve,reject){if(typeof col!=='string'||!col.trim()){reject(new Error('Collection name must be a non-empty string.'));return;}var cleanCol=col.trim();var payloadData=undefined;if(action==='save'){if(data===undefined){reject(new Error('Tungston.save requires data to save.'));return;}try{payloadData=data===null?null:JSON.parse(JSON.stringify(data));}catch(err){reject(new Error('Data must be JSON-serializable.'));return;}}if(!window.parent||window.parent===window){reject(new Error('Tungston host unavailable.'));return;}var reqId='tdb_'+(++s)+'_'+Math.random().toString(36).slice(2,7);var t=setTimeout(function(){if(p.has(reqId)){p.delete(reqId);reject(new Error('Tungston DB request timed out.'));}},15000);p.set(reqId,{res:resolve,rej:reject,t:t});window.parent.postMessage({__tungston_db:true,reqId:reqId,action:action,collection:cleanCol,data:payloadData,options:opts||null},'*');});}window.Tungston={save:function(collection,data){return callHost('save',collection,data);},load:function(collection,options){return callHost('load',collection,undefined,options);}};})();<\/script>`;
 
 function injectPreviewTungstonShim(htmlCode) {
-  const html = String(htmlCode || '');
+  const html = String(htmlCode || '')
+    .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '')
+    .replace(/<base\b[^>]*>/gi, '');
   if (/<head\b[^>]*>/i.test(html)) {
     return html.replace(/<head\b[^>]*>/i, (m) => m + TUNGSTON_PREVIEW_SHIM);
   }
@@ -2956,8 +2957,24 @@ function injectPreviewTungstonShim(htmlCode) {
 
 window.addEventListener('message', (ev) => {
   const previewFrame = document.getElementById('preview-iframe');
-  if (!previewFrame || ev.source !== previewFrame.contentWindow) return;
+  const fgFrame = document.getElementById('forgery-canvas');
+  const arenaA = document.getElementById('arena-frame-a');
+  const arenaB = document.getElementById('arena-frame-b');
   const msg = ev.data;
+  const isKnownPreview =
+    (previewFrame && ev.source === previewFrame.contentWindow) ||
+    (fgFrame && ev.source === fgFrame.contentWindow) ||
+    (arenaA && ev.source === arenaA.contentWindow) ||
+    (arenaB && ev.source === arenaB.contentWindow);
+  if (msg && msg.__tungston_preview_nav && isKnownPreview) {
+    const now = Date.now();
+    if (now - lastPreviewNavToastAt > 1500) {
+      lastPreviewNavToastAt = now;
+      showToast('Kept navigation inside app preview');
+    }
+    return;
+  }
+  if (!previewFrame || ev.source !== previewFrame.contentWindow) return;
   if (msg && msg.__tungston_preview_err === true) {
     showPlaygroundError(String(msg.message || 'Runtime script error'));
     return;
@@ -3096,6 +3113,7 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
       renderIframe(currentHtml);
       playgroundVersion++;
       playgroundHistory.unshift({ version: playgroundVersion, prompt, html: currentHtml, mode: playgroundGenerationMode });
+      playgroundHistory = playgroundHistory.slice(0, 30);
       renderRevisionsList();
       scheduleWorkSync();
       showToast(routedBy ? `App v${playgroundVersion} built (${routedBy})` : `App v${playgroundVersion} built cleanly`);
@@ -4751,11 +4769,13 @@ function sendHtmlToPlayground(rawCode) {
     html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="https://cdn.tailwindcss.com"><\/script></head><body class="p-6 bg-[#EEEEE6] text-[#0B0C0D]">${html}</body></html>`;
   }
   currentHtml = html;
+  lastRenderedIframeHtml = null;
   switchView('playground', true);
   renderIframe(currentHtml);
   if (window.innerWidth < 1024) setMobilePlaygroundTab('preview');
   playgroundVersion++;
   playgroundHistory.unshift({ version: playgroundVersion, prompt: 'Imported from AI Chat', html: currentHtml, mode: 'fresh' });
+  playgroundHistory = playgroundHistory.slice(0, 30);
   renderRevisionsList();
   showToast('Loaded HTML into Playground studio');
 }
@@ -4846,7 +4866,7 @@ async function runArenaComparison() {
     if (html && /<html|<!doctype/i.test(html)) {
       arenaResults[key] = html;
       const frame = document.getElementById(frameId);
-      if (frame) frame.srcdoc = html;
+      if (frame) frame.srcdoc = injectPreviewTungstonShim(html);
       return html;
     }
     return null;
@@ -5008,8 +5028,8 @@ async function loadAdminTelemetry(e) {
     sessionStorage.setItem('tungston:owner_key', key);
     body.className = 'space-y-2 text-xs text-left';
     body.innerHTML = `
-      <div class="bp-card"><strong>AUTH PROVIDER:</strong> ${escapeHtml(data.auth?.activeProvider)} · TURNSTILE: ${data.auth?.turnstileActive ? 'ON' : 'OFF'} · SUPABASE: ${data.auth?.supabaseReady ? 'READY' : 'OFF'}</div>
-      <div class="bp-card"><strong>POOL KEYS:</strong> Groq (${data.pools?.groqKeyCount}) · Gemini (${data.pools?.geminiKeyCount}) · Kilo (${data.pools?.kiloKeyCount}) · OpenCode (${data.pools?.openCodeKeyCount}) · OpenRouter (${data.pools?.openRouterKeyCount}) · Tavily (${data.pools?.tavilyKeyCount}) · CF AI (${data.pools?.cloudflareAiReady ? 'ON' : 'OFF'}) · 3h Drop [${escapeHtml(data.pools?.dropEngine || 'cloudflare')}] (${data.dropSummary?.free}/${data.dropSummary?.total} free)</div>
+      <div class="bp-card"><strong>AUTH PROVIDER:</strong> ${escapeHtml(data.auth?.activeProvider)} · GOOGLE: ${data.auth?.googleAuthReady ? 'ON' : 'OFF'} · TURNSTILE: ${data.auth?.turnstileActive ? 'ON' : 'OFF'} · SUPABASE: ${data.auth?.supabaseReady ? 'READY' : 'OFF'}</div>
+      <div class="bp-card"><strong>POOL KEYS:</strong> Groq (${data.pools?.groqKeyCount}) · Gemini (${data.pools?.geminiKeyCount}) · Kilo (${data.pools?.kiloKeyCount}) · OpenRouter (${data.pools?.openRouterKeyCount}) · Tavily (${data.pools?.tavilyKeyCount}) · CF AI (${data.pools?.cloudflareAiReady ? 'ON' : 'OFF'}) · 3h Drop [${escapeHtml(data.pools?.dropEngine || 'cloudflare')}] (${data.dropSummary?.free}/${data.dropSummary?.total} free)</div>
       <div class="bp-card"><strong>D1 TABLES:</strong> Users=${data.tables?.users} · SyncedThreads=${data.tables?.userThreads} · WorkStates=${data.tables?.userWorkState} · SharedChats=${data.tables?.chatShares} · PublishedApps=${data.tables?.publishedApps} · AppRecords=${data.tables?.appRecords}</div>
     `;
   } catch (err) {

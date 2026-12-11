@@ -32,6 +32,8 @@ CRITICAL OUTPUT SPECIFICATIONS:
      * \`await Tungston.save(collection, data)\` -> saves JSON \`data\` to \`collection\` (string, e.g. \`'submissions'\`) and resolves to \`{ id, collection, data, created_at }\`.
      * \`await Tungston.load(collection)\` -> resolves to an array of records \`[{ id, collection, data, created_at }, ...]\` ordered newest-first; access fields via \`record.data\`.
      * Always wrap \`Tungston.save\` / \`Tungston.load\` calls in \`try/catch\` with user feedback and guard \`if (window.Tungston)\` cleanly.
+7. INTERNAL NAVIGATION & LOGOS:
+   - For navbar brand logos, links, and section buttons inside a single-file app, ALWAYS use \`#top\`, \`#section-id\`, or JavaScript view state. NEVER use \`href="/"\`, \`href="index.html"\`, or relative multi-page paths like \`/about\`.
 
 ITERATIVE REVISIONS:
 If the user provides existing HTML with an update request, modify and enhance that existing HTML precisely according to their instruction while preserving existing functional features. Always output the entire updated <!DOCTYPE html> document.`;

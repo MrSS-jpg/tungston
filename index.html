@@ -270,10 +270,6 @@
               <option value="nvidia/nemotron-3.5-super-vl:free">KILO · NEMOTRON SUPER VL</option>
               <option value="kilo-auto/free">KILO · AUTO FREE</option>
             </optgroup>
-            <optgroup label="OPENCODE ZEN">
-              <option value="opencode/deepseek-v4.1-flash-free">OPENCODE · DEEPSEEK V4.1</option>
-              <option value="opencode/jev-1.13-free">OPENCODE · JEV 1.13</option>
-            </optgroup>
             <optgroup label="CLOUDFLARE NEURONS (10K/DAY)">
               <option value="@cf/zai-org/glm-4.7-flash">CF EDGE · GLM 4.7 FLASH</option>
             </optgroup>
@@ -578,7 +574,7 @@
             <iframe
               id="preview-iframe"
               class="pg-iframe"
-              sandbox="allow-scripts allow-downloads allow-forms"
+              sandbox="allow-scripts allow-downloads allow-forms allow-popups allow-popups-to-escape-sandbox"
               title="Live App Output"
             ></iframe>
             <!-- Subtle exit focus button shown ONLY when in focus mode -->
@@ -1106,7 +1102,6 @@
               <option value="groq">Groq (Ultra-Low Latency LPUs)</option>
               <option value="gemini">Google Gemini (Free Tier &amp; Vision)</option>
               <option value="kilo">Kilo Code Gateway (kilo_pat_...)</option>
-              <option value="opencode">OpenCode Zen (oc_sk_...)</option>
               <option value="openrouter">OpenRouter (Multi-Model Hub)</option>
               <option value="cerebras">Cerebras (Fast Inference)</option>
             </select>
@@ -1384,14 +1379,14 @@
               <span>MODEL A · GEMINI FLASH LITE</span>
               <button type="button" id="arena-pick-a" onclick="pickArenaWinner('a')" class="subbar-btn subbar-btn--accent text-[10px]" disabled>USE THIS BUILD</button>
             </div>
-            <iframe id="arena-frame-a" class="arena-frame" sandbox="allow-scripts allow-forms" title="Model A preview"></iframe>
+            <iframe id="arena-frame-a" class="arena-frame" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" title="Model A preview"></iframe>
           </div>
           <div class="arena-col">
             <div class="arena-col-head">
               <span>MODEL B · GROQ GPT-OSS 120B</span>
               <button type="button" id="arena-pick-b" onclick="pickArenaWinner('b')" class="subbar-btn subbar-btn--accent text-[10px]" disabled>USE THIS BUILD</button>
             </div>
-            <iframe id="arena-frame-b" class="arena-frame" sandbox="allow-scripts allow-forms" title="Model B preview"></iframe>
+            <iframe id="arena-frame-b" class="arena-frame" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" title="Model B preview"></iframe>
           </div>
         </div>
       </div>

@@ -198,7 +198,7 @@ export function getCorsHeaders(req) {
   return noCorsOrigin;
 }
 
-const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras', 'gemini', 'kilo', 'opencode']);
+const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras', 'gemini', 'kilo']);
 
 export function sanitizeHeaderToken(raw) {
   if (typeof raw !== 'string') return undefined;
@@ -215,7 +215,6 @@ export function isValidByokKeyFormat(key, provider) {
   if (provider === 'gemini') return (key.startsWith('AIza') || key.startsWith('AQ.')) && key.length >= 24;
   if (provider === 'tavily') return key.startsWith('tvly-') && key.length >= 20;
   if (provider === 'kilo') return key.startsWith('kilo_') && key.length >= 24;
-  if (provider === 'opencode') return key.startsWith('oc_') && key.length >= 20;
   return true;
 }
 
@@ -229,14 +228,12 @@ const tavilyCooldowns = new Map();
 const geminiCooldowns = new Map();
 const openrouterCooldowns = new Map();
 const kiloCooldowns = new Map();
-const opencodeCooldowns = new Map();
 const poolIndices = {
   groq: 0,
   tavily: 0,
   gemini: 0,
   openrouter: 0,
   kilo: 0,
-  opencode: 0,
 };
 
 // In-memory sliding-window burst + quota store
@@ -532,15 +529,6 @@ export function getKiloKeys() {
   );
 }
 
-export function getOpenCodeKeys() {
-  return parseKeys(
-    readEnv('OPENCODE_API_KEYS'),
-    'OPENCODE_API_KEY',
-    readEnv('OPENCODE_API_KEY'),
-    'oc_'
-  );
-}
-
 function getOrderedKeys(keys, cooldownMap, poolType) {
   if (!keys.length) return [];
   const now = Date.now();
@@ -570,12 +558,6 @@ export const ACTIVE_KILO_MODELS = [
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3.5-super-vl:free',
   'kilo-auto/free',
-];
-export const ACTIVE_OPENCODE_MODELS = [
-  'opencode/deepseek-v4.1-flash-free',
-  'opencode/jev-1.13-free',
-  'opencode/mimo-v2.6-flash-free',
-  'opencode/big-pickle',
 ];
 
 const MODEL_ALIASES = {
@@ -621,12 +603,6 @@ export function isKiloModel(requested) {
   return ACTIVE_KILO_MODELS.includes(trimmed) || trimmed.startsWith('kilo-auto/') || trimmed.endsWith(':free');
 }
 
-export function isOpenCodeModel(requested) {
-  if (!requested) return false;
-  const trimmed = requested.trim().toLowerCase();
-  return trimmed.startsWith('opencode/') || ACTIVE_OPENCODE_MODELS.includes(`opencode/${trimmed}`);
-}
-
 export function isJevAutoModel(requested) {
   return !requested || requested.trim().toLowerCase() === 'jev-auto';
 }
@@ -646,8 +622,6 @@ function getProviderAvailability() {
     gemini: isPoolHealthy(getGeminiKeys(), geminiCooldowns) || getGeminiKeys().length > 0,
     kilo: isPoolHealthy(getKiloKeys(), kiloCooldowns),
     openrouter: isPoolHealthy(getOpenRouterKeys(), openrouterCooldowns),
-    // OpenCode free tier hits 429 externally often; only include in auto-router when un-throttled
-    opencode: isPoolHealthy(getOpenCodeKeys(), opencodeCooldowns),
     cloudflare: Boolean(getCloudflareAi() || (readEnv('CLOUDFLARE_AI_TOKEN').trim() && readEnv('CLOUDFLARE_ACCOUNT_ID').trim())),
   };
 }
@@ -656,7 +630,6 @@ function detectProviderForModel(modelId) {
   if (isCloudflareAiModel(modelId)) return { provider: 'cloudflare', label: 'Cloudflare Workers AI' };
   if (isGeminiModel(modelId)) return { provider: 'gemini', label: 'Google Gemini' };
   if (isKiloModel(modelId)) return { provider: 'kilo', label: 'Kilo Code Gateway' };
-  if (isOpenCodeModel(modelId)) return { provider: 'opencode', label: 'OpenCode Zen' };
   if (isOpenRouterModel(modelId)) return { provider: 'openrouter', label: 'OpenRouter' };
   return { provider: 'groq', label: 'Groq LPU' };
 }
@@ -700,7 +673,6 @@ export function selectJevRoutePlan(messages = [], options = {}) {
       'qwen/qwen3.8-27b',
       'gemini-3-flash-preview',
       'openai/gpt-oss-120b',
-      'opencode/deepseek-v4.1-flash-free',
       'nvidia/nemotron-3.5-lightning:free',
       '@cf/zai-org/glm-4.7-flash',
       'openrouter/free',
@@ -715,7 +687,6 @@ export function selectJevRoutePlan(messages = [], options = {}) {
       'gemini-3-flash-preview',
       'qwen/qwen3.8-27b',
       'nvidia/nemotron-3.5-lightning:free',
-      'opencode/jev-1.13-free',
       '@cf/zai-org/glm-4.7-flash',
       'openrouter/free',
     ];
@@ -1271,20 +1242,6 @@ function resolveOpenAiProviderConfig(options, hasImages) {
         emptyErr: 'Kilo Code API key is missing.',
       };
     }
-    if (byokProvider === 'opencode') {
-      const m = ACTIVE_OPENCODE_MODELS.includes(requested) ? requested : ACTIVE_OPENCODE_MODELS[0];
-      return {
-        provider: 'opencode',
-        baseUrl: 'https://opencode.ai/zen/v1/chat/completions',
-        candidateKeys: [byokKey],
-        cooldowns: opencodeCooldowns,
-        candidateModels: options.strictModel ? [m] : [m, ...ACTIVE_OPENCODE_MODELS.filter((x) => x !== m)],
-        extraHeaders: { 'x-opencode-client': 'tungston' },
-        supportsVision: false,
-        mapWireModel: (id) => id.replace(/^opencode\//i, ''),
-        emptyErr: 'OpenCode API key is missing.',
-      };
-    }
     if (byokProvider === 'cerebras') {
       return {
         provider: 'cerebras',
@@ -1321,22 +1278,6 @@ function resolveOpenAiProviderConfig(options, hasImages) {
       extraHeaders: { 'X-KiloCode-Version': '1.0', 'HTTP-Referer': 'https://tungston.pages.dev', 'X-Title': 'Tungston AI' },
       supportsVision: chosen.includes('super-vl'),
       emptyErr: 'Kilo Code API keys are not configured.',
-    };
-  }
-
-  if (isOpenCodeModel(requested)) {
-    const normalized = requested.startsWith('opencode/') ? requested : `opencode/${requested}`;
-    const chosen = ACTIVE_OPENCODE_MODELS.includes(normalized) ? normalized : ACTIVE_OPENCODE_MODELS[0];
-    return {
-      provider: 'opencode',
-      baseUrl: 'https://opencode.ai/zen/v1/chat/completions',
-      candidateKeys: getOrderedKeys(getOpenCodeKeys(), opencodeCooldowns, 'opencode'),
-      cooldowns: opencodeCooldowns,
-      candidateModels: options.strictModel ? [chosen] : [chosen, ...ACTIVE_OPENCODE_MODELS.filter((x) => x !== chosen)],
-      extraHeaders: { 'x-opencode-client': 'tungston' },
-      supportsVision: false,
-      mapWireModel: (id) => id.replace(/^opencode\//i, ''),
-      emptyErr: 'OpenCode API keys are not configured.',
     };
   }
 
@@ -1418,11 +1359,7 @@ export async function streamCompletion(messages, system, options = {}) {
         }
 
         const errTxt = await res.text().catch(() => '');
-        if (res.status === 429 && cfg.provider === 'opencode' && /free usage limit/i.test(errTxt)) {
-          lastErr = 'OPENCODE_FREE_LIMIT_REACHED';
-          cfg.cooldowns.set(keyToTry, Date.now() + 900_000);
-          continue;
-        }
+        void errTxt;
         lastErr = `Upstream ${cfg.provider} status ${res.status}`;
         if (res.status === 429) {
           cfg.cooldowns.set(keyToTry, Date.now() + 60_000);

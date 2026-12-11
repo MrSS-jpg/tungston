@@ -1,6 +1,7 @@
 import {
   setRuntimeEnv,
   readEnv,
+  getAuthSecret,
   getClientIp,
   checkRateLimit,
   getCorsHeaders,
@@ -10,7 +11,6 @@ import {
   getGeminiKeys,
   getTavilyKeys,
   getKiloKeys,
-  getOpenCodeKeys,
   getOpenRouterKeys,
   getCloudflareAi,
   getSupabaseConfig,
@@ -96,6 +96,7 @@ export default async function handler(req) {
         activeProvider: supa.ready ? 'supabase' : db ? 'd1' : 'none',
         supabaseReady: supa.ready,
         d1Ready: Boolean(db),
+        googleAuthReady: Boolean(db && readEnv('GOOGLE_CLIENT_ID').trim() && readEnv('GOOGLE_CLIENT_SECRET').trim() && getAuthSecret()),
         turnstileActive: Boolean(getTurnstileSiteKey() && readEnv('TURNSTILE_SECRET_KEY')),
       },
       pools: {
@@ -103,7 +104,6 @@ export default async function handler(req) {
         geminiKeyCount: getGeminiKeys().length,
         tavilyKeyCount: getTavilyKeys().length,
         kiloKeyCount: getKiloKeys().length,
-        openCodeKeyCount: getOpenCodeKeys().length,
         openRouterKeyCount: getOpenRouterKeys().length,
         cloudflareAiReady: Boolean(getCloudflareAi() || readEnv('CLOUDFLARE_AI_TOKEN').trim()),
         dropEngine: readEnv('DROP_ENGINE').trim().toLowerCase() === 'vercel' ? 'vercel' : 'cloudflare',

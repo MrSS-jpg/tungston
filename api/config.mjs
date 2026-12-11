@@ -3,7 +3,6 @@ import {
   ACTIVE_GEMINI_MODELS,
   ACTIVE_GROQ_MODELS,
   ACTIVE_KILO_MODELS,
-  ACTIVE_OPENCODE_MODELS,
   ACTIVE_OPENROUTER_MODELS,
   getAuthSecret,
   getCloudflareAi,
@@ -12,7 +11,6 @@ import {
   getGeminiKeys,
   getGroqKeys,
   getKiloKeys,
-  getOpenCodeKeys,
   getOpenRouterKeys,
   getSupabaseConfig,
   getTavilyKeys,
@@ -39,13 +37,12 @@ export default async function handler(req) {
   const cfAiReady = Boolean(getCloudflareAi() || (readEnv('CLOUDFLARE_AI_TOKEN').trim() && readEnv('CLOUDFLARE_ACCOUNT_ID').trim()));
   return Response.json(
     {
-      provider: 'jev+groq+gemini+kilo+opencode+cloudflare+openrouter',
+      provider: 'jev+groq+gemini+kilo+cloudflare+openrouter',
       contextWindowTokens: 128000,
       jevAutoReady: true,
       groqReady: getGroqKeys().length > 0,
       geminiReady: getGeminiKeys().length > 0,
       kiloReady: getKiloKeys().length > 0,
-      openCodeReady: getOpenCodeKeys().length > 0,
       openRouterReady: getOpenRouterKeys().length > 0,
       cloudflareAiReady: cfAiReady,
       webSearch: getTavilyKeys().length > 0,
@@ -64,7 +61,6 @@ export default async function handler(req) {
         ...ACTIVE_GROQ_MODELS,
         ...ACTIVE_GEMINI_MODELS,
         ...ACTIVE_KILO_MODELS,
-        ...ACTIVE_OPENCODE_MODELS,
         ...ACTIVE_OPENROUTER_MODELS,
         ...ACTIVE_CLOUDFLARE_MODELS,
       ].map((id) => ({ id })),

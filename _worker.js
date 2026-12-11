@@ -199,7 +199,7 @@ function getCorsHeaders(req) {
   return noCorsOrigin;
 }
 
-const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras', 'gemini', 'kilo', 'opencode']);
+const ALLOWED_BYOK_PROVIDERS = new Set(['groq', 'openrouter', 'cerebras', 'gemini', 'kilo']);
 
 function sanitizeHeaderToken(raw) {
   if (typeof raw !== 'string') return undefined;
@@ -216,7 +216,6 @@ function isValidByokKeyFormat(key, provider) {
   if (provider === 'gemini') return (key.startsWith('AIza') || key.startsWith('AQ.')) && key.length >= 24;
   if (provider === 'tavily') return key.startsWith('tvly-') && key.length >= 20;
   if (provider === 'kilo') return key.startsWith('kilo_') && key.length >= 24;
-  if (provider === 'opencode') return key.startsWith('oc_') && key.length >= 20;
   return true;
 }
 
@@ -230,14 +229,12 @@ const tavilyCooldowns = new Map();
 const geminiCooldowns = new Map();
 const openrouterCooldowns = new Map();
 const kiloCooldowns = new Map();
-const opencodeCooldowns = new Map();
 const poolIndices = {
   groq: 0,
   tavily: 0,
   gemini: 0,
   openrouter: 0,
   kilo: 0,
-  opencode: 0,
 };
 
 // In-memory sliding-window burst + quota store
@@ -533,15 +530,6 @@ function getKiloKeys() {
   );
 }
 
-function getOpenCodeKeys() {
-  return parseKeys(
-    readEnv('OPENCODE_API_KEYS'),
-    'OPENCODE_API_KEY',
-    readEnv('OPENCODE_API_KEY'),
-    'oc_'
-  );
-}
-
 function getOrderedKeys(keys, cooldownMap, poolType) {
   if (!keys.length) return [];
   const now = Date.now();
@@ -571,12 +559,6 @@ const ACTIVE_KILO_MODELS = [
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3.5-super-vl:free',
   'kilo-auto/free',
-];
-const ACTIVE_OPENCODE_MODELS = [
-  'opencode/deepseek-v4.1-flash-free',
-  'opencode/jev-1.13-free',
-  'opencode/mimo-v2.6-flash-free',
-  'opencode/big-pickle',
 ];
 
 const MODEL_ALIASES = {
@@ -622,12 +604,6 @@ function isKiloModel(requested) {
   return ACTIVE_KILO_MODELS.includes(trimmed) || trimmed.startsWith('kilo-auto/') || trimmed.endsWith(':free');
 }
 
-function isOpenCodeModel(requested) {
-  if (!requested) return false;
-  const trimmed = requested.trim().toLowerCase();
-  return trimmed.startsWith('opencode/') || ACTIVE_OPENCODE_MODELS.includes(`opencode/${trimmed}`);
-}
-
 function isJevAutoModel(requested) {
   return !requested || requested.trim().toLowerCase() === 'jev-auto';
 }
@@ -647,8 +623,6 @@ function getProviderAvailability() {
     gemini: isPoolHealthy(getGeminiKeys(), geminiCooldowns) || getGeminiKeys().length > 0,
     kilo: isPoolHealthy(getKiloKeys(), kiloCooldowns),
     openrouter: isPoolHealthy(getOpenRouterKeys(), openrouterCooldowns),
-    // OpenCode free tier hits 429 externally often; only include in auto-router when un-throttled
-    opencode: isPoolHealthy(getOpenCodeKeys(), opencodeCooldowns),
     cloudflare: Boolean(getCloudflareAi() || (readEnv('CLOUDFLARE_AI_TOKEN').trim() && readEnv('CLOUDFLARE_ACCOUNT_ID').trim())),
   };
 }
@@ -657,7 +631,6 @@ function detectProviderForModel(modelId) {
   if (isCloudflareAiModel(modelId)) return { provider: 'cloudflare', label: 'Cloudflare Workers AI' };
   if (isGeminiModel(modelId)) return { provider: 'gemini', label: 'Google Gemini' };
   if (isKiloModel(modelId)) return { provider: 'kilo', label: 'Kilo Code Gateway' };
-  if (isOpenCodeModel(modelId)) return { provider: 'opencode', label: 'OpenCode Zen' };
   if (isOpenRouterModel(modelId)) return { provider: 'openrouter', label: 'OpenRouter' };
   return { provider: 'groq', label: 'Groq LPU' };
 }
@@ -701,7 +674,6 @@ function selectJevRoutePlan(messages = [], options = {}) {
       'qwen/qwen3.8-27b',
       'gemini-3-flash-preview',
       'openai/gpt-oss-120b',
-      'opencode/deepseek-v4.1-flash-free',
       'nvidia/nemotron-3.5-lightning:free',
       '@cf/zai-org/glm-4.7-flash',
       'openrouter/free',
@@ -716,7 +688,6 @@ function selectJevRoutePlan(messages = [], options = {}) {
       'gemini-3-flash-preview',
       'qwen/qwen3.8-27b',
       'nvidia/nemotron-3.5-lightning:free',
-      'opencode/jev-1.13-free',
       '@cf/zai-org/glm-4.7-flash',
       'openrouter/free',
     ];
@@ -1272,20 +1243,6 @@ function resolveOpenAiProviderConfig(options, hasImages) {
         emptyErr: 'Kilo Code API key is missing.',
       };
     }
-    if (byokProvider === 'opencode') {
-      const m = ACTIVE_OPENCODE_MODELS.includes(requested) ? requested : ACTIVE_OPENCODE_MODELS[0];
-      return {
-        provider: 'opencode',
-        baseUrl: 'https://opencode.ai/zen/v1/chat/completions',
-        candidateKeys: [byokKey],
-        cooldowns: opencodeCooldowns,
-        candidateModels: options.strictModel ? [m] : [m, ...ACTIVE_OPENCODE_MODELS.filter((x) => x !== m)],
-        extraHeaders: { 'x-opencode-client': 'tungston' },
-        supportsVision: false,
-        mapWireModel: (id) => id.replace(/^opencode\//i, ''),
-        emptyErr: 'OpenCode API key is missing.',
-      };
-    }
     if (byokProvider === 'cerebras') {
       return {
         provider: 'cerebras',
@@ -1322,22 +1279,6 @@ function resolveOpenAiProviderConfig(options, hasImages) {
       extraHeaders: { 'X-KiloCode-Version': '1.0', 'HTTP-Referer': 'https://tungston.pages.dev', 'X-Title': 'Tungston AI' },
       supportsVision: chosen.includes('super-vl'),
       emptyErr: 'Kilo Code API keys are not configured.',
-    };
-  }
-
-  if (isOpenCodeModel(requested)) {
-    const normalized = requested.startsWith('opencode/') ? requested : `opencode/${requested}`;
-    const chosen = ACTIVE_OPENCODE_MODELS.includes(normalized) ? normalized : ACTIVE_OPENCODE_MODELS[0];
-    return {
-      provider: 'opencode',
-      baseUrl: 'https://opencode.ai/zen/v1/chat/completions',
-      candidateKeys: getOrderedKeys(getOpenCodeKeys(), opencodeCooldowns, 'opencode'),
-      cooldowns: opencodeCooldowns,
-      candidateModels: options.strictModel ? [chosen] : [chosen, ...ACTIVE_OPENCODE_MODELS.filter((x) => x !== chosen)],
-      extraHeaders: { 'x-opencode-client': 'tungston' },
-      supportsVision: false,
-      mapWireModel: (id) => id.replace(/^opencode\//i, ''),
-      emptyErr: 'OpenCode API keys are not configured.',
     };
   }
 
@@ -1419,11 +1360,7 @@ async function streamCompletion(messages, system, options = {}) {
         }
 
         const errTxt = await res.text().catch(() => '');
-        if (res.status === 429 && cfg.provider === 'opencode' && /free usage limit/i.test(errTxt)) {
-          lastErr = 'OPENCODE_FREE_LIMIT_REACHED';
-          cfg.cooldowns.set(keyToTry, Date.now() + 900_000);
-          continue;
-        }
+        void errTxt;
         lastErr = `Upstream ${cfg.provider} status ${res.status}`;
         if (res.status === 429) {
           cfg.cooldowns.set(keyToTry, Date.now() + 60_000);
@@ -1589,13 +1526,12 @@ async function __HANDLER__(req) {
   const cfAiReady = Boolean(getCloudflareAi() || (readEnv('CLOUDFLARE_AI_TOKEN').trim() && readEnv('CLOUDFLARE_ACCOUNT_ID').trim()));
   return Response.json(
     {
-      provider: 'jev+groq+gemini+kilo+opencode+cloudflare+openrouter',
+      provider: 'jev+groq+gemini+kilo+cloudflare+openrouter',
       contextWindowTokens: 128000,
       jevAutoReady: true,
       groqReady: getGroqKeys().length > 0,
       geminiReady: getGeminiKeys().length > 0,
       kiloReady: getKiloKeys().length > 0,
-      openCodeReady: getOpenCodeKeys().length > 0,
       openRouterReady: getOpenRouterKeys().length > 0,
       cloudflareAiReady: cfAiReady,
       webSearch: getTavilyKeys().length > 0,
@@ -1614,7 +1550,6 @@ async function __HANDLER__(req) {
         ...ACTIVE_GROQ_MODELS,
         ...ACTIVE_GEMINI_MODELS,
         ...ACTIVE_KILO_MODELS,
-        ...ACTIVE_OPENCODE_MODELS,
         ...ACTIVE_OPENROUTER_MODELS,
         ...ACTIVE_CLOUDFLARE_MODELS,
       ].map((id) => ({ id })),
@@ -1866,15 +1801,12 @@ async function __HANDLER__(req) {
     });
   } catch (err) {
     const msg = err?.message || '';
-    const isOcLimit = msg.includes('OPENCODE_FREE_LIMIT_REACHED');
-    const safeMsg = isOcLimit
-      ? 'OpenCode Zen free usage limit reached. Switch to JEV Auto, Groq, Gemini, or Kilo Code.'
-      : /All .* exhausted|temporarily unavailable/i.test(msg)
-        ? 'AI capacity temporarily busy; please retry in a moment.'
-        : 'Chat inference failed.';
+    const safeMsg = /All .* exhausted|temporarily unavailable/i.test(msg)
+      ? 'AI capacity temporarily busy; please retry in a moment.'
+      : 'Chat inference failed.';
     return Response.json(
       { error: safeMsg },
-      { status: isOcLimit ? 429 : 500, headers: cors }
+      { status: 500, headers: cors }
     );
   }
 }
@@ -1971,6 +1903,8 @@ CRITICAL OUTPUT SPECIFICATIONS:
      * \`await Tungston.save(collection, data)\` -> saves JSON \`data\` to \`collection\` (string, e.g. \`'submissions'\`) and resolves to \`{ id, collection, data, created_at }\`.
      * \`await Tungston.load(collection)\` -> resolves to an array of records \`[{ id, collection, data, created_at }, ...]\` ordered newest-first; access fields via \`record.data\`.
      * Always wrap \`Tungston.save\` / \`Tungston.load\` calls in \`try/catch\` with user feedback and guard \`if (window.Tungston)\` cleanly.
+7. INTERNAL NAVIGATION & LOGOS:
+   - For navbar brand logos, links, and section buttons inside a single-file app, ALWAYS use \`#top\`, \`#section-id\`, or JavaScript view state. NEVER use \`href="/"\`, \`href="index.html"\`, or relative multi-page paths like \`/about\`.
 
 ITERATIVE REVISIONS:
 If the user provides existing HTML with an update request, modify and enhance that existing HTML precisely according to their instruction while preserving existing functional features. Always output the entire updated <!DOCTYPE html> document.`;
@@ -5349,7 +5283,7 @@ function buildMalitySystemPrompt(currentView, isSignedIn, slotSummary = '') {
     '',
     'What exists in Tungston (ONLY explain real features below):',
     '1. Home (Dashboard): Voice Mic & quick prompt bar (#home-chat-input), Live 20-Site Drop capacity gauge, Showcase Gallery ("Built on Tungston" 1-click Remix cards), and shortcuts to AI, Playground, and Forgery.',
-    '2. Tungston AI (/ai): Natural chat with JEV Auto-Router across Groq, Gemini, Kilo Code, Cloudflare Workers AI, OpenRouter, and OpenCode. Features: +TOOLS menu (Attach .pdf/.md/.txt/code/images, Read URL, Project folders, /image mode), Web Search toggle, Voice Mic, Listen/Auto-Speak, and ••• menu (Share /share/:id, Import/Export Chats from ChatGPT/Claude, Auto-Speak, Settings, Ctrl+K).',
+    '2. Tungston AI (/ai): Natural chat with JEV Auto-Router across Groq, Gemini, Kilo Code, Cloudflare Workers AI, and OpenRouter. Features: +TOOLS menu (Attach .pdf/.md/.txt/code/images, Read URL, Project folders, /image mode), Web Search toggle, Voice Mic, Listen/Auto-Speak, and ••• menu (Share /share/:id, Import/Export Chats from ChatGPT/Claude, Auto-Speak, Settings, Ctrl+K).',
     '3. Playground (/playground): Describe or speak a UI idea to build a live single-file HTML5 app. Features: 3-Hour Cloudflare Live Drop across 20 slots, Share Permanent App (/app/:id + QR + Home Gallery), and TOOLS ▾ (Copy HTML, Single .HTML, .ZIP bundle, Compare 2-model Arena, Open in FORGERY, Fullscreen Focus).',
     '4. Forgery (#forgery): Drag & drop your own .html file or drag in ready-made blocks (Heroes, Navbars, Bento Grids, Pricing, Forms, FAQs), click any element to edit text, links, colors, borders, shadows, spacing & layout, and switch instant UI themes (Brutalism, Glassmorphism, Neumorphism, Minimal, Cyberpunk, Claymorphism, Editorial, Bento Dark, Christmas). Export .HTML/.ZIP or send straight to Live Drop.',
     '5. Tones & Holiday Theme: Use topbar TONE button to switch Light/Dark, 6 Brutalist Color Tones, or toggle the removable Christmas Festive UI.',
@@ -6086,6 +6020,7 @@ async function __HANDLER__(req) {
         activeProvider: supa.ready ? 'supabase' : db ? 'd1' : 'none',
         supabaseReady: supa.ready,
         d1Ready: Boolean(db),
+        googleAuthReady: Boolean(db && readEnv('GOOGLE_CLIENT_ID').trim() && readEnv('GOOGLE_CLIENT_SECRET').trim() && getAuthSecret()),
         turnstileActive: Boolean(getTurnstileSiteKey() && readEnv('TURNSTILE_SECRET_KEY')),
       },
       pools: {
@@ -6093,7 +6028,6 @@ async function __HANDLER__(req) {
         geminiKeyCount: getGeminiKeys().length,
         tavilyKeyCount: getTavilyKeys().length,
         kiloKeyCount: getKiloKeys().length,
-        openCodeKeyCount: getOpenCodeKeys().length,
         openRouterKeyCount: getOpenRouterKeys().length,
         cloudflareAiReady: Boolean(getCloudflareAi() || readEnv('CLOUDFLARE_AI_TOKEN').trim()),
         dropEngine: readEnv('DROP_ENGINE').trim().toLowerCase() === 'vercel' ? 'vercel' : 'cloudflare',

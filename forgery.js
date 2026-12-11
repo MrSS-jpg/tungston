@@ -540,6 +540,14 @@ ${bodyHtml}
   old.replaceWith(fresh);
 }
 
+const FORGERY_PREVIEW_NAV_GUARD = `<script data-fg-ui="1">(function(){var SELF_RE=/^https?:\\/\\/(?:tungston\\.pages\\.dev|[a-z0-9-]+\\.tungston\\.pages\\.dev|tungston\\.saisaran-llt723\\.workers\\.dev|tungston-hazel\\.vercel\\.app|localhost(?::\\d+)?|127\\.0\\.0\\.1(?::\\d+)?)(?:\\/|$|\\?|#)/i;function notify(h){try{window.parent.postMessage({__tungston_preview_nav:String(h||'/').slice(0,120)},'*');}catch(_){}}document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;var raw=(a.getAttribute('href')||'').trim();if(!raw)return;if(raw.charAt(0)==='#'){e.preventDefault();if(raw==='#'||raw==='#top'){window.scrollTo({top:0,behavior:'smooth'});return;}var id=raw.slice(1);var tgt=document.getElementById(id)||document.getElementsByName(id)[0];if(tgt)tgt.scrollIntoView({behavior:'smooth'});return;}if(/^(?:mailto:|tel:|sms:|blob:|data:)/i.test(raw)||a.hasAttribute('download'))return;if(/^https?:\\/\\//i.test(raw)&&!SELF_RE.test(raw)){a.target='_blank';a.rel='noopener noreferrer';return;}e.preventDefault();if(raw==='/'||raw==='./'||raw==='index.html'||raw==='/index.html')window.scrollTo({top:0,behavior:'smooth'});notify(raw);});document.addEventListener('submit',function(e){if(e.defaultPrevented)return;var f=e.target;if(!f||f.tagName!=='FORM')return;var act=(f.getAttribute('action')||'').trim();if(!act||act.charAt(0)==='/'||!/^https?:\\/\\//i.test(act)||SELF_RE.test(act)){e.preventDefault();notify('form submit');}});})();<\/script>`;
+
+function injectForgeryPreviewGuard(htmlCode) {
+  const clean = String(htmlCode || '').replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '');
+  if (/<head\b[^>]*>/i.test(clean)) return clean.replace(/<head\b[^>]*>/i, (m) => m + FORGERY_PREVIEW_NAV_GUARD);
+  return FORGERY_PREVIEW_NAV_GUARD + clean;
+}
+
 function setForgeryMode(mode, onReady = null) {
   const next = mode === 'preview' ? 'preview' : 'design';
   if (next === forgeryState.mode) {
@@ -553,8 +561,8 @@ function setForgeryMode(mode, onReady = null) {
     const old = document.getElementById('forgery-canvas');
     if (old) {
       const fresh = old.cloneNode(false);
-      fresh.setAttribute('sandbox', 'allow-scripts allow-forms allow-downloads allow-popups');
-      fresh.srcdoc = fullHtml;
+      fresh.setAttribute('sandbox', 'allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox');
+      fresh.srcdoc = injectForgeryPreviewGuard(fullHtml);
       old.replaceWith(fresh);
     }
     forgeryState.mode = 'preview';
