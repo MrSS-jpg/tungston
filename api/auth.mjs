@@ -1,13 +1,18 @@
 import {
+  buildSessionCookie,
   checkRateLimit,
+  createCloudSession,
   getAuthSecret,
   getClientIp,
   getCorsHeaders,
   getD1,
   isOriginAllowed,
+  listCloudSessions,
+  parseCookies,
   readEnv,
+  revokeAllCloudSessions,
+  revokeCloudSession,
   revokeD1Token,
-  signD1Jwt,
   verifySupabaseUser,
   verifyTurnstileToken,
 } from './_lib/pool.mjs';
@@ -19,6 +24,12 @@ const DUMMY_SALT = new Uint8Array([11, 22, 33, 44, 55, 66, 77, 88, 99, 100, 111,
 const ALLOWED_HOSTS_RE = /^(?:tungston\.pages\.dev|[a-z0-9-]+\.tungston\.pages\.dev|tungston\.saisaran-llt723\.workers\.dev|tungston-hazel\.vercel\.app)$/i;
 const OAUTH_STATE_COOKIE = 'tg_oauth_state';
 const OAUTH_HANDOFF_COOKIE = 'tg_oauth_handoff';
+
+function jsonWithCookies(data, status, baseHeaders, cookies = []) {
+  const headers = new Headers({ ...baseHeaders, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });
+  for (const c of cookies) headers.append('Set-Cookie', c);
+  return new Response(JSON.stringify(data), { status, headers });
+}
 
 function toB64Url(bytes) {
   let bin = '';
@@ -32,19 +43,6 @@ function fromB64Url(str) {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
-}
-
-function parseCookies(req) {
-  const map = {};
-  const raw = req?.headers?.get('Cookie') || '';
-  for (const part of raw.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    if (k) map[k] = v;
-  }
-  return map;
 }
 
 function getTrustedSiteOrigin(url) {
@@ -310,21 +308,9 @@ export default async function handler(req) {
           .run();
       }
 
-      const nowSec = Math.floor(Date.now() / 1000);
-      const accessToken = await signD1Jwt({
-        sub: userId,
-        email,
-        name: displayName,
-        auth_provider: 'google',
-        jti: crypto.randomUUID(),
-        iat: nowSec,
-        exp: nowSec + 60 * 60 * 24 * 14,
-      });
-
       const handoff = await signCookieValue(
         {
           hid: 'hnd_' + crypto.randomUUID(),
-          access_token: accessToken,
           user: { id: userId, email, name: displayName, auth_provider: 'google', provider: 'd1', email_confirmed_at: 'verified' },
           view: cookieData.view || 'ai',
           exp: Date.now() + 90_000,
@@ -345,12 +331,31 @@ export default async function handler(req) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
 
   if (req.method === 'GET' && action === 'me') {
-    const user = await verifySupabaseUser(req.headers.get('Authorization'));
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: cors });
     return Response.json(
-      { user: { id: user.id, email: user.email, name: user.name || null, auth_provider: user.auth_provider || 'password', email_confirmed_at: user.email_confirmed_at, provider: user.provider } },
+      {
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name || null,
+          auth_provider: user.auth_provider || 'password',
+          email_confirmed_at: user.email_confirmed_at,
+          provider: user.provider,
+        },
+        sessionId: user.sid || null,
+      },
       { headers: { ...cors, 'Cache-Control': 'no-store' } }
     );
+  }
+
+  if (req.method === 'GET' && action === 'sessions') {
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
+    if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: cors });
+    const db = getD1();
+    if (!db) return Response.json({ error: 'Session database unavailable.' }, { status: 503, headers: cors });
+    const sessions = await listCloudSessions(db, user.id, user.sid || null);
+    return Response.json({ ok: true, sessions }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
   }
 
   if (req.method !== 'POST') {
@@ -361,39 +366,65 @@ export default async function handler(req) {
     const ip = getClientIp(req);
     const limit = checkRateLimit(`gex:${ip}`, 'guest');
     const clearHandoff = `${OAUTH_HANDOFF_COOKIE}=; ${cookieAttrs(origin, 0)}`;
-    const headers = new Headers({ ...cors, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });
-    headers.append('Set-Cookie', clearHandoff);
     if (!limit.allowed) {
-      return new Response(JSON.stringify({ error: `Rate limit active. Retry in ${limit.reset}s.` }), { status: 429, headers });
+      return jsonWithCookies({ error: `Rate limit active. Retry in ${limit.reset}s.` }, 429, cors, [clearHandoff]);
     }
     const secret = getAuthSecret();
     const cookies = parseCookies(req);
     const handoff = await verifyCookieValue(cookies[OAUTH_HANDOFF_COOKIE], secret);
-    if (!handoff?.access_token || !handoff?.user || !handoff?.hid) {
-      return new Response(JSON.stringify({ error: 'Google sign-in session expired. Please try again.' }), { status: 401, headers });
+    if (!handoff?.user?.id || !handoff?.hid) {
+      return jsonWithCookies({ error: 'Google sign-in session expired. Please try again.' }, 401, cors, [clearHandoff]);
     }
     const db = getD1();
     if (!db) {
-      return new Response(JSON.stringify({ error: 'Auth database not configured.' }), { status: 503, headers });
+      return jsonWithCookies({ error: 'Auth database not configured.' }, 503, cors, [clearHandoff]);
     }
     try {
       await db.prepare('CREATE TABLE IF NOT EXISTS revoked_tokens (jti TEXT PRIMARY KEY, exp INTEGER NOT NULL);').run();
       await db.prepare('INSERT INTO revoked_tokens (jti, exp) VALUES (?, ?)').bind(handoff.hid, Math.ceil(handoff.exp / 1000)).run();
     } catch {
-      return new Response(JSON.stringify({ error: 'Google sign-in link already used. Please sign in again.' }), { status: 401, headers });
+      return jsonWithCookies({ error: 'Google sign-in link already used. Please sign in again.' }, 401, cors, [clearHandoff]);
     }
-    return new Response(
-      JSON.stringify({ access_token: handoff.access_token, user: handoff.user, view: handoff.view || 'ai' }),
-      { status: 200, headers }
+    const cloudSes = await createCloudSession(db, req, handoff.user, origin);
+    return jsonWithCookies(
+      { ok: true, sessionId: cloudSes.sessionId, user: handoff.user, view: handoff.view || 'ai' },
+      200,
+      cors,
+      [clearHandoff, cloudSes.cookie]
     );
   }
 
   if (action === 'signout') {
-    const user = await verifySupabaseUser(req.headers.get('Authorization'));
-    if (user?.provider === 'd1' && user.jti) {
-      await revokeD1Token(user.jti, user.exp);
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
+    const db = getD1();
+    if (user?.provider === 'd1') {
+      if (user.sid && db) await revokeCloudSession(db, user.sid, user.id);
+      if (user.jti) await revokeD1Token(user.jti, user.exp);
     }
-    return Response.json({ success: true }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+    return jsonWithCookies({ success: true }, 200, cors, [buildSessionCookie('', origin, 0)]);
+  }
+
+  if (action === 'signout-all') {
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
+    if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: cors });
+    const db = getD1();
+    if (db) await revokeAllCloudSessions(db, user.id);
+    if (user.jti) await revokeD1Token(user.jti, user.exp);
+    return jsonWithCookies({ success: true }, 200, cors, [buildSessionCookie('', origin, 0)]);
+  }
+
+  if (action === 'sessions/revoke') {
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
+    if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: cors });
+    const db = getD1();
+    if (!db) return Response.json({ error: 'Session database unavailable.' }, { status: 503, headers: cors });
+    const body = await req.json().catch(() => ({}));
+    const targetSid = typeof body?.sessionId === 'string' ? body.sessionId.trim().slice(0, 80) : '';
+    if (!targetSid) return Response.json({ error: 'Missing sessionId.' }, { status: 400, headers: cors });
+    await revokeCloudSession(db, targetSid, user.id);
+    await revokeD1Token(targetSid);
+    const clearCookies = targetSid === user.sid ? [buildSessionCookie('', origin, 0)] : [];
+    return jsonWithCookies({ ok: true, revokedCurrent: targetSid === user.sid }, 200, cors, clearCookies);
   }
 
   const db = getD1();
@@ -452,17 +483,13 @@ export default async function handler(req) {
         .bind(id, email, toHex(hash), toHex(salt), Date.now())
         .run();
 
-      const nowSec = Math.floor(Date.now() / 1000);
-      const access_token = await signD1Jwt({
-        sub: id,
-        email,
-        jti: crypto.randomUUID(),
-        iat: nowSec,
-        exp: nowSec + 60 * 60 * 24 * 14,
-      });
-      return Response.json(
-        { access_token, user: { id, email, email_confirmed_at: 'verified' } },
-        { headers: { ...cors, 'Cache-Control': 'no-store' } }
+      const userObj = { id, email, auth_provider: 'password', email_confirmed_at: 'verified' };
+      const cloudSes = await createCloudSession(db, req, userObj, origin);
+      return jsonWithCookies(
+        { ok: true, sessionId: cloudSes.sessionId, user: userObj },
+        200,
+        cors,
+        [cloudSes.cookie]
       );
     }
 
@@ -477,7 +504,7 @@ export default async function handler(req) {
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
       const row = await db
-        .prepare('SELECT id, email, password_hash, salt FROM users WHERE email = ?')
+        .prepare('SELECT id, email, password_hash, salt, display_name, auth_provider FROM users WHERE email = ?')
         .bind(email)
         .first();
       if (!row) {
@@ -497,17 +524,19 @@ export default async function handler(req) {
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
       await clearD1Lockout(db, lockKey);
-      const nowSec = Math.floor(Date.now() / 1000);
-      const access_token = await signD1Jwt({
-        sub: row.id,
+      const userObj = {
+        id: row.id,
         email: row.email,
-        jti: crypto.randomUUID(),
-        iat: nowSec,
-        exp: nowSec + 60 * 60 * 24 * 14,
-      });
-      return Response.json(
-        { access_token, user: { id: row.id, email: row.email, email_confirmed_at: 'verified' } },
-        { headers: { ...cors, 'Cache-Control': 'no-store' } }
+        name: row.display_name || null,
+        auth_provider: row.auth_provider || 'password',
+        email_confirmed_at: 'verified',
+      };
+      const cloudSes = await createCloudSession(db, req, userObj, origin);
+      return jsonWithCookies(
+        { ok: true, sessionId: cloudSes.sessionId, user: userObj },
+        200,
+        cors,
+        [cloudSes.cookie]
       );
     }
 

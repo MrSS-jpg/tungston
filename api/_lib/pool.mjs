@@ -4,9 +4,11 @@
  */
 
 let runtimeEnv = null;
+let runtimeReq = null;
 
-export function setRuntimeEnv(env) {
+export function setRuntimeEnv(env, req = null) {
   if (env) runtimeEnv = env;
+  if (req !== undefined) runtimeReq = req;
 }
 
 export function readEnv(key, envOverride) {
@@ -361,9 +363,173 @@ export async function revokeD1Token(jti, exp) {
   } catch {}
 }
 
-export async function verifySupabaseUser(authHeader) {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+export const SESSION_COOKIE_NAME = 'tg_session';
+
+export function parseCookies(req) {
+  const map = {};
+  const raw = req?.headers?.get('Cookie') || '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) map[k] = v;
+  }
+  return map;
+}
+
+export function buildSessionCookie(value, origin, maxAgeSec = 1209600) {
+  const sec = String(origin || '').startsWith('https://') ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${sec}`;
+}
+
+function summarizeDeviceLabel(req) {
+  const ua = String(req?.headers?.get('User-Agent') || '').slice(0, 240);
+  if (!ua) return 'Browser';
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\//i.test(ua)) browser = 'Opera';
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = 'Safari';
+  let os = 'Web';
+  if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad|iOS/i.test(ua)) os = 'iOS';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+  return `${browser} · ${os}`;
+}
+
+function maskIpHint(ip) {
+  const s = String(ip || '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(s)) return s.split('.').slice(0, 3).join('.') + '.x';
+  if (s.includes(':')) return s.split(':').slice(0, 3).join(':') + '::';
+  return '';
+}
+
+export async function ensureSessionTable(db) {
+  if (!db) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS user_sessions (
+        session_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        auth_provider TEXT NOT NULL DEFAULT 'password',
+        user_agent TEXT,
+        ip_hint TEXT,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER
+      );`
+    )
+    .run();
+  try {
+    await db.prepare('CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, expires_at DESC);').run();
+  } catch {}
+}
+
+export async function createCloudSession(db, req, user, origin) {
+  await ensureSessionTable(db);
+  const sid = 'ses_' + crypto.randomUUID();
+  const now = Date.now();
+  const maxAgeSec = 60 * 60 * 24 * 14;
+  const expiresAt = now + maxAgeSec * 1000;
+  const device = summarizeDeviceLabel(req);
+  const ipHint = maskIpHint(getClientIp(req));
+  const authProvider = String(user.auth_provider || 'password').slice(0, 24);
+
+  await db
+    .prepare(
+      'INSERT INTO user_sessions (session_id, user_id, auth_provider, user_agent, ip_hint, created_at, last_seen_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)'
+    )
+    .bind(sid, user.id, authProvider, device, ipHint, now, now, expiresAt)
+    .run();
+
+  // Keep cloud session table lean per account (max 10 active, prune expired)
+  try {
+    await db
+      .prepare('DELETE FROM user_sessions WHERE user_id = ? AND (expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?))')
+      .bind(user.id, now, now - 86_400_000)
+      .run();
+    await db
+      .prepare(
+        `DELETE FROM user_sessions WHERE user_id = ? AND session_id NOT IN (
+          SELECT session_id FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_seen_at DESC LIMIT 10
+        )`
+      )
+      .bind(user.id, user.id)
+      .run();
+  } catch {}
+
+  const token = await signD1Jwt({
+    typ: 'cookie_sess',
+    sid,
+    sub: user.id,
+    email: user.email,
+    name: user.name || '',
+    auth_provider: authProvider,
+    jti: sid,
+    iat: Math.floor(now / 1000),
+    exp: Math.floor(expiresAt / 1000),
+  });
+  return { sessionId: sid, token, cookie: buildSessionCookie(token, origin, maxAgeSec), expiresAt };
+}
+
+export async function listCloudSessions(db, userId, currentSid = null) {
+  await ensureSessionTable(db);
+  const now = Date.now();
+  const res = await db
+    .prepare(
+      'SELECT session_id, auth_provider, user_agent, ip_hint, created_at, last_seen_at, expires_at FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY last_seen_at DESC LIMIT 10'
+    )
+    .bind(userId, now)
+    .all();
+  return (res?.results || []).map((r) => ({
+    id: r.session_id,
+    auth_provider: r.auth_provider || 'password',
+    device: r.user_agent || 'Browser',
+    ip_hint: r.ip_hint || '',
+    created_at: Number(r.created_at),
+    last_seen_at: Number(r.last_seen_at),
+    is_current: Boolean(currentSid && r.session_id === currentSid),
+  }));
+}
+
+export async function revokeCloudSession(db, sessionId, userId = null) {
+  if (!db || !sessionId) return;
+  await ensureSessionTable(db);
+  const now = Date.now();
+  if (userId) {
+    await db
+      .prepare('UPDATE user_sessions SET revoked_at = ? WHERE session_id = ? AND user_id = ?')
+      .bind(now, sessionId, userId)
+      .run();
+  } else {
+    await db.prepare('UPDATE user_sessions SET revoked_at = ? WHERE session_id = ?').bind(now, sessionId).run();
+  }
+}
+
+export async function revokeAllCloudSessions(db, userId) {
+  if (!db || !userId) return;
+  await ensureSessionTable(db);
+  await db
+    .prepare('UPDATE user_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL')
+    .bind(Date.now(), userId)
+    .run();
+}
+
+export async function verifySupabaseUser(authHeader, req = null) {
+  const effectiveReq = req || runtimeReq;
+  let token = '';
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const candidate = authHeader.slice(7).trim();
+    if (candidate && candidate !== 'guest' && candidate !== 'undefined') token = candidate;
+  }
+  if (!token && effectiveReq) {
+    token = parseCookies(effectiveReq)[SESSION_COOKIE_NAME] || '';
+  }
   if (!token || token === 'guest' || token === 'undefined') return null;
 
   const supa = getSupabaseConfig();
@@ -389,6 +555,23 @@ export async function verifySupabaseUser(authHeader) {
     const claims = await verifyD1Jwt(token);
     if (!claims?.sub) return null;
     try {
+      if (claims.sid) {
+        try {
+          const ses = await db
+            .prepare('SELECT session_id, user_id, last_seen_at, expires_at, revoked_at FROM user_sessions WHERE session_id = ?')
+            .bind(claims.sid)
+            .first();
+          const now = Date.now();
+          if (!ses || ses.user_id !== claims.sub || ses.revoked_at || now > Number(ses.expires_at)) {
+            return null;
+          }
+          if (now - Number(ses.last_seen_at) > 300_000) {
+            db.prepare('UPDATE user_sessions SET last_seen_at = ? WHERE session_id = ?').bind(now, claims.sid).run().catch(() => {});
+          }
+        } catch (sesErr) {
+          if (!/no such table/i.test(sesErr?.message || '')) return null;
+        }
+      }
       if (claims.jti) {
         try {
           const rev = await db.prepare('SELECT jti FROM revoked_tokens WHERE jti = ?').bind(claims.jti).first();
@@ -418,6 +601,7 @@ export async function verifySupabaseUser(authHeader) {
             auth_provider: row.auth_provider || claims.auth_provider || 'password',
             email_confirmed_at: 'verified',
             provider: 'd1',
+            sid: claims.sid || null,
             jti: claims.jti || null,
             exp: claims.exp,
           }

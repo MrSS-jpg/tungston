@@ -72,6 +72,18 @@ function updateToneUI() {
   });
 }
 
+function syncPreferenceCookie() {
+  try {
+    const prefs = {
+      theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+      tone: document.documentElement.dataset.tone || 'gold',
+      christmas: document.documentElement.dataset.christmas === 'on' ? 'on' : 'off',
+    };
+    const sec = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `tg_prefs=${encodeURIComponent(JSON.stringify(prefs))}; Path=/; Max-Age=31536000; SameSite=Lax${sec}`;
+  } catch (_) {}
+}
+
 function setColorTone(tone) {
   const clean = ALLOWED_TONES.includes(tone) ? tone : 'gold';
   playMechanicalClick(760);
@@ -79,6 +91,7 @@ function setColorTone(tone) {
   try {
     localStorage.setItem('tungston:tone', clean);
   } catch (_) {}
+  syncPreferenceCookie();
   updateToneUI();
 }
 
@@ -88,6 +101,7 @@ function toggleTheme() {
   try {
     localStorage.setItem('tungston:theme', isDark ? 'dark' : 'light');
   } catch (_) {}
+  syncPreferenceCookie();
   updateThemeIcon();
 }
 
@@ -139,6 +153,7 @@ function toggleChristmasTheme() {
     try { localStorage.setItem('tungston:christmas', 'on'); } catch (_) {}
     showToast('Festive Christmas UI active (turn off anytime in TONE)');
   }
+  syncPreferenceCookie();
   updateChristmasUI();
 }
 
@@ -415,6 +430,87 @@ async function initSupabaseAuth() {
       return;
     }
 
+function isMemberSignedIn() {
+  return Boolean(currentAuthUser && (currentAuthSession?.mode === 'cookie' || currentAuthSession?.access_token));
+}
+
+function getAuthHeaders(extra = {}) {
+  const h = { ...extra };
+  if (currentAuthSession?.access_token) h.Authorization = `Bearer ${currentAuthSession.access_token}`;
+  return h;
+}
+
+async function loadCloudSessions() {
+  const box = document.getElementById('auth-sessions-box');
+  const listEl = document.getElementById('auth-sessions-list');
+  if (!box || !listEl) return;
+  if (authMode !== 'd1' || !isMemberSignedIn()) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  listEl.innerHTML = '<div class="opacity-70">Checking active cloud sessions...</div>';
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/sessions`, {
+      headers: getAuthHeaders(),
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    const list = Array.isArray(data?.sessions) ? data.sessions : [];
+    if (!res.ok || !list.length) {
+      listEl.innerHTML = '<div class="opacity-70">No other active sessions found.</div>';
+      return;
+    }
+    listEl.innerHTML = '';
+    for (const ses of list) {
+      const row = document.createElement('div');
+      row.className = 'flex items-center justify-between gap-2 p-1.5 border border-[var(--line)] bg-[var(--concrete)]';
+      const left = document.createElement('div');
+      left.className = 'min-w-0';
+      const title = document.createElement('div');
+      title.className = 'font-bold truncate';
+      title.textContent = `${ses.device || 'Browser'} (${String(ses.auth_provider || 'd1').toUpperCase()})`;
+      const meta = document.createElement('div');
+      meta.className = 'text-[10px] opacity-75';
+      const when = ses.last_seen_at ? new Date(ses.last_seen_at).toLocaleString() : 'Active';
+      meta.textContent = `${ses.is_current ? 'Current device · ' : ''}${when}`;
+      left.appendChild(title);
+      left.appendChild(meta);
+
+      const actBtn = document.createElement('button');
+      actBtn.type = 'button';
+      actBtn.className = 'subbar-btn text-[10px] shrink-0';
+      actBtn.textContent = ses.is_current ? 'THIS' : 'REVOKE';
+      actBtn.disabled = Boolean(ses.is_current);
+      if (!ses.is_current) {
+        actBtn.onclick = () => revokeCloudSessionById(ses.id);
+      }
+      row.appendChild(left);
+      row.appendChild(actBtn);
+      listEl.appendChild(row);
+    }
+  } catch (_) {
+    listEl.innerHTML = '<div class="opacity-70">Could not load cloud sessions.</div>';
+  }
+}
+
+async function revokeCloudSessionById(sessionId) {
+  if (!sessionId) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/sessions/revoke`, {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      credentials: 'same-origin',
+      body: JSON.stringify({ sessionId }),
+    });
+    if (res.ok) {
+      showToast('Cloud session revoked');
+      loadCloudSessions();
+    }
+  } catch (_) {}
+}
+
     if (d1AuthConfigured) {
       authMode = 'd1';
       if (titleSpan) titleSpan.textContent = 'IDENTITY // CLOUDFLARE D1';
@@ -429,10 +525,10 @@ async function initSupabaseAuth() {
             credentials: 'same-origin',
           });
           const exData = await exRes.json().catch(() => ({}));
-          if (exRes.ok && exData?.access_token && exData?.user) {
-            currentAuthSession = { access_token: exData.access_token };
+          if (exRes.ok && exData?.user) {
+            currentAuthSession = { mode: 'cookie', sessionId: exData.sessionId || null };
             currentAuthUser = exData.user;
-            try { localStorage.setItem(D1_SESSION_KEY, JSON.stringify({ access_token: exData.access_token })); } catch (_) {}
+            try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
             const dest = ['dashboard', 'ai', 'playground', 'forgery'].includes(exData.view) ? exData.view : 'ai';
             try { history.replaceState({ view: dest }, '', `#${dest}`); } catch (_) {}
             if (dest !== currentView) applyViewChange(dest, false);
@@ -452,19 +548,24 @@ async function initSupabaseAuth() {
         }
       }
       try {
-        const saved = JSON.parse(localStorage.getItem(D1_SESSION_KEY) || 'null');
-        if (saved?.access_token) {
-          const meRes = await fetch(`${API_BASE}/api/auth/me`, {
-            headers: { Authorization: `Bearer ${saved.access_token}` },
-          });
-          if (meRes.ok) {
-            const me = await meRes.json();
-            currentAuthSession = { access_token: saved.access_token };
-            currentAuthUser = me.user;
-            syncFromCloud();
-          } else {
-            localStorage.removeItem(D1_SESSION_KEY);
-          }
+        // Prefer HttpOnly tg_session cookie automatically; support one-time legacy Bearer migration cleanly
+        const legacySaved = JSON.parse(localStorage.getItem(D1_SESSION_KEY) || 'null');
+        const meHeaders = legacySaved?.access_token ? { Authorization: `Bearer ${legacySaved.access_token}` } : {};
+        const meRes = await fetch(`${API_BASE}/api/auth/me`, {
+          headers: meHeaders,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (meRes.ok) {
+          const me = await meRes.json();
+          currentAuthSession = legacySaved?.access_token && !me.sessionId
+            ? { access_token: legacySaved.access_token }
+            : { mode: 'cookie', sessionId: me.sessionId || null };
+          if (me.sessionId) try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
+          currentAuthUser = me.user;
+          syncFromCloud();
+        } else {
+          try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
         }
       } catch (_) {}
       updateAuthUI();
@@ -521,6 +622,9 @@ function updateAuthUI() {
     if (textEl) textEl.textContent = 'GUEST';
     if (loggedInView) loggedInView.style.display = 'none';
     if (loggedOutView) loggedOutView.style.display = 'block';
+    document.getElementById('auth-sessions-box')?.classList.add('hidden');
+    const sesList = document.getElementById('auth-sessions-list');
+    if (sesList) sesList.textContent = '';
     if (unverifiedBanner) unverifiedBanner.style.display = 'none';
     if (welcomeStatus) {
       welcomeStatus.textContent = 'Free Guest Pass active. Groq + Google Gemini + Tavily live web search ready — no signup needed.';
@@ -547,6 +651,7 @@ function openAuthModal() {
     const delBox = document.getElementById('delete-account-box');
     if (delBox) delBox.style.display = 'none';
     updateAuthUI();
+    if (authMode === 'd1' && isMemberSignedIn()) loadCloudSessions();
     if (authModalTab === 'signup') mountTurnstile('auth-turnstile-wrap', 'auth');
   }
 }
@@ -664,6 +769,7 @@ async function handleAuthSubmit(e) {
         const res = await fetch(`${API_BASE}${endpoint}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
           body: JSON.stringify(payload)
         });
         const json = await res.json().catch(() => ({}));
@@ -671,12 +777,12 @@ async function handleAuthSubmit(e) {
           if (authModalTab === 'signup') resetTurnstile('auth');
           throw new Error(json.error || 'Authentication failed.');
         }
-        currentAuthSession = { access_token: json.access_token };
+        currentAuthSession = { mode: 'cookie', sessionId: json.sessionId || null };
         currentAuthUser = json.user;
-        try { localStorage.setItem(D1_SESSION_KEY, JSON.stringify({ access_token: json.access_token })); } catch (_) {}
+        try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
         updateAuthUI();
         closeAuthModal();
-        showToast(authModalTab === 'signup' ? 'Member account created & active!' : `Signed in: ${email}`);
+        showToast(authModalTab === 'signup' ? 'Member account & cloud session active!' : `Signed in: ${email}`);
         syncFromCloud();
       } else {
         setAuthError('Password recovery requires Supabase SMTP. Use Sign In or Purge Account.');
@@ -742,11 +848,12 @@ async function handleResendVerification() {
 
 async function handleSignOut() {
   playMechanicalClick(460);
-  if (authMode === 'd1' && currentAuthSession?.access_token) {
+  if (authMode === 'd1' && isMemberSignedIn()) {
     try {
       await fetch(`${API_BASE}/api/auth/signout`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${currentAuthSession.access_token}` }
+        headers: getAuthHeaders(),
+        credentials: 'same-origin',
       });
     } catch (_) {}
   }
@@ -761,6 +868,30 @@ async function handleSignOut() {
   updateAuthUI();
   closeAuthModal();
   showToast('Signed out. Guest Pass enabled.');
+}
+
+async function handleSignOutAll() {
+  playMechanicalClick(420);
+  if (authMode === 'd1' && isMemberSignedIn()) {
+    try {
+      await fetch(`${API_BASE}/api/auth/signout-all`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        credentials: 'same-origin',
+      });
+    } catch (_) {}
+  }
+  if (supabaseClient) {
+    try { await supabaseClient.auth.signOut({ scope: 'global' }); } catch (_) {}
+  }
+  try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
+  try { localStorage.removeItem(SYNC_TS_KEY); } catch (_) {}
+  currentAuthSession = null;
+  currentAuthUser = null;
+  if (typeof updateSyncStatusBadge === 'function') updateSyncStatusBadge(false);
+  updateAuthUI();
+  closeAuthModal();
+  showToast('Signed out of all devices.');
 }
 
 function activateGuestPass() {
@@ -790,10 +921,11 @@ async function confirmDeleteAccount() {
   }
 
   try {
-    if (currentAuthSession?.access_token) {
+    if (isMemberSignedIn()) {
       const res = await fetch(`${API_BASE}/api/account/delete`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${currentAuthSession.access_token}` }
+        headers: getAuthHeaders(),
+        credentials: 'same-origin',
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'Account purge failed.');
@@ -2633,6 +2765,7 @@ function applyImportedChats(rawText, label) {
   updateContextGauge();
   const totalMsgs = imported.reduce((sum, s) => sum + s.messages.length, 0);
   setStatus(`Imported ${imported.length} chat(s) (${totalMsgs} msgs) locally — no server bombardment.`);
+  if (isMemberSignedIn() && imported[0]) scheduleThreadSync(imported[0]);
   showToast(`Imported ${imported.length} chat(s) into Tungston AI!`);
 }
 
@@ -4204,11 +4337,12 @@ function updateSyncStatusBadge(synced, label = null) {
 }
 
 async function syncFromCloud() {
-  if (!currentAuthSession?.access_token) return updateSyncStatusBadge(false);
+  if (!isMemberSignedIn()) return updateSyncStatusBadge(false);
   try {
     const since = Number(localStorage.getItem(SYNC_TS_KEY) || 0);
     const res = await fetch(`/api/sync?since=${since}`, {
-      headers: { Authorization: `Bearer ${currentAuthSession.access_token}` },
+      headers: getAuthHeaders(),
+      credentials: 'same-origin',
       cache: 'no-store',
     });
     if (!res.ok) return;
@@ -4253,7 +4387,7 @@ async function syncFromCloud() {
 }
 
 function scheduleThreadSync(convo) {
-  if (!currentAuthSession?.access_token || !convo?.id || !convo.messages?.length) return;
+  if (!isMemberSignedIn() || !convo?.id || !convo.messages?.length) return;
   clearTimeout(threadSyncTimers.get(convo.id));
   threadSyncTimers.set(convo.id, setTimeout(async () => {
     try {
@@ -4273,10 +4407,8 @@ function scheduleThreadSync(convo) {
       };
       const res = await fetch('/api/sync', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${currentAuthSession.access_token}`,
-        },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
         body: JSON.stringify({ action: 'upsert_thread', thread: compact }),
       });
       if (res.ok) updateSyncStatusBadge(true);
@@ -4285,31 +4417,34 @@ function scheduleThreadSync(convo) {
 }
 
 function syncDeleteThreadCloud(threadId) {
-  if (!currentAuthSession?.access_token || !threadId) return;
+  if (!isMemberSignedIn() || !threadId) return;
   fetch('/api/sync', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentAuthSession.access_token}` },
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'same-origin',
     body: JSON.stringify({ action: 'delete_thread', threadId }),
   }).catch(() => {});
 }
 
 function syncPurgeThreadsCloud() {
-  if (!currentAuthSession?.access_token) return;
+  if (!isMemberSignedIn()) return;
   fetch('/api/sync', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentAuthSession.access_token}` },
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    credentials: 'same-origin',
     body: JSON.stringify({ action: 'purge_threads' }),
   }).catch(() => {});
 }
 
 function scheduleWorkSync() {
-  if (!currentAuthSession?.access_token) return;
+  if (!isMemberSignedIn()) return;
   clearTimeout(workSyncTimer);
   workSyncTimer = setTimeout(async () => {
     try {
       await fetch('/api/sync', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentAuthSession.access_token}` },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'same-origin',
         body: JSON.stringify({
           action: 'upsert_work',
           projects: projects.slice(0, 12),

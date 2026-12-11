@@ -16,16 +16,20 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js" integrity="sha384-YieCqqg9gQufX7+5HcFvCEg/n3KUEdl8/Jb+A6J0npf1mB740VayvwKjTrtCeUoy" crossorigin="anonymous"></script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
   <script>
-    // Apply saved theme & color tone immediately before paint to eliminate FOUC
+    // Apply saved theme, color tone & festive mode immediately before paint (cookie + localStorage fallback)
     try {
-      if (localStorage.getItem('tungston:theme') === 'dark') {
+      var prefCookieMatch = document.cookie.match(/(?:^|;\s*)tg_prefs=([^;]+)/);
+      var prefCookie = prefCookieMatch ? JSON.parse(decodeURIComponent(prefCookieMatch[1])) : null;
+      var savedTheme = localStorage.getItem('tungston:theme') || (prefCookie && prefCookie.theme);
+      if (savedTheme === 'dark') {
         document.documentElement.classList.add('dark');
       }
-      var savedTone = localStorage.getItem('tungston:tone');
+      var savedTone = localStorage.getItem('tungston:tone') || (prefCookie && prefCookie.tone);
       if (savedTone && /^(gold|cobalt|vermilion|phosphor|violet|mono)$/.test(savedTone) && savedTone !== 'gold') {
         document.documentElement.dataset.tone = savedTone;
       }
-      if (localStorage.getItem('tungston:christmas') !== 'off') {
+      var savedXmas = localStorage.getItem('tungston:christmas') || (prefCookie && prefCookie.christmas);
+      if (savedXmas !== 'off') {
         document.documentElement.dataset.christmas = 'on';
       }
     } catch (_) {}
@@ -949,15 +953,24 @@
             <span id="auth-verified-chip" class="text-[10px] font-bold px-1.5 py-0.5 border border-current">VERIFIED</span>
           </div>
           <div class="text-xs font-bold break-all" id="auth-user-email-display"></div>
-          <div class="text-[10px] opacity-75 mt-1">TIER: AUTHENTICATED (100 msgs/hr priority pool)</div>
+          <div class="text-[10px] opacity-75 mt-1">CLOUD SESSION: HTTPONLY COOKIE · D1 SYNC ACTIVE</div>
+        </div>
+
+        <div id="auth-sessions-box" class="bp-card space-y-2 hidden">
+          <div class="flex items-center justify-between">
+            <span class="field-label">ACTIVE CLOUD SESSIONS</span>
+            <button type="button" onclick="loadCloudSessions()" class="subbar-btn text-[10px] px-2">REFRESH</button>
+          </div>
+          <div id="auth-sessions-list" class="space-y-1.5 max-h-40 overflow-y-auto text-[11px]"></div>
         </div>
 
         <button id="auth-resend-modal-btn" type="button" onclick="handleResendVerification()" class="btn-secondary-full" style="display:none;">
           RESEND VERIFICATION EMAIL
         </button>
 
-        <div class="flex gap-2">
+        <div class="flex gap-2 flex-wrap">
           <button type="button" onclick="handleSignOut()" class="btn-secondary-full flex-1">SIGN OUT</button>
+          <button type="button" id="btn-signout-all" onclick="handleSignOutAll()" class="btn-secondary-full flex-1">SIGN OUT ALL</button>
           <button type="button" onclick="openDeleteAccountSection()" class="btn-danger-outline px-3">PURGE ACCOUNT</button>
         </div>
 

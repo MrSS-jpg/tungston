@@ -95,7 +95,7 @@ export default async function handler(req) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
   if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
 
-  const user = await verifySupabaseUser(req.headers.get('Authorization'));
+  const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
   if (!user?.id) {
     return Response.json({ error: 'Sign in required for cloud sync.' }, { status: 401, headers: cors });
   }

@@ -53,6 +53,7 @@ export default async function handler(req) {
   const tables = db
     ? {
         users: await safeCount(db, 'users'),
+        userSessions: await safeCount(db, 'user_sessions'),
         userThreads: await safeCount(db, 'user_threads'),
         userWorkState: await safeCount(db, 'user_work_state'),
         chatShares: await safeCount(db, 'chat_shares'),

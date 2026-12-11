@@ -46,7 +46,7 @@ function withSecurityHeaders(res, noStore = false) {
 
 export default {
   async fetch(request, env) {
-    setRuntimeEnv(env);
+    setRuntimeEnv(env, request);
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 

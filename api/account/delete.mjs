@@ -1,4 +1,5 @@
 import {
+  buildSessionCookie,
   checkRateLimit,
   getClientIp,
   getCorsHeaders,
@@ -6,6 +7,7 @@ import {
   getSupabaseConfig,
   isOriginAllowed,
   readEnv,
+  revokeAllCloudSessions,
   revokeD1Token,
   verifySupabaseUser,
 } from '../_lib/pool.mjs';
@@ -26,7 +28,7 @@ export default async function handler(req) {
     }
 
     const authHeader = req.headers.get('Authorization');
-    const user = await verifySupabaseUser(authHeader);
+    const user = await verifySupabaseUser(authHeader, req);
     if (!user) {
       return Response.json({ error: 'Unauthorized: Invalid session token.' }, { status: 401, headers: cors });
     }
@@ -35,12 +37,17 @@ export default async function handler(req) {
       const db = getD1();
       if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 500, headers: cors });
       if (user.jti) await revokeD1Token(user.jti, user.exp);
+      await revokeAllCloudSessions(db, user.id);
+      try { await db.prepare('DELETE FROM user_sessions WHERE user_id = ?').bind(user.id).run(); } catch {}
       await db.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
       try { await db.prepare('DELETE FROM user_threads WHERE user_id = ?').bind(user.id).run(); } catch {}
       try { await db.prepare('DELETE FROM user_work_state WHERE user_id = ?').bind(user.id).run(); } catch {}
       try { await db.prepare('UPDATE published_app_meta SET creator_id = NULL WHERE creator_id = ?').bind(user.id).run(); } catch {}
       try { await db.prepare('UPDATE chat_shares SET creator_id = NULL WHERE creator_id = ?').bind(user.id).run(); } catch {}
-      return Response.json({ success: true, message: 'Account permanently deleted.' }, { headers: cors });
+      const reqUrl = new URL(req.url);
+      const headers = new Headers({ ...cors, 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });
+      headers.append('Set-Cookie', buildSessionCookie('', reqUrl.origin, 0));
+      return new Response(JSON.stringify({ success: true, message: 'Account permanently deleted.' }), { status: 200, headers });
     }
 
     const supa = getSupabaseConfig();
