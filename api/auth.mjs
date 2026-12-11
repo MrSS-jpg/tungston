@@ -280,12 +280,12 @@ export default async function handler(req) {
 
       await ensureAuthTables(db);
       let existing = await db
-        .prepare('SELECT id, email, google_sub FROM users WHERE google_sub = ?')
+        .prepare('SELECT id, email, google_sub, password_hash FROM users WHERE google_sub = ?')
         .bind(googleSub)
         .first();
       if (!existing) {
         existing = await db
-          .prepare('SELECT id, email, google_sub FROM users WHERE email = ?')
+          .prepare('SELECT id, email, google_sub, password_hash FROM users WHERE email = ?')
           .bind(email)
           .first();
       }
@@ -300,6 +300,16 @@ export default async function handler(req) {
           .prepare('UPDATE users SET google_sub = ?, display_name = ?, auth_provider = COALESCE(auth_provider, ?) WHERE id = ?')
           .bind(googleSub, displayName, 'google', userId)
           .run();
+        // Account pre-hijacking defense: if this email already had a password account,
+        // Google's verified ownership supersedes it. Convert to Google-only and revoke
+        // any sessions an attacker may have created via unverified password signup.
+        if (existing.password_hash && existing.password_hash !== '!GOOGLE_OAUTH!') {
+          await db
+            .prepare("UPDATE users SET password_hash = '!GOOGLE_OAUTH!', salt = '!GOOGLE!' WHERE id = ?")
+            .bind(userId)
+            .run();
+          try { await revokeAllCloudSessions(db, userId); } catch {}
+        }
       } else {
         userId = 'usr_' + crypto.randomUUID();
         await db

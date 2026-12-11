@@ -540,6 +540,20 @@ export default async function handler(request) {
       if (candidate.status === 'active' && candidate.claimed_by !== callerKey && !isLocalSim) {
         return Response.json({ error: 'That Vercel slot is currently used by another member.' }, { status: 409, headers: cors });
       }
+      // One active slot per member: an explicit slotId must not let a single
+      // account claim the entire 20-slot pool.
+      if (!isLocalSim && user?.id && candidate.claimed_by !== callerKey) {
+        const owned = await db
+          .prepare("SELECT slot_id FROM drop_slots WHERE status = 'active' AND claimed_by = ? LIMIT 1")
+          .bind(callerKey)
+          .first();
+        if (owned) {
+          return Response.json(
+            { error: `You already have an active live site (${owned.slot_id}). Reuse it or wait for it to expire.`, ownedSlot: owned.slot_id },
+            { status: 409, headers: cors }
+          );
+        }
+      }
       targetSlot = candidate;
     } else {
       // Reuse caller's existing active slot in production so one member cannot monopolize all 20 spare sites

@@ -126,7 +126,16 @@ export async function savePublishedAppToD1(db, { title, htmlCode, creatorId = nu
  */
 export async function verifyTurnstileToken(token, remoteIp, envOverride) {
   const secret = readEnv('TURNSTILE_SECRET_KEY', envOverride).trim();
-  if (!secret) return { ok: true, bypassed: true };
+  if (!secret) {
+    // Fail closed when the front end is configured to render Turnstile (site key present)
+    // but the server secret is missing — never silently disable bot protection.
+    const siteKey = readEnv('TURNSTILE_SITE_KEY', envOverride).trim();
+    if (siteKey) {
+      return { ok: false, error: 'Human verification is not configured on the server. Please try again later.' };
+    }
+    // Neither key is configured (local/CI): allow so development keeps working.
+    return { ok: true, bypassed: true };
+  }
   const cleanToken = typeof token === 'string' ? token.trim() : '';
   if (!cleanToken || cleanToken.length > 2048) {
     return { ok: false, error: 'Please complete the quick human verification check.' };
@@ -284,11 +293,10 @@ function b64UrlDecode(str) {
 }
 
 export function getAuthSecret() {
-  // Never fall back to third-party AI provider API keys for JWT HMAC signing
+  // Never fall back to third-party provider / service-role keys for JWT HMAC signing.
   return (
     readEnv('AUTH_JWT_SECRET') ||
     readEnv('SUPABASE_JWT_SECRET') ||
-    readEnv('SUPABASE_SERVICE_ROLE_KEY') ||
     ''
   ).slice(0, 128);
 }
@@ -1217,7 +1225,7 @@ async function streamGeminiCompletion(messages, system, options = {}) {
   for (const modelToTry of candidateModels) {
     for (const keyToTry of candidateKeys) {
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelToTry)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(keyToTry)}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelToTry)}:streamGenerateContent?alt=sse`;
         const payload = {
           contents,
           generationConfig: {
@@ -1229,7 +1237,7 @@ async function streamGeminiCompletion(messages, system, options = {}) {
 
         const res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': keyToTry },
           body: JSON.stringify(payload),
         });
 
@@ -1519,23 +1527,32 @@ export async function streamCompletion(messages, system, options = {}) {
     const wireModel = cfg.mapWireModel ? cfg.mapWireModel(modelToTry) : modelToTry;
     for (const keyToTry of cfg.candidateKeys) {
       try {
-        const res = await fetch(cfg.baseUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${keyToTry}`,
-            ...cfg.extraHeaders,
-          },
-          body: JSON.stringify({
-            model: wireModel,
-            stream: true,
-            temperature: options.temperature ?? 0.6,
-            max_tokens: options.max_tokens ?? 4096,
-            ...(wireModel.startsWith('openai/gpt-oss') ? { reasoning_effort: options.reasoningEffort || 'low' } : {}),
-            messages: payloadMessages,
-          }),
-          signal: AbortSignal.timeout(22000),
-        });
+        // Abort only while waiting for response headers (first byte). A fixed
+        // AbortSignal.timeout would otherwise kill long streaming bodies mid-answer.
+        const firstByteController = new AbortController();
+        const firstByteTimer = setTimeout(() => firstByteController.abort(), 22000);
+        let res;
+        try {
+          res = await fetch(cfg.baseUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${keyToTry}`,
+              ...cfg.extraHeaders,
+            },
+            body: JSON.stringify({
+              model: wireModel,
+              stream: true,
+              temperature: options.temperature ?? 0.6,
+              max_tokens: options.max_tokens ?? 4096,
+              ...(wireModel.startsWith('openai/gpt-oss') ? { reasoning_effort: options.reasoningEffort || 'low' } : {}),
+              messages: payloadMessages,
+            }),
+            signal: firstByteController.signal,
+          });
+        } finally {
+          clearTimeout(firstByteTimer);
+        }
 
         if (res.ok && res.body) {
           activeRes = res;

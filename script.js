@@ -3045,7 +3045,7 @@ function initSplitterDrag() {
 }
 
 function stripHtmlFences(raw) {
-  let out = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  let out = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/\[stream error:[^\]]*\]/gi, '').trim();
   const fenceStart = out.match(/^```(?:html|htm)?\s*\n?/i);
   if (fenceStart) out = out.slice(fenceStart[0].length);
   out = out.replace(/\n?```\s*$/i, '').trim();
@@ -3240,8 +3240,11 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
     }
 
     const routedBy = res.headers.get('x-jev-model') || '';
+    const hadStreamError = /\[stream error:/i.test(accumulated);
     const cleanedHtml = stripHtmlFences(accumulated);
-    if (cleanedHtml && (cleanedHtml.toLowerCase().includes('<html') || cleanedHtml.toLowerCase().includes('<!doctype'))) {
+    const isClosedDocument = /<\/html>\s*$/i.test(cleanedHtml);
+    const looksLikeHtml = cleanedHtml.toLowerCase().includes('<html') || cleanedHtml.toLowerCase().includes('<!doctype');
+    if (cleanedHtml && looksLikeHtml && isClosedDocument && !hadStreamError) {
       currentHtml = cleanedHtml;
       renderIframe(currentHtml);
       playgroundVersion++;
@@ -3251,7 +3254,11 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
       scheduleWorkSync();
       showToast(routedBy ? `App v${playgroundVersion} built (${routedBy})` : `App v${playgroundVersion} built cleanly`);
     } else if (accumulated.trim()) {
-      showToast('Build returned incomplete HTML; previous preview preserved');
+      showToast(
+        hadStreamError || !isClosedDocument
+          ? 'Model stream was cut off mid-build; previous preview preserved'
+          : 'Build returned incomplete HTML; previous preview preserved'
+      );
     }
   } catch (err) {
     showToast(err?.message || 'App build failed');

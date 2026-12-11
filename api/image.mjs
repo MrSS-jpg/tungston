@@ -71,10 +71,10 @@ export default async function handler(req) {
     for (const geminiKey of geminiKeys.slice(0, 3)) {
       try {
         const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent',
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
             body: JSON.stringify({
               contents: [{ parts: [{ text: `Generate image: ${cleanPrompt}` }] }],
               generationConfig: { responseModalities: ['IMAGE'] },

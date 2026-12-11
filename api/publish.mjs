@@ -16,6 +16,8 @@ export const config = { runtime: 'edge' };
 const MAX_HTML_BYTES = 512 * 1024; // 512KB cap per shared app
 const MAX_RECORD_BODY_BYTES = 64 * 1024; // 64KB request cap
 const MAX_RECORD_DATA_BYTES = 48 * 1024; // 48KB JSON cap per record
+const MAX_APP_RECORDS = 5000; // rows per published app
+const MAX_APP_RECORD_BYTES = 5 * 1024 * 1024; // 5MB total JSON per published app
 const SLUG_RE = /^[a-z0-9_-]{4,24}$/i;
 const COLLECTION_RE = /^[a-zA-Z0-9 _.-]{1,64}$/;
 const appDataRateStore = new Map();
@@ -90,13 +92,28 @@ async function verifyAdminAccess(request, db, appId) {
   }
 
   if (meta.creator_id) {
-    const user = await verifySupabaseUser(request.headers.get('Authorization'));
+    const user = await verifySupabaseUser(request.headers.get('Authorization'), request);
     if (user?.id && user.id === meta.creator_id) {
       return { authorized: true, meta };
     }
   }
 
   return { authorized: false, meta };
+}
+
+// A published app's own viewer page (/app/:id) is the only public consumer of its
+// data collections. Requiring a matching same-origin Referer stops arbitrary
+// third-party sites or bare API scrapers from reading saved app data by slug.
+function isSameAppViewer(request, appId) {
+  try {
+    const referer = request.headers.get('referer');
+    if (!referer) return false;
+    const ref = new URL(referer);
+    const reqUrl = new URL(request.url);
+    return ref.host === reqUrl.host && ref.pathname.toLowerCase() === `/app/${String(appId).toLowerCase()}`;
+  } catch {
+    return false;
+  }
 }
 
 function renderViewerPage(appRow, origin) {
@@ -154,6 +171,7 @@ function renderViewerPage(appRow, origin) {
       <span class="brand-title">${safeTitle}</span>
     </div>
     <a class="cta" href="${safeOrigin}/playground">MAKE YOUR OWN ON TUNGSTON →</a>
+    <button type="button" id="reportBtn" class="cta" style="background:none;cursor:pointer;margin-left:8px;">REPORT</button>
   </div>
 </div>
 <script id="tungstonAppData" type="application/json">${safeJsonHtml}</script>
@@ -216,6 +234,21 @@ function renderViewerPage(appRow, origin) {
       return reply(false, null, 'Unsupported Tungston DB action.');
     } catch (err) {
       return reply(false, null, err && err.message ? err.message : 'Database request failed.');
+    }
+  });
+
+  document.getElementById('reportBtn')?.addEventListener('click', async () => {
+    const reason = window.prompt('Report this app (abuse, phishing, illegal content):', '');
+    if (reason === null) return;
+    try {
+      const res = await fetch('/api/app/' + encodeURIComponent(appId) + '/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: String(reason).slice(0, 1000) }),
+      });
+      window.alert(res.ok ? 'Thanks — report submitted.' : 'Could not submit report right now.');
+    } catch {
+      window.alert('Could not submit report right now.');
     }
   });
 
@@ -491,6 +524,7 @@ function renderAdminPage(appRow, origin, scriptNonce = '') {
     <a class="btn" href="${safeOrigin}/app/${safeAppId}" target="_blank" rel="noopener">OPEN APP ↗</a>
     <a class="btn" href="${safeOrigin}/playground">PLAYGROUND</a>
     <button type="button" id="refresh-btn" class="btn btn--amber">REFRESH</button>
+    <button type="button" id="delete-app-btn" class="btn btn--danger">DELETE APP</button>
   </div>
 </header>
 
@@ -960,6 +994,36 @@ function renderAdminPage(appRow, origin, scriptNonce = '') {
       if (e.key === 'Enter') loadRecords(keyInput.value);
     });
     document.getElementById('refresh-btn')?.addEventListener('click', () => loadRecords());
+    document.getElementById('delete-app-btn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.textContent = 'CONFIRM DELETE';
+        setTimeout(() => { if (btn) { btn.dataset.armed = '0'; btn.textContent = 'DELETE APP'; } }, 4000);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/app/' + encodeURIComponent(appId) + '/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          body: '{}',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          showToast(data.error || 'Delete failed');
+          btn.disabled = false;
+          btn.dataset.armed = '0';
+          btn.textContent = 'DELETE APP';
+          return;
+        }
+        showToast('App deleted');
+        setTimeout(() => { window.location.href = (meta.origin || '') + '/'; }, 900);
+      } catch {
+        showToast('Delete failed');
+        btn.disabled = false;
+      }
+    });
     colSel?.addEventListener('change', applyFiltersAndRender);
     queryInp?.addEventListener('input', applyFiltersAndRender);
     fromInp?.addEventListener('change', applyFiltersAndRender);
@@ -1121,7 +1185,7 @@ export default async function handler(request) {
       }
     }
     const promptHint = typeof body?.promptHint === 'string' ? body.promptHint.trim().slice(0, 180) : '';
-    const user = await verifySupabaseUser(request.headers.get('Authorization')).catch(() => null);
+    const user = await verifySupabaseUser(request.headers.get('Authorization'), request).catch(() => null);
 
     const saved = await savePublishedAppToD1(db, {
       title: rawTitle,
@@ -1214,6 +1278,26 @@ export default async function handler(request) {
 
       const recId = `rec_${crypto.randomUUID()}`;
       const createdAt = Date.now();
+
+      const usage = await db
+        .prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(LENGTH(data_json)), 0) AS bytes FROM app_records WHERE app_id = ?')
+        .bind(appId)
+        .first();
+      const usedRows = Number(usage?.cnt || 0);
+      const usedBytes = Number(usage?.bytes || 0);
+      if (usedRows >= MAX_APP_RECORDS) {
+        return Response.json(
+          { error: 'This app has reached its storage limit (5000 records).' },
+          { status: 429, headers: cors }
+        );
+      }
+      if (usedBytes + dataJson.length > MAX_APP_RECORD_BYTES) {
+        return Response.json(
+          { error: 'This app has reached its storage size limit (5MB).' },
+          { status: 429, headers: cors }
+        );
+      }
+
       await db
         .prepare('INSERT INTO app_records (id, app_id, collection, data_json, created_at) VALUES (?, ?, ?, ?, ?)')
         .bind(recId, appId, collection, dataJson, createdAt)
@@ -1231,6 +1315,15 @@ export default async function handler(request) {
         return Response.json(
           { error: `Read rate limit reached. Retry in ${limit.reset}s.` },
           { status: 429, headers: cors }
+        );
+      }
+
+      // Private-by-default reads: the owner (admin key) or the app's own viewer page.
+      const readAuth = await verifyAdminAccess(request, db, appId);
+      if (!readAuth.authorized && !isSameAppViewer(request, appId)) {
+        return Response.json(
+          { error: 'App data is private. Open the app at /app/' + appId + ' or supply the creator admin key.' },
+          { status: 403, headers: { ...cors, 'Cache-Control': 'no-store' } }
         );
       }
 
@@ -1402,6 +1495,98 @@ export default async function handler(request) {
 
     await db.prepare('DELETE FROM app_records WHERE id = ? AND app_id = ?').bind(recordId, appId).run();
     return Response.json({ ok: true, deletedId: recordId }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+  }
+
+  // 4b. POST /api/app/:id/delete -> owner deletes a published app and all of its records
+  const appDeleteMatch = path.match(/^\/api\/app\/([a-z0-9_-]{4,24})\/delete$/i);
+  if (appDeleteMatch) {
+    if (!isOriginAllowed(request)) {
+      return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+    }
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: cors });
+    }
+    if (request.method !== 'POST') {
+      return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+    }
+
+    const appId = appDeleteMatch[1];
+    if (!SLUG_RE.test(appId)) {
+      return Response.json({ error: 'Invalid app ID.' }, { status: 400, headers: cors });
+    }
+
+    const db = getD1();
+    if (!db) {
+      return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
+    }
+
+    const ip = getClientIp(request);
+    const delRl = checkAppDataRateLimit(`appdel:${ip}:${appId}`, 10, 60_000);
+    if (!delRl.allowed) {
+      return Response.json({ error: `Delete cooldown active (${delRl.reset}s).` }, { status: 429, headers: cors });
+    }
+
+    await ensurePublishedAppsTable(db);
+    const auth = await verifyAdminAccess(request, db, appId);
+    if (!auth.authorized) {
+      return Response.json({ error: 'Valid creator admin key or signed-in owner required.' }, { status: 401, headers: cors });
+    }
+
+    await db.prepare('DELETE FROM app_records WHERE app_id = ?').bind(appId).run();
+    await db.prepare('DELETE FROM published_app_meta WHERE app_id = ?').bind(appId).run();
+    await db.prepare('DELETE FROM published_apps WHERE id = ?').bind(appId).run();
+
+    return Response.json({ ok: true, deletedId: appId }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
+  }
+
+  // 4c. POST /api/app/:id/report -> public abuse / takedown report
+  const reportMatch = path.match(/^\/api\/app\/([a-z0-9_-]{4,24})\/report$/i);
+  if (reportMatch) {
+    if (!isOriginAllowed(request)) {
+      return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+    }
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: cors });
+    }
+    if (request.method !== 'POST') {
+      return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+    }
+
+    const appId = reportMatch[1];
+    if (!SLUG_RE.test(appId)) {
+      return Response.json({ error: 'Invalid app ID.' }, { status: 400, headers: cors });
+    }
+
+    const db = getD1();
+    if (!db) {
+      return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
+    }
+
+    const ip = getClientIp(request);
+    const repRl = checkAppDataRateLimit(`appreport:${ip}`, 5, 3_600_000);
+    if (!repRl.allowed) {
+      return Response.json({ error: `Report limit reached (${repRl.reset}s).` }, { status: 429, headers: cors });
+    }
+
+    let body = null;
+    try { body = JSON.parse(await request.text()); } catch {}
+    const reason = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 1000) : '';
+
+    await ensurePublishedAppsTable(db);
+    await db
+      .prepare('CREATE TABLE IF NOT EXISTS app_reports (id TEXT PRIMARY KEY, app_id TEXT NOT NULL, reason TEXT, reporter_ip TEXT, created_at INTEGER NOT NULL)')
+      .run();
+    const exists = await db.prepare('SELECT id FROM published_apps WHERE id = ?').bind(appId).first();
+    if (!exists) {
+      return Response.json({ error: 'Published app not found.' }, { status: 404, headers: cors });
+    }
+
+    await db
+      .prepare('INSERT INTO app_reports (id, app_id, reason, reporter_ip, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(`rep_${crypto.randomUUID()}`, appId, reason, ip, Date.now())
+      .run();
+
+    return Response.json({ ok: true }, { headers: { ...cors, 'Cache-Control': 'no-store' } });
   }
 
   // 5. GET /app/:id/admin -> creator admin dashboard
