@@ -1,0 +1,12 @@
+{
+  "name": "tungston",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tungston — Element 74 heavy-duty AI foundry (Cloudflare Pages SPA + edge Worker).",
+  "scripts": {
+    "build": "node scripts/build-cf-worker.mjs",
+    "check": "node scripts/check-syntax.mjs",
+    "test": "node --test tests/security.test.mjs"
+  }
+}

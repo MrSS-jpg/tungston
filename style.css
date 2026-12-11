@@ -2592,3 +2592,9 @@ html.dark[data-christmas="on"] .xmas-flake--c {
 @media (prefers-reduced-motion: reduce) {
   .xmas-snow-layer { display: none !important; }
 }
+
+/* Accessibility: visible keyboard focus everywhere (some controls set outline:none). */
+:focus-visible {
+  outline: 3px solid var(--amber, #ffb800) !important;
+  outline-offset: 2px !important;
+}

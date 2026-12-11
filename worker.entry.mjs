@@ -74,7 +74,7 @@ export default {
       path === '/api/publish' ||
       path === '/api/showcase' ||
       /^\/app\/[^/]+(?:\/admin)?$/i.test(path) ||
-      /^\/api\/app\/[^/]+\/(?:data|records(?:\/delete)?)$/i.test(path)
+      /^\/api\/app\/[^/]+\/(?:data|records(?:\/delete)?|delete|report)$/i.test(path)
     ) {
       const appRes = await publishHandler(request);
       if (appRes) return withSecurityHeaders(appRes, true);
