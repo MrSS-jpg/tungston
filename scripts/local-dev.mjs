@@ -31,8 +31,11 @@ const PUBLIC_FILES = new Map([
   ['/playground.html', 'playground.html'],
   ['/builder', 'builder.html'],
   ['/builder.html', 'builder.html'],
+  ['/forgery', 'forgery.html'],
+  ['/forgery.html', 'forgery.html'],
   ['/style.css', 'style.css'],
   ['/script.js', 'script.js'],
+  ['/forgery.js', 'forgery.js'],
   ['/license', 'LICENSE'],
   ['/readme.md', 'README.md'],
 ]);
@@ -166,6 +169,11 @@ function createLocalAssetsFetcher() {
       let reqPath = url.pathname.replace(/\/+$/, '').toLowerCase() || '/';
       let rel = PUBLIC_FILES.get(reqPath);
       if (!rel) {
+        // Never fall back to HTML for a missing static asset — that would be served
+        // as text/html and be refused by the browser's strict MIME checks.
+        if (/\.[a-z0-9]+$/i.test(reqPath) && !/\.html?$/i.test(reqPath)) {
+          return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        }
         // Cloudflare Pages SPA fallback to index.html for unknown non-api paths
         rel = 'index.html';
       }

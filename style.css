@@ -2160,13 +2160,17 @@ body.canvas-focus-mode .mality-root {
 
 .footer__actions { display: inline-flex; align-items: center; gap: 10px; }
 .footer-feedback-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
   border: 1.5px solid var(--line);
   background: var(--filament);
   color: var(--filament-ink);
   font-size: 0.64rem;
   font-weight: 900;
   letter-spacing: 0.04em;
-  padding: 2px 8px;
+  padding: 4px 10px;
   cursor: pointer;
 }
 .footer-feedback-btn:hover { opacity: 0.9; }
@@ -2281,8 +2285,19 @@ body.canvas-focus-mode .mality-root {
   cursor: pointer;
   text-align: left;
 }
-.cmd-item:hover { background: var(--filament); color: var(--filament-ink); }
+.cmd-item:hover,
+.cmd-item.is-active { background: var(--filament); color: var(--filament-ink); }
 .cmd-item__tag { font-size: 0.62rem; opacity: 0.75; }
+.cmd-empty {
+  padding: 16px 10px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--tungsten-gray);
+  border: 1.5px dashed var(--line);
+  word-break: break-word;
+}
 
 .code-head-actions { display: flex; align-items: center; gap: 6px; }
 .code-pg-btn {

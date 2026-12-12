@@ -5050,6 +5050,27 @@ function pickArenaWinner(slot) {
 // ---- Community feedback & public review wall ----
 let feedbackRating = 0;
 
+function updateFeedbackStarTabIndex() {
+  const selected = feedbackRating || 1;
+  document.querySelectorAll('#feedback-stars .feedback-star').forEach((btn) => {
+    btn.tabIndex = Number(btn.dataset.rating) === selected ? 0 : -1;
+  });
+}
+
+function handleFeedbackStarKeys(event) {
+  const key = event.key;
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;
+  event.preventDefault();
+  const current = feedbackRating || 1;
+  let next = current;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') next = current === 1 ? 5 : current - 1;
+  else if (key === 'ArrowRight' || key === 'ArrowDown') next = current === 5 ? 1 : current + 1;
+  else if (key === 'Home') next = 1;
+  else if (key === 'End') next = 5;
+  setFeedbackRating(next);
+  document.querySelector(`#feedback-stars .feedback-star[data-rating="${next}"]`)?.focus();
+}
+
 function setFeedbackRating(value) {
   feedbackRating = Math.min(5, Math.max(0, Number(value) || 0));
   document.querySelectorAll('#feedback-stars .feedback-star').forEach((btn) => {
@@ -5057,6 +5078,7 @@ function setFeedbackRating(value) {
     btn.classList.toggle('is-on', rating <= feedbackRating);
     btn.setAttribute('aria-checked', String(rating === feedbackRating));
   });
+  updateFeedbackStarTabIndex();
   if (typeof playMechanicalClick === 'function') playMechanicalClick(620);
 }
 
@@ -5238,6 +5260,8 @@ async function remixShowcaseApp(slug) {
   }
 }
 
+const cmdPaletteState = { matches: [], active: -1 };
+
 function openCmdPalette() {
   const modal = document.getElementById('cmd-palette-modal');
   modal?.classList.add('open');
@@ -5247,6 +5271,39 @@ function openCmdPalette() {
 
 function closeCmdPalette() {
   document.getElementById('cmd-palette-modal')?.classList.remove('open');
+  cmdPaletteState.active = -1;
+}
+
+function highlightCmdPaletteItem(index) {
+  const box = document.getElementById('cmd-palette-list');
+  if (!box) return;
+  const items = Array.from(box.querySelectorAll('.cmd-item'));
+  if (!items.length) { cmdPaletteState.active = -1; return; }
+  const clamped = Math.max(0, Math.min(items.length - 1, Number(index) || 0));
+  cmdPaletteState.active = clamped;
+  items.forEach((el, i) => el.classList.toggle('is-active', i === clamped));
+  items[clamped].scrollIntoView({ block: 'nearest' });
+}
+
+function handleCmdPaletteKeydown(event) {
+  const key = event.key;
+  if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Enter') return;
+  const total = cmdPaletteState.matches.length;
+  if (key === 'Enter') {
+    const item = cmdPaletteState.matches[cmdPaletteState.active];
+    if (!item) return;
+    event.preventDefault();
+    closeCmdPalette();
+    item.run();
+    return;
+  }
+  event.preventDefault();
+  if (!total) return;
+  const delta = key === 'ArrowDown' ? 1 : -1;
+  const next = cmdPaletteState.active < 0
+    ? (delta > 0 ? 0 : total - 1)
+    : (cmdPaletteState.active + delta + total) % total;
+  highlightCmdPaletteItem(next);
 }
 
 function renderCmdPaletteResults(query) {
@@ -5268,6 +5325,7 @@ function renderCmdPaletteResults(query) {
     { label: 'Switch Brutalist Color Tone (Gold/Cobalt/Vermilion/...)', tag: 'TONE', run: () => toggleToneMenu() },
     { label: 'Open Settings & BYOK Keys', tag: 'CONFIG', run: () => openSettingsModal('keys') },
     { label: 'Open Sign In / Account Sync', tag: 'AUTH', run: () => openAuthModal() },
+    { label: 'Rate Tungston / Send Feedback', tag: 'SIGNAL', run: () => scrollToFeedback() },
     { label: 'Owner Telemetry Dashboard (Protected)', tag: 'ADMIN', run: () => openAdminModal() },
   ];
   const threadCmds = conversations.slice(0, 12).map((c) => ({
@@ -5276,8 +5334,21 @@ function renderCmdPaletteResults(query) {
     run: () => { switchView('ai', true); switchConversation(c.id); },
   }));
   const matches = [...baseCmds, ...threadCmds].filter((item) => !q || item.label.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q));
+  cmdPaletteState.matches = matches.slice(0, 12);
+  cmdPaletteState.active = -1;
   box.textContent = '';
-  matches.slice(0, 12).forEach((item) => {
+
+  if (!cmdPaletteState.matches.length) {
+    const empty = document.createElement('div');
+    empty.className = 'cmd-empty';
+    empty.textContent = q
+      ? `No commands match "${String(query).trim()}". Try "theme", "chat" or "feedback".`
+      : 'No commands available right now.';
+    box.appendChild(empty);
+    return;
+  }
+
+  cmdPaletteState.matches.forEach((item, index) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cmd-item';
@@ -5288,9 +5359,11 @@ function renderCmdPaletteResults(query) {
     s2.textContent = item.tag;
     btn.appendChild(s1);
     btn.appendChild(s2);
+    btn.onmouseenter = () => highlightCmdPaletteItem(index);
     btn.onclick = () => { closeCmdPalette(); item.run(); };
     box.appendChild(btn);
   });
+  highlightCmdPaletteItem(0);
 }
 
 function openAdminModal() {
@@ -5362,6 +5435,9 @@ function resetTurnstile(slotName) {
 }
 
 syncMalityLocation();
+document.getElementById('cmd-palette-input')?.addEventListener('keydown', handleCmdPaletteKeydown);
+document.getElementById('feedback-stars')?.addEventListener('keydown', handleFeedbackStarKeys);
+updateFeedbackStarTabIndex();
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.popover-wrap')) closeMenuPopovers();
 });
