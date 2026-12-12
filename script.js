@@ -383,6 +383,7 @@ async function initSupabaseAuth() {
     d1AuthConfigured = Boolean(cfg?.d1AuthReady);
     googleAuthConfigured = Boolean(cfg?.googleAuthReady);
     turnstileSiteKey = cfg?.turnstileSiteKey || null;
+    ensureFeedbackTurnstile();
 
     if (supabaseConfigured && window.supabase && typeof window.supabase.createClient === 'function') {
       authMode = 'supabase';
@@ -3389,6 +3390,7 @@ window.addEventListener('DOMContentLoaded', () => {
   initInitialRoute();
   refreshHomeDropPill();
   loadShowcaseApps(false);
+  loadFeedback();
 });
 function openPublishModal(data) {
   const modal = document.getElementById('publish-modal');
@@ -5044,6 +5046,151 @@ function pickArenaWinner(slot) {
 // ============================================================
 // 13. HOME SHOWCASE GALLERY, CMD PALETTE (CTRL+K), ADMIN, TURNSTILE
 // ============================================================
+
+// ---- Community feedback & public review wall ----
+let feedbackRating = 0;
+
+function setFeedbackRating(value) {
+  feedbackRating = Math.min(5, Math.max(0, Number(value) || 0));
+  document.querySelectorAll('#feedback-stars .feedback-star').forEach((btn) => {
+    const rating = Number(btn.dataset.rating) || 0;
+    btn.classList.toggle('is-on', rating <= feedbackRating);
+    btn.setAttribute('aria-checked', String(rating === feedbackRating));
+  });
+  if (typeof playMechanicalClick === 'function') playMechanicalClick(620);
+}
+
+function setFeedbackStatus(msg, kind = '') {
+  const el = document.getElementById('feedback-status');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.className = 'feedback-status' + (kind ? ` ${kind}` : '');
+}
+
+function ensureFeedbackTurnstile() {
+  const wrap = document.getElementById('feedback-turnstile-wrap');
+  if (!wrap || !turnstileSiteKey) return;
+  wrap.classList.remove('hidden');
+  mountTurnstile('feedback-turnstile-wrap', 'feedback');
+}
+
+function scrollToFeedback() {
+  if (currentView !== 'dashboard') switchView('dashboard', true);
+  const section = document.getElementById('home-feedback-section');
+  if (!section) return;
+  section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  setTimeout(() => {
+    const msg = document.getElementById('feedback-message');
+    if (msg) msg.focus({ preventScroll: true });
+  }, 420);
+}
+
+function renderFeedbackWall(data) {
+  const wall = document.getElementById('feedback-wall');
+  const avgEl = document.getElementById('feedback-avg');
+  const countEl = document.getElementById('feedback-count');
+  if (!wall) return;
+
+  const reviews = Array.isArray(data?.reviews) ? data.reviews : [];
+  const count = Number(data?.count) || 0;
+  const average = Number(data?.average) || 0;
+  if (avgEl) avgEl.textContent = count ? average.toFixed(1) : '—';
+  if (countEl) countEl.textContent = String(count);
+
+  if (!reviews.length) {
+    wall.innerHTML = '<div class="empty-box text-xs">No reviews yet. Yours would be the first — tell us what to fix or build next.</div>';
+    return;
+  }
+
+  wall.innerHTML = reviews
+    .map((r) => {
+      const rating = Math.min(5, Math.max(0, Number(r.rating) || 0));
+      const stars = '★'.repeat(rating) + '☆'.repeat(5 - rating);
+      const when = r.createdAt ? new Date(Number(r.createdAt)).toISOString().slice(0, 10) : '';
+      const name = String(r.name || '').trim() || 'Anonymous builder';
+      return `<article class="feedback-card">
+        <div class="feedback-card__top">
+          <span class="feedback-card__stars" aria-label="${rating} out of 5">${stars}</span>
+          <span>${escapeHtml(when)}</span>
+        </div>
+        <p class="feedback-card__body">${escapeHtml(r.message || '')}</p>
+        <span class="feedback-card__name">${escapeHtml(name)}</span>
+      </article>`;
+    })
+    .join('');
+}
+
+async function loadFeedback() {
+  const wall = document.getElementById('feedback-wall');
+  if (!wall) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/feedback`, { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || 'Feedback unavailable');
+    renderFeedbackWall(data);
+  } catch (_) {
+    wall.innerHTML = '<div class="empty-box text-xs">Could not load community feedback right now.</div>';
+  }
+}
+
+async function submitFeedback(event) {
+  event.preventDefault();
+  const messageEl = document.getElementById('feedback-message');
+  const nameEl = document.getElementById('feedback-name');
+  const emailEl = document.getElementById('feedback-email');
+  const btn = document.getElementById('feedback-submit');
+  if (!messageEl) return;
+
+  const message = messageEl.value.trim();
+  if (feedbackRating < 1) {
+    setFeedbackStatus('Pick a star rating first (1-5).', 'error');
+    return;
+  }
+  if (message.length < 4) {
+    setFeedbackStatus('Add a few more words so we know what to fix.', 'error');
+    return;
+  }
+  if (turnstileSiteKey && !getTurnstileToken('feedback')) {
+    ensureFeedbackTurnstile();
+    setFeedbackStatus('Complete the quick human check, then send again.', 'error');
+    return;
+  }
+
+  if (btn) btn.disabled = true;
+  setFeedbackStatus('Sending...');
+
+  try {
+    const res = await fetch(`${API_BASE}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        rating: feedbackRating,
+        message,
+        name: nameEl?.value || '',
+        email: emailEl?.value || '',
+        page: currentView,
+        turnstileToken: turnstileSiteKey ? getTurnstileToken('feedback') : '',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error || 'Could not send feedback.');
+
+    renderFeedbackWall(data);
+    messageEl.value = '';
+    if (emailEl) emailEl.value = '';
+    if (nameEl) nameEl.value = '';
+    setFeedbackRating(0);
+    if (turnstileSiteKey) resetTurnstile('feedback');
+    setFeedbackStatus('Thanks - your feedback is live on the wall.', 'ok');
+    showToast('Feedback received - thank you!');
+  } catch (err) {
+    setFeedbackStatus(err?.message || 'Could not send feedback. Please retry.', 'error');
+    if (/human verification/i.test(String(err?.message || ''))) resetTurnstile('feedback');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function loadShowcaseApps(toastOnDone = false) {
   const grid = document.getElementById('home-showcase-grid');
   if (!grid) return;
@@ -5172,7 +5319,7 @@ async function loadAdminTelemetry(e) {
     body.innerHTML = `
       <div class="bp-card"><strong>AUTH PROVIDER:</strong> ${escapeHtml(data.auth?.activeProvider)} · GOOGLE: ${data.auth?.googleAuthReady ? 'ON' : 'OFF'} · TURNSTILE: ${data.auth?.turnstileActive ? 'ON' : 'OFF'} · SUPABASE: ${data.auth?.supabaseReady ? 'READY' : 'OFF'}</div>
       <div class="bp-card"><strong>POOL KEYS:</strong> Groq (${data.pools?.groqKeyCount}) · Gemini (${data.pools?.geminiKeyCount}) · Kilo (${data.pools?.kiloKeyCount}) · OpenRouter (${data.pools?.openRouterKeyCount}) · Tavily (${data.pools?.tavilyKeyCount}) · CF AI (${data.pools?.cloudflareAiReady ? 'ON' : 'OFF'}) · 3h Drop [${escapeHtml(data.pools?.dropEngine || 'cloudflare')}] (${data.dropSummary?.free}/${data.dropSummary?.total} free)</div>
-      <div class="bp-card"><strong>D1 TABLES:</strong> Users=${data.tables?.users} · SyncedThreads=${data.tables?.userThreads} · WorkStates=${data.tables?.userWorkState} · SharedChats=${data.tables?.chatShares} · PublishedApps=${data.tables?.publishedApps} · AppRecords=${data.tables?.appRecords}</div>
+      <div class="bp-card"><strong>D1 TABLES:</strong> Users=${data.tables?.users} · SyncedThreads=${data.tables?.userThreads} · WorkStates=${data.tables?.userWorkState} · SharedChats=${data.tables?.chatShares} · PublishedApps=${data.tables?.publishedApps} · AppRecords=${data.tables?.appRecords} · Feedback=${data.tables?.siteFeedback}</div>
     `;
   } catch (err) {
     body.className = 'form-error text-xs';
@@ -5180,8 +5327,8 @@ async function loadAdminTelemetry(e) {
   }
 }
 
-const turnstileWidgets = { auth: null, drop: null };
-const turnstileTokens = { auth: '', drop: '' };
+const turnstileWidgets = { auth: null, drop: null, feedback: null };
+const turnstileTokens = { auth: '', drop: '', feedback: '' };
 
 function mountTurnstile(containerId, slotName, retries = 0) {
   if (!turnstileSiteKey) return;

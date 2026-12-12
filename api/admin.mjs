@@ -62,6 +62,7 @@ export default async function handler(req) {
         appRecords: await safeCount(db, 'app_records'),
         revokedTokens: await safeCount(db, 'revoked_tokens'),
         authLockouts: await safeCount(db, 'auth_lockouts'),
+        siteFeedback: await safeCount(db, 'site_feedback'),
       }
     : null;
 

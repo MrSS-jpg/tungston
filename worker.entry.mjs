@@ -15,6 +15,7 @@ import syncHandler from './api/sync.mjs';
 import shareHandler from './api/share.mjs';
 import extractHandler from './api/extract.mjs';
 import adminHandler from './api/admin.mjs';
+import feedbackHandler from './api/feedback.mjs';
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -66,6 +67,7 @@ export default {
     if (path === '/api/sync') return withSecurityHeaders(await syncHandler(request), true);
     if (path === '/api/extract') return withSecurityHeaders(await extractHandler(request), true);
     if (path === '/api/admin') return withSecurityHeaders(await adminHandler(request), true);
+    if (path === '/api/feedback') return withSecurityHeaders(await feedbackHandler(request), true);
     if (path === '/api/share' || /^\/share\/[^/]+$/i.test(path)) {
       const sRes = await shareHandler(request);
       if (sRes) return withSecurityHeaders(sRes, path === '/api/share');

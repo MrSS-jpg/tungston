@@ -56,6 +56,7 @@ Plus persistent **Mality** (`#mality-root`), a floating GPT-OSS 120B navigation 
 | [api/publish.mjs](api/publish.mjs) | `POST /api/publish`, `POST /api/showcase`, `GET /app/:id`, `/app/:id/admin`, `/api/app/:id/*` | Permanent app publishing (512 KB cap), Home showcase gallery toggle, per-app D1 `Tungston.save/load` DB API |
 | [api/drop.mjs](api/drop.mjs) | `/api/drop/*`, `GET /live/:slot` | 20 ephemeral 3-hour live websites (`slot-01`..`slot-20`) served on Cloudflare Edge (`/live/slot-XX`) with auto-expiry cleanup |
 | [api/admin.mjs](api/admin.mjs) | `GET /api/admin` | Owner telemetry (`x-admin-key` verified timing-safely against `ADMIN_DASHBOARD_KEY`) |
+| [api/feedback.mjs](api/feedback.mjs) | `GET/POST /api/feedback` | Public 1–5 star feedback + review wall: D1 `site_feedback`, per-IP rate limits (5/day), optional Turnstile, 1200-char cap, emails stored privately and never returned |
 
 ---
 
@@ -93,6 +94,7 @@ Tables are lazily created via `CREATE TABLE IF NOT EXISTS` in their respective h
 - `published_app_meta`: `app_id` PK, `admin_key`, `creator_id`
 - `app_records`: `id` PK, `app_id`, `collection`, `data_json`, `created_at`
 - `drop_slots`: `slot_id` PK (`slot-01`..`slot-20`), live ephemeral HTML + expiry metadata
+- `site_feedback`: `id` PK, `rating` (1–5), `message`, `name`, `email` (private, never returned by GET), `page`, `user_id`, `ip_hash`, `status` (`published`/`hidden`), `created_at` — powers the Home “RATE TUNGSTON” form + public review wall
 - `service_oauth`: drop helper storage
 
 ---

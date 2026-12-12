@@ -235,11 +235,51 @@
           <div class="empty-box text-xs">Loading showcase apps...</div>
         </div>
       </section>
+
+      <!-- Community Feedback & Review Wall -->
+      <section id="home-feedback-section" class="feedback-section" aria-label="Tungston feedback and reviews">
+        <div class="feedback-head">
+          <div>
+            <div class="station__code">COMMUNITY SIGNAL // FEEDBACK &amp; REVIEWS</div>
+            <h2 class="showcase-title">RATE TUNGSTON</h2>
+            <p class="feedback-sub">Found a bug, hit a limit, or want a feature? Tell us below — every note lands in our own database, and your review shows up on this public wall.</p>
+          </div>
+          <div class="feedback-score">
+            <span id="feedback-avg" class="feedback-score__avg">—</span>
+            <span class="feedback-score__sub"><span id="feedback-count">0</span> REVIEWS</span>
+          </div>
+        </div>
+
+        <form id="feedback-form" class="feedback-form" onsubmit="submitFeedback(event)">
+          <div class="feedback-stars" id="feedback-stars" role="radiogroup" aria-label="Rating out of 5 stars">
+            <button type="button" class="feedback-star" data-rating="1" role="radio" aria-checked="false" aria-label="1 star" onclick="setFeedbackRating(1)">★</button>
+            <button type="button" class="feedback-star" data-rating="2" role="radio" aria-checked="false" aria-label="2 stars" onclick="setFeedbackRating(2)">★</button>
+            <button type="button" class="feedback-star" data-rating="3" role="radio" aria-checked="false" aria-label="3 stars" onclick="setFeedbackRating(3)">★</button>
+            <button type="button" class="feedback-star" data-rating="4" role="radio" aria-checked="false" aria-label="4 stars" onclick="setFeedbackRating(4)">★</button>
+            <button type="button" class="feedback-star" data-rating="5" role="radio" aria-checked="false" aria-label="5 stars" onclick="setFeedbackRating(5)">★</button>
+          </div>
+          <textarea id="feedback-message" class="feedback-textarea" rows="4" maxlength="1200" required placeholder="What should we fix, add, or keep?"></textarea>
+          <div class="feedback-row">
+            <input id="feedback-name" class="field-input feedback-input" type="text" maxlength="48" placeholder="NAME (OPTIONAL)" autocomplete="nickname" />
+            <input id="feedback-email" class="field-input feedback-input" type="email" maxlength="160" placeholder="EMAIL (OPTIONAL · NEVER SHOWN)" autocomplete="email" />
+            <div id="feedback-turnstile-wrap" class="feedback-turnstile hidden"></div>
+            <button type="submit" id="feedback-submit" class="btn-primary-inline feedback-submit">SEND FEEDBACK</button>
+          </div>
+          <div id="feedback-status" class="feedback-status" role="status" aria-live="polite"></div>
+        </form>
+
+        <div id="feedback-wall" class="feedback-wall">
+          <div class="empty-box text-xs">Loading community feedback...</div>
+        </div>
+      </section>
     </main>
 
     <footer class="footer">
       <span>W-74 // TUNGSTON — built raw, shipped straight.</span>
-      <span class="footer__year" id="year">2026</span>
+      <span class="footer__actions">
+        <button type="button" class="footer-feedback-btn" onclick="scrollToFeedback()">★ RATE TUNGSTON</button>
+        <span class="footer__year" id="year">2026</span>
+      </span>
     </footer>
   </section>
 

@@ -38,6 +38,7 @@ const modules = [
   ['shareHandler', 'api/share.mjs'],
   ['extractHandler', 'api/extract.mjs'],
   ['adminHandler', 'api/admin.mjs'],
+  ['feedbackHandler', 'api/feedback.mjs'],
 ];
 
 const bundledHandlers = modules
