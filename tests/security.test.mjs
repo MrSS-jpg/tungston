@@ -191,3 +191,30 @@ test('connectors handler: requires auth and valid origin on mutations', async ()
     setRuntimeEnv({ DB: null }, null);
   }
 });
+
+test('auth handler: password reset returns 503 when RESEND_API_KEY unset and validates token on update-password', async () => {
+  const { default: authHandler } = await import('../api/auth.mjs');
+  const mockDb = createMockD1();
+  setRuntimeEnv({ DB: mockDb, RESEND_API_KEY: '' });
+  try {
+    const resetRes = await authHandler(
+      new Request('https://tungston.pages.dev/api/auth/reset', {
+        method: 'POST',
+        headers: { origin: 'https://tungston.pages.dev', 'cf-connecting-ip': '10.9.0.1', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'user@example.com' }),
+      })
+    );
+    assert.equal(resetRes.status, 503);
+
+    const badUpd = await authHandler(
+      new Request('https://tungston.pages.dev/api/auth/update-password', {
+        method: 'POST',
+        headers: { origin: 'https://tungston.pages.dev', 'cf-connecting-ip': '10.9.0.2', 'content-type': 'application/json' },
+        body: JSON.stringify({ token: 'invalid-tok', password: 'newpassword123' }),
+      })
+    );
+    assert.equal(badUpd.status, 400);
+  } finally {
+    setRuntimeEnv({ DB: null, RESEND_API_KEY: '' }, null);
+  }
+});

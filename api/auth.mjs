@@ -133,6 +133,7 @@ async function ensureAuthTables(db) {
     "ALTER TABLE users ADD COLUMN auth_provider TEXT DEFAULT 'password'",
     'ALTER TABLE users ADD COLUMN google_sub TEXT',
     'ALTER TABLE users ADD COLUMN display_name TEXT',
+    'ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0',
   ]) {
     try { await db.prepare(alterSql).run(); } catch {}
   }
@@ -142,6 +143,46 @@ async function ensureAuthTables(db) {
       'CREATE TABLE IF NOT EXISTS auth_lockouts (key TEXT PRIMARY KEY, fails INTEGER NOT NULL, window_start INTEGER NOT NULL, locked_until INTEGER NOT NULL);'
     )
     .run();
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS auth_tokens (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, email TEXT NOT NULL, kind TEXT NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER);'
+    )
+    .run();
+}
+
+async function sha256Hex(raw) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(raw || '')));
+  return toHex(new Uint8Array(digest));
+}
+
+async function issueAuthToken(db, { userId, email, kind, ttlMs }) {
+  const rawToken = toB64Url(crypto.getRandomValues(new Uint8Array(24)));
+  const tokenHash = await sha256Hex(rawToken);
+  await db
+    .prepare('INSERT INTO auth_tokens (token_hash, user_id, email, kind, expires_at, used_at) VALUES (?, ?, ?, ?, ?, NULL)')
+    .bind(tokenHash, userId, email, kind, Date.now() + ttlMs)
+    .run();
+  return rawToken;
+}
+
+async function sendAuthEmail(to, subject, html) {
+  const apiKey = readEnv('RESEND_API_KEY').trim();
+  if (!apiKey) return { sent: false, reason: 'missing_key' };
+  const from = readEnv('RESEND_FROM_EMAIL').trim() || 'Tungston <noreply@tungston.pages.dev>';
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from, to: [to], subject, html }),
+      signal: AbortSignal.timeout(6000),
+    });
+    return { sent: res.ok };
+  } catch {
+    return { sent: false, reason: 'network' };
+  }
 }
 
 async function checkD1Lockout(db, key) {
@@ -437,6 +478,29 @@ export default async function handler(req) {
     return jsonWithCookies({ ok: true, revokedCurrent: targetSid === user.sid }, 200, cors, clearCookies);
   }
 
+  if (action === 'resend-verification') {
+    const ip = getClientIp(req);
+    const limit = await checkDurableRateLimit(`resend:${ip}`, 'guest');
+    if (!limit.allowed) return Response.json({ error: `Rate limit active (${limit.reset}s).` }, { status: 429, headers: cors });
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
+    if (!user?.id || user.provider !== 'd1') return Response.json({ error: 'Sign in required.' }, { status: 401, headers: cors });
+    if (!readEnv('RESEND_API_KEY').trim()) {
+      return Response.json({ error: 'Email verification is not configured on this server (RESEND_API_KEY).' }, { status: 503, headers: cors });
+    }
+    const db = getD1();
+    if (!db) return Response.json({ error: 'Auth database unavailable.' }, { status: 503, headers: cors });
+    await ensureAuthTables(db);
+    const rawToken = await issueAuthToken(db, { userId: user.id, email: user.email, kind: 'verify', ttlMs: 86_400_000 });
+    const link = `${origin}/#verify-email=${encodeURIComponent(rawToken)}`;
+    const sent = await sendAuthEmail(
+      user.email,
+      'Verify your Tungston Member email',
+      `<p>Click below to verify your Tungston email address:</p><p><a href="${link}">${link}</a></p><p>Expires in 24 hours.</p>`
+    );
+    if (!sent.sent) return Response.json({ error: 'Could not send verification email right now.' }, { status: 502, headers: cors });
+    return Response.json({ ok: true }, { headers: cors });
+  }
+
   const db = getD1();
   if (!db) {
     return Response.json({ error: 'Auth database not configured.' }, { status: 503, headers: cors });
@@ -455,17 +519,87 @@ export default async function handler(req) {
     }
     let body = null;
     try { body = JSON.parse(rawBody); } catch {}
+
+    await ensureAuthTables(db);
+
+    if (action === 'verify-email') {
+      const token = typeof body?.token === 'string' ? body.token.trim() : '';
+      if (!token || token.length > 256) return Response.json({ error: 'Invalid verification token.' }, { status: 400, headers: cors });
+      const tokenHash = await sha256Hex(token);
+      const row = await db
+        .prepare("SELECT token_hash, user_id, expires_at, used_at FROM auth_tokens WHERE token_hash = ? AND kind = 'verify'")
+        .bind(tokenHash)
+        .first();
+      if (!row || row.used_at || Date.now() > Number(row.expires_at)) {
+        return Response.json({ error: 'Verification link expired or already used.' }, { status: 400, headers: cors });
+      }
+      await db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').bind(row.user_id).run();
+      await db.prepare('UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?').bind(Date.now(), tokenHash).run();
+      return Response.json({ ok: true }, { headers: cors });
+    }
+
+    if (action === 'update-password') {
+      const token = typeof body?.token === 'string' ? body.token.trim() : '';
+      const newPassword = String(body?.password || '');
+      if (!token || token.length > 256) return Response.json({ error: 'Missing or invalid reset token.' }, { status: 400, headers: cors });
+      if (newPassword.includes('\0') || newPassword.length < 8 || newPassword.length > 128) {
+        return Response.json({ error: 'Password must be 8–128 characters.' }, { status: 400, headers: cors });
+      }
+      const tokenHash = await sha256Hex(token);
+      const row = await db
+        .prepare("SELECT token_hash, user_id, expires_at, used_at FROM auth_tokens WHERE token_hash = ? AND kind = 'reset'")
+        .bind(tokenHash)
+        .first();
+      if (!row || row.used_at || Date.now() > Number(row.expires_at)) {
+        return Response.json({ error: 'Password reset link expired or already used.' }, { status: 400, headers: cors });
+      }
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const hash = await hashPassword(newPassword, salt);
+      await db
+        .prepare("UPDATE users SET password_hash = ?, salt = ?, auth_provider = 'password', email_verified = 1 WHERE id = ?")
+        .bind(toHex(hash), toHex(salt), row.user_id)
+        .run();
+      await db.prepare('UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?').bind(Date.now(), tokenHash).run();
+      await revokeAllCloudSessions(db, row.user_id);
+      return jsonWithCookies({ ok: true }, 200, cors, [buildSessionCookie('', origin, 0)]);
+    }
+
     const email = String(body?.email || '').trim().toLowerCase();
     const password = String(body?.password || '');
 
     if (!EMAIL_RE.test(email) || email.length > 160 || /[\x00-\x1f\x7f]/.test(email)) {
       return Response.json({ error: 'Enter a valid email address.' }, { status: 400, headers: cors });
     }
+
+    if (action === 'reset') {
+      if (!readEnv('RESEND_API_KEY').trim()) {
+        return Response.json(
+          { error: 'Password reset emails require RESEND_API_KEY in Cloudflare Pages secrets.' },
+          { status: 503, headers: cors }
+        );
+      }
+      const row = await db
+        .prepare('SELECT id, email, password_hash FROM users WHERE email = ?')
+        .bind(email)
+        .first();
+      if (row?.id && row.password_hash !== '!GOOGLE_OAUTH!') {
+        const rawToken = await issueAuthToken(db, { userId: row.id, email: row.email, kind: 'reset', ttlMs: 1_800_000 });
+        const link = `${origin}/#reset-token=${encodeURIComponent(rawToken)}`;
+        await sendAuthEmail(
+          row.email,
+          'Reset your Tungston password',
+          `<p>Click below to set a new password for your Tungston account:</p><p><a href="${link}">${link}</a></p><p>Expires in 30 minutes.</p>`
+        );
+      }
+      return Response.json(
+        { ok: true, message: 'If an account matches that email, a password reset link has been sent.' },
+        { headers: cors }
+      );
+    }
+
     if (password.includes('\0') || password.length > 128) {
       return Response.json({ error: 'Invalid credential format.' }, { status: 400, headers: cors });
     }
-
-    await ensureAuthTables(db);
 
     if (action === 'signup') {
       const ipLock = await checkD1Lockout(db, `signup:${ip}`);
@@ -493,15 +627,28 @@ export default async function handler(req) {
       const id = 'usr_' + crypto.randomUUID();
       const salt = crypto.getRandomValues(new Uint8Array(16));
       const hash = await hashPassword(password, salt);
+      const emailVerifyEnabled = Boolean(readEnv('RESEND_API_KEY').trim());
       await db
-        .prepare('INSERT INTO users (id, email, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?)')
-        .bind(id, email, toHex(hash), toHex(salt), Date.now())
+        .prepare('INSERT INTO users (id, email, password_hash, salt, created_at, email_verified) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(id, email, toHex(hash), toHex(salt), Date.now(), emailVerifyEnabled ? 0 : 1)
         .run();
 
-      const userObj = { id, email, auth_provider: 'password', email_confirmed_at: 'verified' };
+      let verificationSent = false;
+      if (emailVerifyEnabled) {
+        const rawToken = await issueAuthToken(db, { userId: id, email, kind: 'verify', ttlMs: 86_400_000 });
+        const link = `${origin}/#verify-email=${encodeURIComponent(rawToken)}`;
+        const mailRes = await sendAuthEmail(
+          email,
+          'Verify your Tungston Member email',
+          `<p>Welcome to Tungston! Click below to verify your email address:</p><p><a href="${link}">${link}</a></p><p>Expires in 24 hours.</p>`
+        );
+        verificationSent = mailRes.sent;
+      }
+
+      const userObj = { id, email, auth_provider: 'password', email_confirmed_at: emailVerifyEnabled ? null : 'verified' };
       const cloudSes = await createCloudSession(db, req, userObj, origin);
       return jsonWithCookies(
-        { ok: true, sessionId: cloudSes.sessionId, user: userObj },
+        { ok: true, verificationSent, sessionId: cloudSes.sessionId, user: userObj },
         200,
         cors,
         [cloudSes.cookie]
@@ -527,7 +674,7 @@ export default async function handler(req) {
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
       const row = await db
-        .prepare('SELECT id, email, password_hash, salt, display_name, auth_provider FROM users WHERE email = ?')
+        .prepare('SELECT id, email, password_hash, salt, display_name, auth_provider, email_verified FROM users WHERE email = ?')
         .bind(email)
         .first();
       if (!row) {
@@ -556,12 +703,13 @@ export default async function handler(req) {
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
       await Promise.all([clearD1Lockout(db, lockKey), clearD1Lockout(db, acctLockKey)]);
+      const emailVerifyEnabled = Boolean(readEnv('RESEND_API_KEY').trim());
       const userObj = {
         id: row.id,
         email: row.email,
         name: row.display_name || null,
         auth_provider: row.auth_provider || 'password',
-        email_confirmed_at: 'verified',
+        email_confirmed_at: !emailVerifyEnabled || Number(row.email_verified) === 1 ? 'verified' : null,
       };
       const cloudSes = await createCloudSession(db, req, userObj, origin);
       return jsonWithCookies(

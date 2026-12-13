@@ -654,7 +654,7 @@ export async function verifySupabaseUser(authHeader, req = null) {
       let row = null;
       try {
         row = await db
-          .prepare('SELECT id, email, auth_provider, display_name FROM users WHERE id = ?')
+          .prepare('SELECT id, email, auth_provider, display_name, email_verified FROM users WHERE id = ?')
           .bind(claims.sub)
           .first();
       } catch (colErr) {
@@ -664,13 +664,14 @@ export async function verifySupabaseUser(authHeader, req = null) {
           throw colErr;
         }
       }
+      const verifyRequired = Boolean(readEnv('RESEND_API_KEY').trim());
       return row?.id
         ? {
             id: row.id,
             email: row.email,
             name: row.display_name || claims.name || null,
             auth_provider: row.auth_provider || claims.auth_provider || 'password',
-            email_confirmed_at: 'verified',
+            email_confirmed_at: !verifyRequired || row.email_verified === undefined || Number(row.email_verified) === 1 ? 'verified' : null,
             provider: 'd1',
             sid: claims.sid || null,
             jti: claims.jti || null,

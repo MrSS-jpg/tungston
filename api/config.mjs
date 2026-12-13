@@ -50,6 +50,7 @@ export default async function handler(req) {
       supabaseReady: supa.ready,
       d1AuthReady: d1Ready,
       googleAuthReady,
+      emailVerificationReady: Boolean(readEnv('RESEND_API_KEY').trim()),
       syncReady: d1Ready,
       shareReady: d1Ready,
       turnstileSiteKey: getTurnstileSiteKey(),

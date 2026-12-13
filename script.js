@@ -434,8 +434,9 @@ async function initSupabaseAuth() {
     if (d1AuthConfigured) {
       authMode = 'd1';
       if (titleSpan) titleSpan.textContent = 'IDENTITY // CLOUDFLARE D1';
-      if (resetTabBtn) resetTabBtn.style.display = 'none';
+      if (resetTabBtn) resetTabBtn.style.display = '';
       if (noticeEl) { noticeEl.textContent = ''; noticeEl.style.display = 'none'; }
+      handleD1AuthTokenHashes();
       const gState = handleGoogleCallbackHashes();
       if (gState === 'exchange') {
         try {
@@ -783,10 +784,35 @@ async function handleAuthSubmit(e) {
         try { localStorage.removeItem(D1_SESSION_KEY); } catch (_) {}
         updateAuthUI();
         closeAuthModal();
-        showToast(authModalTab === 'signup' ? 'Member account & cloud session active!' : `Signed in: ${email}`);
+        showToast(
+          authModalTab === 'signup'
+            ? (json.verificationSent ? 'Account created! Check your email to verify.' : 'Member account & cloud session active!')
+            : `Signed in: ${email}`
+        );
         syncFromCloud();
-      } else {
-        setAuthError('Password recovery requires Supabase SMTP. Use Sign In or Purge Account.');
+      } else if (authModalTab === 'reset') {
+        const res = await fetch(`${API_BASE}/api/auth/reset`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ email }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Could not send reset email.');
+        setAuthInfo(json.message || `If an account exists for ${email}, a reset link has been sent.`);
+      } else if (authModalTab === 'update-password') {
+        if (!pendingResetToken) throw new Error('Reset token missing or expired. Request a new reset link.');
+        const res = await fetch(`${API_BASE}/api/auth/update-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ token: pendingResetToken, password }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Could not update password.');
+        pendingResetToken = '';
+        setAuthInfo('Password updated! You can now sign in with your new password.');
+        setAuthModalTab('signin');
       }
     } else if (authModalTab === 'signin') {
       const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
@@ -836,7 +862,60 @@ async function handleAuthSubmit(e) {
   }
 }
 
+let pendingResetToken = '';
+
+async function handleD1AuthTokenHashes() {
+  const hash = window.location.hash || '';
+  if (hash.startsWith('#verify-email=')) {
+    const token = decodeURIComponent(hash.slice('#verify-email='.length)).trim();
+    try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/verify-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ token }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (currentAuthUser) {
+          currentAuthUser.email_confirmed_at = 'verified';
+          updateAuthUI();
+        }
+        showToast('Email verified!');
+      } else {
+        showToast(json.error || 'Verification link invalid or expired.');
+      }
+    } catch (_) {
+      showToast('Could not verify email right now.');
+    }
+  } else if (hash.startsWith('#reset-token=')) {
+    pendingResetToken = decodeURIComponent(hash.slice('#reset-token='.length)).trim();
+    try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+    if (!pendingResetToken) return;
+    setAuthModalTab('update-password');
+    openAuthModal();
+    setAuthInfo('Enter your new password below.');
+  }
+}
+
 async function handleResendVerification() {
+  if (authMode === 'd1') {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/resend-verification`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        credentials: 'same-origin',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not send verification email.');
+      showToast('Verification email sent!');
+    } catch (err) {
+      showToast(err?.message || 'Failed to resend verification email');
+    }
+    return;
+  }
   if (!supabaseClient || !currentAuthUser?.email) return;
   try {
     const { error } = await supabaseClient.auth.resend({ type: 'signup', email: currentAuthUser.email });
@@ -1790,6 +1869,7 @@ function renderChatUI() {
           ? `<div class="msg-actions">
               <button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="copyAssistantMessage(${idx})">${UI_SVG.copy}<span>COPY</span></button>
               <button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="speakAssistantMessage(${idx})">${UI_SVG.speaker}<span>LISTEN</span></button>
+              <button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="buildAppFromMessage(${idx})" title="Turn this reply into an interactive HTML app in Playground"><span>BUILD APP ↗</span></button>
               ${isLatest ? `<button type="button" class="msg-action-btn inline-flex items-center gap-1" onclick="regenerateLastMessage()">${UI_SVG.refresh}<span>REGENERATE</span></button>` : ''}
             </div>`
           : '';
@@ -1821,6 +1901,21 @@ function copyAssistantMessage(idx) {
   const msg = getActiveConversation().messages[idx];
   if (!msg?.content) return;
   navigator.clipboard.writeText(msg.content).then(() => showToast('Response copied to clipboard'));
+}
+
+function buildAppFromMessage(idx) {
+  const msg = getActiveConversation().messages[idx];
+  if (!msg?.content) return;
+  const spec = msg.content.replace(/```[\s\S]*?```/g, (m) => m.slice(0, 600)).trim().slice(0, 3200);
+  switchView('playground', true);
+  const inp = document.getElementById('prompt-input');
+  if (inp) {
+    inp.value = `Build an interactive web app based on this specification:\n\n${spec}`;
+    if (typeof updatePromptUIState === 'function') updatePromptUIState();
+  }
+  if (typeof handlePlaygroundGenerate === 'function') {
+    handlePlaygroundGenerate();
+  }
 }
 
 function regenerateLastMessage() {
@@ -4789,6 +4884,34 @@ async function submitConnectorPull(e) {
 async function extractPdfText(file) {
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
+
+  // Primary: lazy-load pdf.js from jsDelivr (allowed by CSP) for real compressed/font-encoded PDFs
+  try {
+    if (!window.__tungstonPdfJs) {
+      const pdfjs = await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs');
+      if (pdfjs?.GlobalWorkerOptions) {
+        pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
+      }
+      window.__tungstonPdfJs = pdfjs;
+    }
+    const doc = await window.__tungstonPdfJs.getDocument({ data: bytes.slice() }).promise;
+    const maxPages = Math.min(doc.numPages || 0, 40);
+    const pages = [];
+    let totalChars = 0;
+    for (let p = 1; p <= maxPages && totalChars < 40000; p++) {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      const line = (tc?.items || []).map((it) => it?.str || '').join(' ').replace(/\s+/g, ' ').trim();
+      if (line) {
+        pages.push(`[Page ${p}]\n${line}`);
+        totalChars += line.length;
+      }
+    }
+    if (pages.length) return pages.join('\n\n').slice(0, 40000);
+  } catch (_) {
+    // Offline or CDN unavailable: fall through to built-in raw PDF stream extractor
+  }
+
   const latin = new TextDecoder('latin1').decode(bytes);
   const chunks = [];
 
