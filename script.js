@@ -2477,6 +2477,7 @@ function openSettingsModal(tab = 'keys') {
   setSettingsTab(tab);
   updateContextGauge();
   modal?.classList.add('open');
+  if (tab === 'connectors') loadConnectors();
 }
 
 function closeSettingsModal() {
@@ -2484,10 +2485,11 @@ function closeSettingsModal() {
 }
 
 function setSettingsTab(tab) {
-  ['keys', 'session', 'guide'].forEach((t) => {
+  ['keys', 'connectors', 'session', 'guide'].forEach((t) => {
     document.getElementById(`set-tab-${t}`)?.classList.toggle('active', t === tab);
     document.getElementById(`settings-pane-${t}`)?.classList.toggle('hidden', t !== tab);
   });
+  if (tab === 'connectors') loadConnectors();
 }
 
 function saveByokKeys() {
@@ -3332,7 +3334,7 @@ function exportPlaygroundHtml() {
 // 11. EVENT LISTENERS & BOOTSTRAP
 // ============================================================
 window.addEventListener('click', (e) => {
-  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal', 'url-extract-modal', 'arena-modal', 'cmd-palette-modal', 'admin-modal'].forEach((id) => {
+  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal', 'url-extract-modal', 'connector-pull-modal', 'arena-modal', 'cmd-palette-modal', 'admin-modal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el && e.target === el) el.classList.remove('open');
   });
@@ -3342,7 +3344,7 @@ window.addEventListener('click', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (document.body.classList.contains('canvas-focus-mode')) toggleFocusMode();
-    ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal'].forEach((id) => {
+    ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal', 'url-extract-modal', 'connector-pull-modal'].forEach((id) => {
       document.getElementById(id)?.classList.remove('open');
     });
     stopDropCountdown();
@@ -3388,6 +3390,7 @@ window.addEventListener('DOMContentLoaded', () => {
   renderChatUI();
   renderIframe(currentHtml);
   initInitialRoute();
+  handleConnectorCallbackHash();
   refreshHomeDropPill();
   loadShowcaseApps(false);
   loadFeedback();
@@ -4549,6 +4552,240 @@ async function submitUrlExtract(e) {
   }
 }
 
+let cachedConnectors = [];
+
+function getConnectorAuthHeaders() {
+  const h = { 'Content-Type': 'application/json' };
+  if (currentAuthSession?.access_token) h.Authorization = `Bearer ${currentAuthSession.access_token}`;
+  return h;
+}
+
+function handleConnectorCallbackHash() {
+  const h = window.location.hash || '';
+  if (!h.startsWith('#connector')) return;
+  try { history.replaceState({ view: 'ai' }, '', '#ai'); } catch (_) {}
+  if (h.startsWith('#connector-ok=')) {
+    const prov = h.split('=')[1] || 'app';
+    showToast(`Connected ${prov.toUpperCase()} (read-only)!`);
+    openSettingsModal('connectors');
+  } else if (h === '#connector-cancelled') {
+    showToast('App connection cancelled.');
+  } else if (h === '#connector-auth-required') {
+    showToast('Please sign in first to connect apps.');
+    openAuthModal();
+  } else if (h === '#connector-setup-needed') {
+    showToast('Google OAuth keys not configured on Cloudflare yet.');
+  } else {
+    showToast('Could not finish connecting app. Please retry.');
+  }
+}
+
+async function loadConnectors() {
+  const box = document.getElementById('connectors-list');
+  const cbEl = document.getElementById('connector-google-cb');
+  if (cbEl) cbEl.textContent = `${window.location.origin}/api/connectors/oauth/google/callback`;
+  if (!box) return;
+
+  if (!currentAuthUser) {
+    box.innerHTML = `<div class="member-card text-xs space-y-2">
+      <p>Sign in with a free Member account so Tungston can store encrypted app tokens securely in Cloudflare D1.</p>
+      <button type="button" onclick="closeSettingsModal(); openAuthModal()" class="subbar-btn subbar-btn--accent">SIGN IN / GOOGLE LOGIN</button>
+    </div>`;
+    return;
+  }
+
+  box.innerHTML = '<div class="empty-box text-xs">Loading connected apps...</div>';
+  try {
+    const res = await fetch(`${API_BASE}/api/connectors`, {
+      headers: getConnectorAuthHeaders(),
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not load connectors');
+    cachedConnectors = Array.isArray(data.connectors) ? data.connectors : [];
+    renderConnectorsList();
+  } catch (err) {
+    box.innerHTML = `<div class="form-error text-xs">${escapeHtml(err?.message || 'Connectors unavailable')}</div>`;
+  }
+}
+
+function renderConnectorsList() {
+  const box = document.getElementById('connectors-list');
+  if (!box) return;
+  if (!cachedConnectors.length) {
+    box.innerHTML = '<div class="empty-box text-xs">No connectors available.</div>';
+    return;
+  }
+
+  box.innerHTML = cachedConnectors.map((c) => {
+    const status = c.connected
+      ? `<span class="sync-pill" style="background:var(--filament);color:var(--filament-ink)">CONNECTED${c.accountLabel ? ` · ${escapeHtml(c.accountLabel)}` : ''}</span>`
+      : '<span class="sync-pill">NOT CONNECTED</span>';
+    let controls = '';
+    if (c.connected) {
+      controls = `<div class="flex gap-2 mt-2">
+        <button type="button" onclick="closeSettingsModal(); switchView('ai', true); openConnectorPullModal('${escapeHtml(c.id)}')" class="subbar-btn subbar-btn--accent">PULL TO CHAT</button>
+        <button type="button" onclick="disconnectApp('${escapeHtml(c.id)}')" class="subbar-btn">DISCONNECT</button>
+      </div>`;
+    } else if (c.authType === 'google_oauth') {
+      controls = c.ready
+        ? `<div class="mt-2"><button type="button" onclick="connectGoogleApp('${escapeHtml(c.id)}')" class="subbar-btn subbar-btn--accent">CONNECT WITH GOOGLE</button></div>`
+        : `<div class="text-[11px] opacity-70 mt-1">Needs GOOGLE_CLIENT_ID &amp; SECRET in Cloudflare.</div>`;
+    } else {
+      const placeholder = c.id === 'github' ? 'ghp_... or github_pat_...' : 'secret_... (Notion integration token)';
+      controls = `<div class="flex gap-2 mt-2">
+        <input id="conn-tok-${escapeHtml(c.id)}" type="password" placeholder="${placeholder}" class="field-input text-xs flex-1" />
+        <button type="button" onclick="saveTokenConnector('${escapeHtml(c.id)}')" class="subbar-btn subbar-btn--accent">SAVE</button>
+      </div>`;
+    }
+
+    return `<div class="member-card">
+      <div class="flex items-center justify-between gap-2">
+        <strong class="text-xs">${escapeHtml(c.name)} <span class="opacity-60 font-normal">(READ-ONLY)</span></strong>
+        ${status}
+      </div>
+      <p class="text-[11px] opacity-75 mt-1">${escapeHtml(c.hint)}</p>
+      ${controls}
+    </div>`;
+  }).join('');
+}
+
+function connectGoogleApp(provider) {
+  window.location.href = `${API_BASE}/api/connectors/oauth/google?provider=${encodeURIComponent(provider)}`;
+}
+
+async function saveTokenConnector(provider) {
+  const inp = document.getElementById(`conn-tok-${provider}`);
+  const token = (inp?.value || '').trim();
+  if (!token) return showToast('Paste your access token first');
+  try {
+    const res = await fetch(`${API_BASE}/api/connectors/token`, {
+      method: 'POST',
+      headers: getConnectorAuthHeaders(),
+      credentials: 'same-origin',
+      body: JSON.stringify({ provider, token }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not validate token');
+    if (inp) inp.value = '';
+    showToast(`Connected ${provider.toUpperCase()}!`);
+    await loadConnectors();
+  } catch (err) {
+    showToast(err?.message || 'Connection failed');
+  }
+}
+
+async function disconnectApp(provider) {
+  try {
+    const res = await fetch(`${API_BASE}/api/connectors/disconnect`, {
+      method: 'POST',
+      headers: getConnectorAuthHeaders(),
+      credentials: 'same-origin',
+      body: JSON.stringify({ provider }),
+    });
+    if (!res.ok) throw new Error('Disconnect failed');
+    showToast(`Disconnected ${provider.toUpperCase()}`);
+    await loadConnectors();
+  } catch (err) {
+    showToast(err?.message || 'Disconnect failed');
+  }
+}
+
+async function openConnectorPullModal(preferredId = '') {
+  if (!currentAuthUser) {
+    showToast('Sign in first to pull data from connected apps.');
+    openAuthModal();
+    return;
+  }
+  const modal = document.getElementById('connector-pull-modal');
+  const sel = document.getElementById('connector-pull-select');
+  const errEl = document.getElementById('connector-pull-error');
+  const btn = document.getElementById('connector-pull-submit');
+  if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+  if (sel) sel.innerHTML = '<option value="">Loading...</option>';
+  modal?.classList.add('open');
+
+  try {
+    const res = await fetch(`${API_BASE}/api/connectors`, {
+      headers: getConnectorAuthHeaders(),
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Could not load connectors');
+    cachedConnectors = Array.isArray(data.connectors) ? data.connectors : [];
+    const connected = cachedConnectors.filter((c) => c.connected);
+    if (!connected.length) {
+      if (sel) sel.innerHTML = '<option value="">No apps connected yet</option>';
+      if (btn) btn.disabled = true;
+      if (errEl) {
+        errEl.textContent = 'No connected apps yet. Click MANAGE APPS below to connect Gmail, GitHub, Notion, Calendar, or Drive.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    if (btn) btn.disabled = false;
+    if (sel) {
+      sel.innerHTML = connected.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}${c.accountLabel ? ` (${escapeHtml(c.accountLabel)})` : ''}</option>`).join('');
+      if (preferredId && connected.some((c) => c.id === preferredId)) sel.value = preferredId;
+    }
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err?.message || 'Could not load connected apps';
+      errEl.classList.remove('hidden');
+    }
+  }
+}
+
+function closeConnectorPullModal() {
+  document.getElementById('connector-pull-modal')?.classList.remove('open');
+}
+
+async function submitConnectorPull(e) {
+  e.preventDefault();
+  const sel = document.getElementById('connector-pull-select');
+  const qEl = document.getElementById('connector-pull-query');
+  const btn = document.getElementById('connector-pull-submit');
+  const errEl = document.getElementById('connector-pull-error');
+  const provider = sel?.value || '';
+  if (!provider) return;
+
+  if (errEl) errEl.classList.add('hidden');
+  if (btn) { btn.disabled = true; btn.textContent = 'READING...'; }
+
+  try {
+    const res = await fetch(`${API_BASE}/api/connectors/fetch`, {
+      method: 'POST',
+      headers: getConnectorAuthHeaders(),
+      credentials: 'same-origin',
+      body: JSON.stringify({ provider, query: (qEl?.value || '').trim() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.content) throw new Error(data.error || 'Could not pull app data');
+    if (stagedAttachments.length >= MAX_COMPOSER_FILES) throw new Error(`Max ${MAX_COMPOSER_FILES} attachments staged`);
+
+    stagedAttachments.push({
+      id: 'att-' + Date.now(),
+      name: data.fileName || `${provider}.md`,
+      mimeType: 'text/plain',
+      textContent: `${data.title || provider.toUpperCase()}\n\n${data.content}`,
+      sizeBytes: data.content.length,
+    });
+    renderStagedAttachments();
+    if (qEl) qEl.value = '';
+    closeConnectorPullModal();
+    showToast(`Attached ${data.title || provider}`);
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err?.message || 'Pull failed';
+      errEl.classList.remove('hidden');
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'ATTACH DATA TO CHAT'; }
+  }
+}
+
 async function extractPdfText(file) {
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
@@ -5321,6 +5558,8 @@ function renderCmdPaletteResults(query) {
     { label: 'Start New AI Conversation', tag: 'CHAT', run: () => { switchView('ai', true); newChat(); } },
     { label: 'Open 2-Model Playground Arena', tag: 'COMPARE', run: () => { switchView('playground', true); openArenaCompare(); } },
     { label: 'Read Public URL into Chat', tag: 'EXTRACT', run: () => { switchView('ai', true); openUrlExtractModal(); } },
+    { label: 'App Connectors (Gmail / GitHub / Notion)', tag: 'APPS', run: () => openSettingsModal('connectors') },
+    { label: 'Pull Data from Connected Apps', tag: 'PULL', run: () => { switchView('ai', true); openConnectorPullModal(); } },
     { label: 'Toggle Light / Dark Theme', tag: 'THEME', run: () => toggleTheme() },
     { label: 'Switch Brutalist Color Tone (Gold/Cobalt/Vermilion/...)', tag: 'TONE', run: () => toggleToneMenu() },
     { label: 'Open Settings & BYOK Keys', tag: 'CONFIG', run: () => openSettingsModal('keys') },

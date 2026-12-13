@@ -42,6 +42,7 @@ export default async function handler(req) {
       await db.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
       try { await db.prepare('DELETE FROM user_threads WHERE user_id = ?').bind(user.id).run(); } catch {}
       try { await db.prepare('DELETE FROM user_work_state WHERE user_id = ?').bind(user.id).run(); } catch {}
+      try { await db.prepare('DELETE FROM user_connectors WHERE user_id = ?').bind(user.id).run(); } catch {}
       // Cascade-delete the user's published apps so none stay live after account removal.
       try {
         const owned = await db.prepare('SELECT app_id FROM published_app_meta WHERE creator_id = ?').bind(user.id).all();

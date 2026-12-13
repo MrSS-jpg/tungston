@@ -174,3 +174,20 @@ test('encryptSecretAtRest & decryptSecretAtRest: round-trips and keeps plaintext
     setRuntimeEnv({ AUTH_JWT_SECRET: '' }, null);
   }
 });
+
+test('connectors handler: requires auth and valid origin on mutations', async () => {
+  const { default: connectorsHandler } = await import('../api/connectors.mjs');
+  const mockDb = createMockD1();
+  setRuntimeEnv({ DB: mockDb });
+  try {
+    const unauth = await connectorsHandler(new Request('https://tungston.pages.dev/api/connectors', { method: 'GET' }));
+    assert.equal(unauth.status, 401);
+
+    const noOrigin = await connectorsHandler(
+      new Request('https://tungston.pages.dev/api/connectors/disconnect', { method: 'POST', body: '{"provider":"github"}' })
+    );
+    assert.equal(noOrigin.status, 403);
+  } finally {
+    setRuntimeEnv({ DB: null }, null);
+  }
+});

@@ -459,6 +459,7 @@
                     <div id="composer-plus-menu" class="brutalist-popover brutalist-popover--up" role="menu">
                       <button type="button" id="btn-attach-file" class="pop-item" onclick="closeMenuPopovers(); document.getElementById('chat-file-input').click()"><span>Attach File / PDF / Image</span><span>+FILE</span></button>
                       <button type="button" id="btn-url-reader" class="pop-item" onclick="closeMenuPopovers(); openUrlExtractModal()"><span>Read Public Webpage URL</span><span>URL</span></button>
+                      <button type="button" id="btn-connector-pull" class="pop-item" onclick="closeMenuPopovers(); openConnectorPullModal()"><span>Pull from Connected App</span><span>+APP</span></button>
                       <button type="button" id="btn-project-context" class="pop-item" onclick="closeMenuPopovers(); openProjectsModal()"><span>Project Context Folder</span><span id="active-project-label">PROJECT</span></button>
                       <button type="button" id="btn-image-mode" class="pop-item" onclick="closeMenuPopovers(); toggleImageComposerMode()"><span>Schematic Image Mode</span><span>/IMAGE</span></button>
                     </div>
@@ -1139,6 +1140,7 @@
       <div class="modal-content space-y-4">
         <div class="tab-strip">
           <button type="button" id="set-tab-keys" onclick="setSettingsTab('keys')" class="tab-btn active">API KEYS (BYOK)</button>
+          <button type="button" id="set-tab-connectors" onclick="setSettingsTab('connectors')" class="tab-btn">CONNECTORS</button>
           <button type="button" id="set-tab-session" onclick="setSettingsTab('session')" class="tab-btn">SESSION &amp; EXPORT</button>
           <button type="button" id="set-tab-guide" onclick="setSettingsTab('guide')" class="tab-btn">COMMANDS</button>
         </div>
@@ -1174,6 +1176,19 @@
             <button type="button" onclick="clearByokKeys()" class="btn-danger-outline px-3">RESET TO DEFAULT</button>
             <button type="button" onclick="saveByokKeys()" class="btn-primary-full flex-1">SAVE KEYS LOCALLY</button>
           </div>
+        </div>
+
+        <!-- Tab 1b: App Connectors (Encrypted D1 Vault, Read-Only) -->
+        <div id="settings-pane-connectors" class="space-y-3 hidden">
+          <p class="text-xs opacity-80 leading-relaxed">
+            Connect your own apps (<strong>read-only</strong>) to pull emails, events, docs, or repos straight into Tungston AI. Tokens are encrypted at rest inside Cloudflare D1.
+          </p>
+          <div id="connectors-list" class="space-y-2">
+            <div class="empty-box text-xs">Loading connectors...</div>
+          </div>
+          <p class="text-[10px] opacity-70 leading-relaxed">
+            Google OAuth Redirect URI (for Gmail / Calendar / Drive): <code id="connector-google-cb" class="inline-code">/api/connectors/oauth/google/callback</code>
+          </p>
         </div>
 
         <!-- Tab 2: Session, Context Gauge & Exports -->
@@ -1410,6 +1425,31 @@
         </div>
         <div id="url-extract-error" class="form-error hidden"></div>
         <button type="submit" id="url-extract-submit" class="btn-primary-full">EXTRACT PAGE AS CONTEXT</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 7.2b Pull Read-Only Data from Connected Apps Modal -->
+  <div id="connector-pull-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="connector-pull-title">
+    <div class="brutalist-modal max-w-md">
+      <div class="modal-header">
+        <span id="connector-pull-title" class="modal-title">PULL FROM CONNECTED APP (READ-ONLY)</span>
+        <button type="button" class="modal-close" onclick="closeConnectorPullModal()" aria-label="Close">[X]</button>
+      </div>
+      <form class="modal-content space-y-3" onsubmit="submitConnectorPull(event)">
+        <div class="field-group">
+          <label for="connector-pull-select" class="field-label">CONNECTED APP</label>
+          <select id="connector-pull-select" class="field-input"></select>
+        </div>
+        <div class="field-group">
+          <label for="connector-pull-query" class="field-label">OPTIONAL SEARCH / FILTER</label>
+          <input id="connector-pull-query" type="text" placeholder="e.g. invoices, roadmap, standup (leave blank for latest)" maxlength="160" class="field-input" />
+        </div>
+        <div id="connector-pull-error" class="form-error hidden"></div>
+        <div class="flex gap-2">
+          <button type="button" onclick="closeConnectorPullModal(); openSettingsModal('connectors')" class="btn-secondary-full">MANAGE APPS</button>
+          <button type="submit" id="connector-pull-submit" class="btn-primary-full flex-1">ATTACH DATA TO CHAT</button>
+        </div>
       </form>
     </div>
   </div>

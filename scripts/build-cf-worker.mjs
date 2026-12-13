@@ -39,6 +39,7 @@ const modules = [
   ['extractHandler', 'api/extract.mjs'],
   ['adminHandler', 'api/admin.mjs'],
   ['feedbackHandler', 'api/feedback.mjs'],
+  ['connectorsHandler', 'api/connectors.mjs'],
 ];
 
 const bundledHandlers = modules
