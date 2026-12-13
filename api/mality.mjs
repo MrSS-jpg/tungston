@@ -4,7 +4,7 @@ import {
   isOriginAllowed,
   verifySupabaseUser,
   getClientIp,
-  checkRateLimit,
+  checkDurableRateLimit,
   streamCompletion,
 } from './_lib/pool.mjs';
 
@@ -66,11 +66,11 @@ export default async function handler(req) {
     }
 
     const authHeader = req.headers.get('authorization');
-    const user = await verifySupabaseUser(authHeader);
+    const user = await verifySupabaseUser(authHeader, req);
     const tier = user ? 'authenticated' : 'guest';
     const clientId = user ? `mality:user:${user.id}` : `mality:ip:${getClientIp(req)}`;
 
-    const rl = checkRateLimit(clientId, tier);
+    const rl = await checkDurableRateLimit(clientId, tier);
     if (!rl.allowed) {
       return Response.json(
         { error: 'Mality is catching a breath—please wait a moment.' },

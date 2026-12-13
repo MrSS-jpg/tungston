@@ -1,5 +1,6 @@
 import {
-  checkRateLimit,
+  checkDurableRateLimit,
+  checkProviderDailyBudget,
   getClientIp,
   getCorsHeaders,
   getGeminiKeys,
@@ -49,7 +50,7 @@ export default async function handler(req) {
       return Response.json({ error: 'Invalid BYOK key format for visual synthesis.' }, { status: 400, headers: cors });
     }
 
-    const limit = checkRateLimit(byokKey ? `byok:img:${ip}` : `img:${ip}`, byokKey ? 'authenticated' : 'guest');
+    const limit = await checkDurableRateLimit(byokKey ? `byok:img:${ip}` : `img:${ip}`, byokKey ? 'authenticated' : 'guest');
     if (!limit.allowed) {
       return Response.json({ error: `Image cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }
@@ -67,7 +68,8 @@ export default async function handler(req) {
     const cleanPrompt = prompt.trim().slice(0, 800);
 
     // Strictly isolate BYOK keys: never fall back to server keys when caller supplies BYOK
-    const geminiKeys = isByokGemini ? [byokKey] : isByokGroq ? [] : getGeminiKeys();
+    const geminiAllowed = isByokGemini || (!isByokGroq && (await checkProviderDailyBudget('gemini')).allowed);
+    const geminiKeys = isByokGemini ? [byokKey] : geminiAllowed ? getGeminiKeys() : [];
     for (const geminiKey of geminiKeys.slice(0, 3)) {
       try {
         const res = await fetch(
@@ -93,7 +95,8 @@ export default async function handler(req) {
       } catch {}
     }
 
-    const groqKeys = isByokGroq ? [byokKey] : isByokGemini ? [] : getGroqKeys();
+    const groqAllowed = isByokGroq || (!isByokGemini && (await checkProviderDailyBudget('groq')).allowed);
+    const groqKeys = isByokGroq ? [byokKey] : groqAllowed ? getGroqKeys() : [];
     if (!groqKeys.length) {
       return Response.json({ error: 'Visual synthesis engines unavailable.' }, { status: 503, headers: cors });
     }

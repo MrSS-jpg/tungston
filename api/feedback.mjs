@@ -3,7 +3,7 @@ import {
   getCorsHeaders,
   isOriginAllowed,
   getClientIp,
-  checkRateLimit,
+  checkDurableRateLimit,
   verifyTurnstileToken,
 } from './_lib/pool.mjs';
 
@@ -139,7 +139,7 @@ export default async function handler(req) {
 
   try {
     const ip = getClientIp(req);
-    const limit = checkRateLimit(`feedback:${ip}`, 'guest');
+    const limit = await checkDurableRateLimit(`feedback:${ip}`, 'guest');
     if (!limit.allowed) {
       return Response.json(
         { error: `Feedback cooldown active. Retry in ${limit.reset}s.` },

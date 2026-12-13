@@ -1,5 +1,7 @@
 import {
-  checkRateLimit,
+  checkDurableRateLimit,
+  decryptSecretAtRest,
+  encryptSecretAtRest,
   getClientIp,
   getCorsHeaders,
   getD1,
@@ -16,7 +18,6 @@ export const config = { runtime: 'edge' };
 export const DROP_TTL_MS = 3 * 60 * 60 * 1000; // 3 hours
 const MAX_DROP_HTML_BYTES = 512 * 1024;
 const SLOT_PORTS = [8791, 8792, 8793, 8794, 8795];
-const VERCEL_CLI_CLIENT_ID = 'cl_HYyOPBNtFMfHhaUn9L4QPfTZz6TP47bp';
 const VERCEL_TOKEN_ENDPOINT = 'https://api.vercel.com/login/oauth/token';
 
 let ensuredDropDbRef = null;
@@ -252,23 +253,26 @@ async function getStoredVercelCreds(db, envOverride) {
       .first();
     if (row?.access_token) {
       // Use persisted D1 rotated token if present and not clearly expired
-      if (!row.expires_at || row.expires_at > Date.now() + 30_000 || !envAccess) {
-        accessToken = row.access_token;
+      const decAccess = await decryptSecretAtRest(row.access_token);
+      const decRefresh = await decryptSecretAtRest(row.refresh_token);
+      if (decAccess && (!row.expires_at || row.expires_at > Date.now() + 30_000 || !envAccess)) {
+        accessToken = decAccess;
       }
-      if (row.refresh_token) refreshToken = row.refresh_token;
+      if (decRefresh) refreshToken = decRefresh;
     }
   } catch {}
 
   return { accessToken, refreshToken, teamId };
 }
 
-async function refreshVercelOAuthToken(db, refreshToken) {
+async function refreshVercelOAuthToken(db, refreshToken, envOverride) {
   if (!refreshToken) return null;
+  const clientId = readEnv('VERCEL_OAUTH_CLIENT_ID', envOverride).trim() || 'cl_HYyOPBNtFMfHhaUn9L4QPfTZz6TP47bp';
   const res = await fetch(VERCEL_TOKEN_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
-      client_id: VERCEL_CLI_CLIENT_ID,
+      client_id: clientId,
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
     }),
@@ -281,6 +285,8 @@ async function refreshVercelOAuthToken(db, refreshToken) {
   const expiresAt = typeof json.expires_in === 'number' ? now + json.expires_in * 1000 : null;
   const nextRefresh = json.refresh_token || refreshToken;
   try {
+    const encAccess = await encryptSecretAtRest(json.access_token);
+    const encRefresh = await encryptSecretAtRest(nextRefresh);
     await db
       .prepare(
         `INSERT INTO service_oauth (provider, access_token, refresh_token, expires_at, updated_at)
@@ -291,7 +297,7 @@ async function refreshVercelOAuthToken(db, refreshToken) {
            expires_at = excluded.expires_at,
            updated_at = excluded.updated_at`
       )
-      .bind(json.access_token, nextRefresh, expiresAt, now)
+      .bind(encAccess, encRefresh, expiresAt, now)
       .run();
   } catch {}
   return json.access_token;
@@ -437,7 +443,7 @@ export default async function handler(request) {
   await reapExpiredSlots(db);
 
   const ip = getClientIp(request);
-  const user = await verifySupabaseUser(request.headers.get('Authorization')).catch(() => null);
+  const user = await verifySupabaseUser(request.headers.get('Authorization'), request).catch(() => null);
   const callerKey = user?.id ? `usr:${user.id}` : `ip:${ip}`;
 
   // 0. GET /live/:slotId -> serve instant Cloudflare-native 3h ephemeral site (sandboxed full-viewport)
@@ -492,7 +498,7 @@ export default async function handler(request) {
       );
     }
 
-    const limit = checkRateLimit(`drop:${user?.id || ip}`, user ? 'authenticated' : 'guest');
+    const limit = await checkDurableRateLimit(`drop:${user?.id || ip}`, user ? 'authenticated' : 'guest');
     if (!limit.allowed) {
       return Response.json(
         { error: `Drop cooldown active. Retry in ${limit.reset}s.` },
@@ -634,7 +640,7 @@ export default async function handler(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to release a live slot.' }, { status: 401, headers: cors });
     }
-    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    const rl = await checkDurableRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
     if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}
@@ -680,7 +686,7 @@ export default async function handler(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to extend a live site.' }, { status: 401, headers: cors });
     }
-    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    const rl = await checkDurableRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
     if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}
@@ -719,7 +725,7 @@ export default async function handler(request) {
     if (!isLocalSim && !user?.id) {
       return Response.json({ error: 'Sign in required to save a site permanently.' }, { status: 401, headers: cors });
     }
-    const rl = checkRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
+    const rl = await checkDurableRateLimit(`drop_act:${callerKey}`, user ? 'authenticated' : 'guest');
     if (!rl.allowed) return Response.json({ error: `Drop action cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
     let body = null;
     try { body = JSON.parse(await request.text()); } catch {}

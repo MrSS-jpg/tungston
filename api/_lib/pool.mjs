@@ -160,7 +160,7 @@ export async function verifyTurnstileToken(token, remoteIp, envOverride) {
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': 'https://tungston.pages.dev',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-byok-key, x-byok-provider, x-tavily-key, x-admin-key',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-byok-key, x-byok-provider, x-tavily-key, x-admin-key, x-app-viewer-token',
   'Access-Control-Max-Age': '86400',
   Vary: 'Origin',
 };
@@ -179,9 +179,14 @@ function isLoopbackHost(hostname) {
 export function isOriginAllowed(req) {
   const origin = req?.headers?.get('origin');
   const secFetchSite = (req?.headers?.get('sec-fetch-site') || '').toLowerCase();
+  const method = (req?.method || '').toUpperCase();
   if (!origin) {
     // Reject cross-site browser requests that omit Origin
     if (secFetchSite === 'cross-site') return false;
+    // Block non-browser/untrusted scripts hitting mutating API endpoints without Origin or same-origin Sec-Fetch-Site
+    if (method && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      return secFetchSite === 'same-origin' || secFetchSite === 'same-site';
+    }
     return true;
   }
   try {
@@ -356,6 +361,64 @@ export async function verifyD1Jwt(token) {
   } catch {
     return null;
   }
+}
+
+async function deriveAesKey(usage) {
+  const secret = getAuthSecret();
+  if (!secret) return null;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`tungston-aes:${secret}`));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, usage);
+}
+
+/**
+ * Encrypts sensitive service tokens at rest in D1 using AES-GCM derived from AUTH_JWT_SECRET.
+ */
+export async function encryptSecretAtRest(plaintext) {
+  if (typeof plaintext !== 'string' || !plaintext) return plaintext || '';
+  if (plaintext.startsWith('enc:v1:')) return plaintext;
+  const key = await deriveAesKey(['encrypt']);
+  if (!key) return plaintext;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plaintext));
+  return `enc:v1:${b64UrlEncode(iv)}:${b64UrlEncode(new Uint8Array(ct))}`;
+}
+
+/**
+ * Decrypts AES-GCM tokens at rest, falling back cleanly for legacy plaintext rows.
+ */
+export async function decryptSecretAtRest(stored) {
+  if (typeof stored !== 'string' || !stored) return '';
+  if (!stored.startsWith('enc:v1:')) return stored;
+  const parts = stored.split(':');
+  if (parts.length !== 4) return '';
+  const key = await deriveAesKey(['decrypt']);
+  if (!key) return '';
+  try {
+    const iv = b64UrlDecode(parts[2]);
+    const ct = b64UrlDecode(parts[3]);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    return new TextDecoder().decode(pt);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Mints a short-lived HMAC-signed viewer token bound to a single published app ID.
+ */
+export async function signAppViewerToken(appId, ttlSeconds = 21_600) {
+  if (!getAuthSecret() || !appId) return '';
+  const nowSec = Math.floor(Date.now() / 1000);
+  return signD1Jwt({ sub: String(appId), scope: 'app_viewer', iat: nowSec, exp: nowSec + ttlSeconds });
+}
+
+/**
+ * Verifies an app viewer token against the exact target app ID.
+ */
+export async function verifyAppViewerToken(token, expectedAppId) {
+  if (!token || !expectedAppId) return false;
+  const claims = await verifyD1Jwt(token);
+  return Boolean(claims && claims.scope === 'app_viewer' && claims.sub === String(expectedAppId));
 }
 
 export async function revokeD1Token(jti, exp) {
@@ -561,7 +624,7 @@ export async function verifySupabaseUser(authHeader, req = null) {
   const db = getD1();
   if (db) {
     const claims = await verifyD1Jwt(token);
-    if (!claims?.sub) return null;
+    if (!claims?.sub || claims.scope) return null;
     try {
       if (claims.sid) {
         try {
@@ -622,11 +685,11 @@ export async function verifySupabaseUser(authHeader, req = null) {
   return null;
 }
 
-export function checkRateLimit(clientId, tier = 'guest') {
+export function checkRateLimit(clientId, tier = 'guest', customOpts = null) {
   const now = Date.now();
-  const limitMax = tier === 'authenticated' ? 100 : 25;
-  const windowMs = tier === 'authenticated' ? 3_600_000 : 900_000;
-  const minIntervalMs = 1200;
+  const limitMax = customOpts?.limitMax ?? (tier === 'authenticated' ? 100 : 25);
+  const windowMs = customOpts?.windowMs ?? (tier === 'authenticated' ? 3_600_000 : 900_000);
+  const minIntervalMs = customOpts?.minIntervalMs ?? 1200;
 
   if (rateStore.size > 4000) {
     for (const [k, v] of rateStore.entries()) {
@@ -641,13 +704,13 @@ export function checkRateLimit(clientId, tier = 'guest') {
     rateStore.set(clientId, rec);
   }
 
-  if (rec.lastRequest && now - rec.lastRequest < minIntervalMs) {
+  if (minIntervalMs > 0 && rec.lastRequest && now - rec.lastRequest < minIntervalMs) {
     return {
       allowed: false,
       reason: 'burst',
       limit: limitMax,
       remaining: Math.max(0, limitMax - rec.timestamps.length),
-      reset: 2,
+      reset: Math.max(1, Math.ceil(minIntervalMs / 1000)),
     };
   }
 
@@ -666,6 +729,94 @@ export function checkRateLimit(clientId, tier = 'guest') {
   rec.timestamps.push(now);
   rec.lastRequest = now;
   return { allowed: true, limit: limitMax, remaining: limitMax - rec.timestamps.length, reset: 0 };
+}
+
+let ensuredRateLimitsD1Ref = null;
+
+async function ensureRateLimitsTable(db) {
+  if (!db || ensuredRateLimitsD1Ref === db) return;
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS rate_limits (bucket TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL, updated_at INTEGER NOT NULL);'
+    )
+    .run();
+  ensuredRateLimitsD1Ref = db;
+}
+
+/**
+ * Durable D1-backed sliding/fixed window rate limiter with fast in-isolate burst guard.
+ * Falls back cleanly to in-memory limiting when D1 is unbound (local/unit tests).
+ */
+export async function checkDurableRateLimit(clientId, tier = 'guest', customOpts = null) {
+  const local = checkRateLimit(clientId, tier, customOpts);
+  if (!local.allowed) return local;
+
+  const db = getD1();
+  if (!db) return local;
+
+  const limitMax = customOpts?.limitMax ?? (tier === 'authenticated' ? 100 : 25);
+  const windowMs = customOpts?.windowMs ?? (tier === 'authenticated' ? 3_600_000 : 900_000);
+  const now = Date.now();
+
+  try {
+    await ensureRateLimitsTable(db);
+    const row = await db
+      .prepare(
+        `INSERT INTO rate_limits (bucket, window_start, count, updated_at)
+         VALUES (?1, ?2, 1, ?2)
+         ON CONFLICT(bucket) DO UPDATE SET
+           window_start = CASE WHEN ?2 - rate_limits.window_start >= ?3 THEN ?2 ELSE rate_limits.window_start END,
+           count = CASE WHEN ?2 - rate_limits.window_start >= ?3 THEN 1 ELSE rate_limits.count + 1 END,
+           updated_at = ?2
+         RETURNING count, window_start;`
+      )
+      .bind(String(clientId).slice(0, 180), now, windowMs)
+      .first();
+
+    if (row && typeof row.count === 'number') {
+      if (row.count > limitMax) {
+        const reset = Math.max(1, Math.ceil((Number(row.window_start) + windowMs - now) / 1000));
+        return { allowed: false, reason: 'quota', limit: limitMax, remaining: 0, reset };
+      }
+      return {
+        allowed: true,
+        limit: limitMax,
+        remaining: Math.max(0, limitMax - row.count),
+        reset: 0,
+      };
+    }
+  } catch {
+    // Degrade gracefully to per-isolate limiter on transient D1 issues
+  }
+  return local;
+}
+
+const DEFAULT_PROVIDER_DAILY_BUDGETS = {
+  groq: 4000,
+  gemini: 1500,
+  tavily: 500,
+  cloudflare: 1500,
+  openrouter: 1000,
+  kilo: 1000,
+};
+
+/**
+ * Enforces a global daily request budget across shared server API pools (never throttles BYOK keys).
+ */
+export async function checkProviderDailyBudget(provider) {
+  const name = String(provider || '').toLowerCase();
+  const envKey = `DAILY_BUDGET_${name.toUpperCase()}`;
+  const rawLimit = readEnv(envKey).trim();
+  const limitMax = rawLimit ? Number.parseInt(rawLimit, 10) : (DEFAULT_PROVIDER_DAILY_BUDGETS[name] || 1500);
+  if (!Number.isFinite(limitMax) || limitMax <= 0) return { allowed: true };
+
+  const today = new Date().toISOString().slice(0, 10);
+  const bucket = `budget:utc:${today}:${name}`;
+  return checkDurableRateLimit(bucket, 'authenticated', {
+    limitMax,
+    windowMs: 86_400_000,
+    minIntervalMs: 0,
+  });
 }
 
 function parseKeys(combinedEnv, numberedPrefix, singleEnv, requiredPrefixes) {
@@ -1043,12 +1194,19 @@ export async function searchWithTavilyPool(query, options = {}) {
   if (!cleanQuery) throw new Error('Search query cannot be empty.');
 
   const customKey = options.byokTavilyKey?.trim();
-  const keys = customKey && customKey.startsWith('tvly-')
+  const isByok = Boolean(customKey && customKey.startsWith('tvly-'));
+  const keys = isByok
     ? [customKey]
     : getOrderedKeys(getTavilyKeys(), tavilyCooldowns, 'tavily');
 
   if (!keys.length) {
     throw new Error('NO_TAVILY_KEYS: Search service keys are not configured.');
+  }
+  if (!isByok) {
+    const budget = await checkProviderDailyBudget('tavily');
+    if (!budget.allowed) {
+      throw new Error('Daily shared web-search budget reached. Add your own Tavily BYOK key in Settings or retry tomorrow.');
+    }
   }
 
   let lastErr = '';
@@ -1111,12 +1269,19 @@ export async function extractWithTavilyPool(targetUrl, options = {}) {
   if (!cleanUrl) throw new Error('Target URL is required.');
 
   const customKey = options.byokTavilyKey?.trim();
-  const keys = customKey && customKey.startsWith('tvly-')
+  const isByok = Boolean(customKey && customKey.startsWith('tvly-'));
+  const keys = isByok
     ? [customKey]
     : getOrderedKeys(getTavilyKeys(), tavilyCooldowns, 'tavily');
 
   if (!keys.length) {
     throw new Error('NO_TAVILY_KEYS: Web extraction keys are not configured.');
+  }
+  if (!isByok) {
+    const budget = await checkProviderDailyBudget('tavily');
+    if (!budget.allowed) {
+      throw new Error('Daily shared URL extraction budget reached. Add your own Tavily BYOK key in Settings or retry tomorrow.');
+    }
   }
 
   let lastErr = '';
@@ -1213,6 +1378,12 @@ async function streamGeminiCompletion(messages, system, options = {}) {
   const candidateKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
   if (!candidateKeys.length) {
     throw new Error('Gemini API keys are not configured.');
+  }
+  if (!byokKey) {
+    const budget = await checkProviderDailyBudget('gemini');
+    if (!budget.allowed) {
+      throw new Error('Shared daily Gemini budget reached. Add a Gemini BYOK key in Settings or switch models.');
+    }
   }
 
   const chosen = resolveGeminiModel(options.modelOverride, 'gemini-3-flash-preview');
@@ -1312,6 +1483,10 @@ async function streamCloudflareAiCompletion(messages, system, options = {}) {
   const cfAccId = readEnv('CLOUDFLARE_ACCOUNT_ID').trim();
   if (!ai && (!cfToken || !cfAccId)) {
     throw new Error('Cloudflare Workers AI requires the AI binding or CLOUDFLARE_AI_TOKEN.');
+  }
+  const budget = await checkProviderDailyBudget('cloudflare');
+  if (!budget.allowed) {
+    throw new Error('Shared daily Cloudflare Workers AI neuron budget reached. Try another model or retry tomorrow.');
   }
 
   const wire = system ? [{ role: 'system', content: system }, ...messages] : messages;
@@ -1515,6 +1690,12 @@ export async function streamCompletion(messages, system, options = {}) {
   const cfg = resolveOpenAiProviderConfig(options, hasImages);
   if (!cfg.candidateKeys.length) {
     throw new Error(cfg.emptyErr);
+  }
+  if (!byokKey) {
+    const budget = await checkProviderDailyBudget(cfg.provider);
+    if (!budget.allowed) {
+      throw new Error(`Shared daily ${cfg.provider} pool budget reached. Add your own BYOK key in Settings or switch models.`);
+    }
   }
 
   const wire = system ? [{ role: 'system', content: system }, ...messages] : messages;

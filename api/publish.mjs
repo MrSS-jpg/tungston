@@ -1,14 +1,17 @@
 import {
-  checkRateLimit,
+  checkDurableRateLimit,
   ensurePublishedAppsSchema,
+  getAuthSecret,
   getClientIp,
   getCorsHeaders,
   getD1,
   isOriginAllowed,
   sanitizeHeaderToken,
   savePublishedAppToD1,
+  signAppViewerToken,
   timingSafeStringEqual,
   validatePublishableHtml,
+  verifyAppViewerToken,
   verifySupabaseUser,
 } from './_lib/pool.mjs';
 
@@ -20,7 +23,6 @@ const MAX_APP_RECORDS = 5000; // rows per published app
 const MAX_APP_RECORD_BYTES = 5 * 1024 * 1024; // 5MB total JSON per published app
 const SLUG_RE = /^[a-z0-9_-]{4,24}$/i;
 const COLLECTION_RE = /^[a-zA-Z0-9 _.-]{1,64}$/;
-const appDataRateStore = new Map();
 
 async function ensurePublishedAppsTable(db) {
   return ensurePublishedAppsSchema(db);
@@ -33,24 +35,8 @@ function sanitizeCollectionName(raw) {
   return trimmed;
 }
 
-function checkAppDataRateLimit(clientKey, maxCount, windowMs = 60_000) {
-  const now = Date.now();
-  if (appDataRateStore.size > 4000) {
-    for (const [k, list] of appDataRateStore.entries()) {
-      const recent = list.filter((t) => now - t < windowMs);
-      if (!recent.length) appDataRateStore.delete(k);
-      else appDataRateStore.set(k, recent);
-    }
-    if (appDataRateStore.size > 4000) appDataRateStore.clear();
-  }
-  const existing = (appDataRateStore.get(clientKey) || []).filter((t) => now - t < windowMs);
-  if (existing.length >= maxCount) {
-    const oldest = existing[0];
-    return { allowed: false, reset: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)) };
-  }
-  existing.push(now);
-  appDataRateStore.set(clientKey, existing);
-  return { allowed: true, reset: 0 };
+async function checkAppDataRateLimit(clientKey, maxCount, windowMs = 60_000) {
+  return checkDurableRateLimit(clientKey, 'guest', { limitMax: maxCount, windowMs, minIntervalMs: 0 });
 }
 
 function escapeHtmlAttr(str) {
@@ -116,13 +102,29 @@ function isSameAppViewer(request, appId) {
   }
 }
 
-function renderViewerPage(appRow, origin) {
+// Authorizes the published app's own viewer shell via HMAC-signed viewer token
+// (keeping strict `Referrer-Policy: no-referrer` working while stopping script Referer spoofing).
+async function isAuthorizedAppViewer(request, db, appId) {
+  const adminAuth = await verifyAdminAccess(request, db, appId);
+  if (adminAuth.authorized) return true;
+
+  const viewerToken = sanitizeHeaderToken(request.headers.get('x-app-viewer-token'));
+  if (getAuthSecret()) {
+    return verifyAppViewerToken(viewerToken, appId);
+  }
+  return isSameAppViewer(request, appId);
+}
+
+function renderViewerPage(appRow, origin, viewerToken = '') {
   const safeTitle = escapeHtmlAttr(appRow.title || 'Tungston App');
   const safeAppId = escapeHtmlAttr(appRow.id || '');
   const injectedHtml = injectTungstonClientShim(String(appRow.html_code || ''));
   // Encode HTML safely inside a JSON script tag so </script> inside user code cannot break the page
   const safeJsonHtml = JSON.stringify(injectedHtml).replace(/</g, '\\u003c');
-  const safeJsonAppId = JSON.stringify(String(appRow.id || '')).replace(/</g, '\\u003c');
+  const safeJsonAppMeta = JSON.stringify({
+    appId: String(appRow.id || ''),
+    viewerToken: String(viewerToken || ''),
+  }).replace(/</g, '\\u003c');
   const safeOrigin = escapeHtmlAttr(origin || '/');
 
   return `<!DOCTYPE html>
@@ -175,10 +177,12 @@ function renderViewerPage(appRow, origin) {
   </div>
 </div>
 <script id="tungstonAppData" type="application/json">${safeJsonHtml}</script>
-<script id="tungstonAppMeta" type="application/json">${safeJsonAppId}</script>
+<script id="tungstonAppMeta" type="application/json">${safeJsonAppMeta}</script>
 <script>
   const appFrame = document.getElementById('appFrame');
-  const appId = JSON.parse(document.getElementById('tungstonAppMeta').textContent || '""');
+  const appMetaRaw = JSON.parse(document.getElementById('tungstonAppMeta').textContent || '{}');
+  const appId = typeof appMetaRaw === 'string' ? appMetaRaw : String(appMetaRaw && appMetaRaw.appId ? appMetaRaw.appId : '');
+  const viewerToken = typeof appMetaRaw === 'object' && appMetaRaw && appMetaRaw.viewerToken ? String(appMetaRaw.viewerToken) : '';
   const rawHtml = JSON.parse(document.getElementById('tungstonAppData').textContent || '""');
 
   window.addEventListener('message', async (ev) => {
@@ -200,9 +204,11 @@ function renderViewerPage(appRow, origin) {
       if (!col) return reply(false, null, 'Collection name is required.');
 
       if (msg.action === 'save') {
+        const saveHeaders = { 'Content-Type': 'application/json' };
+        if (viewerToken) saveHeaders['x-app-viewer-token'] = viewerToken;
         const res = await fetch('/api/app/' + encodeURIComponent(appId) + '/data', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: saveHeaders,
           body: JSON.stringify({ collection: col, data: msg.data }),
         });
         const json = await res.json().catch(() => ({}));
@@ -223,7 +229,10 @@ function renderViewerPage(appRow, origin) {
         if (msg.options && typeof msg.options.order === 'string') {
           params.set('order', msg.options.order);
         }
+        const loadHeaders = {};
+        if (viewerToken) loadHeaders['x-app-viewer-token'] = viewerToken;
         const res = await fetch('/api/app/' + encodeURIComponent(appId) + '/data?' + params.toString(), {
+          headers: loadHeaders,
           cache: 'no-store',
         });
         const json = await res.json().catch(() => ({}));
@@ -1145,7 +1154,7 @@ export default async function handler(request) {
     }
 
     const ip = getClientIp(request);
-    const limit = checkRateLimit(`pub:${ip}`, 'guest');
+    const limit = await checkDurableRateLimit(`pub:${ip}`, 'guest');
     if (!limit.allowed) {
       return Response.json(
         { error: `Publish cooldown active. Retry in ${limit.reset}s.` },
@@ -1179,7 +1188,7 @@ export default async function handler(request) {
     const rawTitle = typeof body?.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 80) : 'Tungston App';
     const showcase = Boolean(body?.showcase);
     if (showcase) {
-      const scQuota = checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
+      const scQuota = await checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
       if (!scQuota.allowed) {
         return Response.json({ error: `Home Gallery posting limit reached (${scQuota.reset}s).` }, { status: 429, headers: cors });
       }
@@ -1234,11 +1243,17 @@ export default async function handler(request) {
     const ip = getClientIp(request);
 
     if (request.method === 'POST') {
-      const limit = checkAppDataRateLimit(`appdata:w:${ip}:${appId}`, 60, 60_000);
+      const limit = await checkAppDataRateLimit(`appdata:w:${ip}:${appId}`, 60, 60_000);
       if (!limit.allowed) {
         return Response.json(
           { error: `Write rate limit reached. Retry in ${limit.reset}s.` },
           { status: 429, headers: cors }
+        );
+      }
+      if (!(await isAuthorizedAppViewer(request, db, appId))) {
+        return Response.json(
+          { error: 'App viewer authorization required.' },
+          { status: 403, headers: { ...cors, 'Cache-Control': 'no-store' } }
         );
       }
 
@@ -1310,7 +1325,7 @@ export default async function handler(request) {
     }
 
     if (request.method === 'GET') {
-      const limit = checkAppDataRateLimit(`appdata:r:${ip}:${appId}`, 180, 60_000);
+      const limit = await checkAppDataRateLimit(`appdata:r:${ip}:${appId}`, 180, 60_000);
       if (!limit.allowed) {
         return Response.json(
           { error: `Read rate limit reached. Retry in ${limit.reset}s.` },
@@ -1318,9 +1333,8 @@ export default async function handler(request) {
         );
       }
 
-      // Private-by-default reads: the owner (admin key) or the app's own viewer page.
-      const readAuth = await verifyAdminAccess(request, db, appId);
-      if (!readAuth.authorized && !isSameAppViewer(request, appId)) {
+      // Private-by-default reads: owner or signed viewer shell (/app/:id).
+      if (!(await isAuthorizedAppViewer(request, db, appId))) {
         return Response.json(
           { error: 'App data is private. Open the app at /app/' + appId + ' or supply the creator admin key.' },
           { status: 403, headers: { ...cors, 'Cache-Control': 'no-store' } }
@@ -1385,7 +1399,7 @@ export default async function handler(request) {
     }
 
     const ip = getClientIp(request);
-    const admReadRl = checkAppDataRateLimit(`adm_read:${ip}:${appId}`, 60, 60_000);
+    const admReadRl = await checkAppDataRateLimit(`adm_read:${ip}:${appId}`, 60, 60_000);
     if (!admReadRl.allowed) {
       return Response.json({ error: `Admin rate limit reached (${admReadRl.reset}s).` }, { status: 429, headers: cors });
     }
@@ -1475,7 +1489,7 @@ export default async function handler(request) {
     }
 
     const ip = getClientIp(request);
-    const admDelRl = checkAppDataRateLimit(`adm_del:${ip}:${appId}`, 30, 60_000);
+    const admDelRl = await checkAppDataRateLimit(`adm_del:${ip}:${appId}`, 30, 60_000);
     if (!admDelRl.allowed) {
       return Response.json({ error: `Delete cooldown active (${admDelRl.reset}s).` }, { status: 429, headers: cors });
     }
@@ -1521,7 +1535,7 @@ export default async function handler(request) {
     }
 
     const ip = getClientIp(request);
-    const delRl = checkAppDataRateLimit(`appdel:${ip}:${appId}`, 10, 60_000);
+    const delRl = await checkAppDataRateLimit(`appdel:${ip}:${appId}`, 10, 60_000);
     if (!delRl.allowed) {
       return Response.json({ error: `Delete cooldown active (${delRl.reset}s).` }, { status: 429, headers: cors });
     }
@@ -1563,7 +1577,7 @@ export default async function handler(request) {
     }
 
     const ip = getClientIp(request);
-    const repRl = checkAppDataRateLimit(`appreport:${ip}`, 5, 3_600_000);
+    const repRl = await checkAppDataRateLimit(`appreport:${ip}`, 5, 3_600_000);
     if (!repRl.allowed) {
       return Response.json({ error: `Report limit reached (${repRl.reset}s).` }, { status: 429, headers: cors });
     }
@@ -1656,7 +1670,8 @@ export default async function handler(request) {
     }
 
     const origin = new URL(request.url).origin;
-    return new Response(renderViewerPage(row, origin), {
+    const viewerToken = await signAppViewerToken(row.id);
+    return new Response(renderViewerPage(row, origin, viewerToken), {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',

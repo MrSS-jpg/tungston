@@ -1,6 +1,6 @@
 import {
   buildSessionCookie,
-  checkRateLimit,
+  checkDurableRateLimit,
   createCloudSession,
   getAuthSecret,
   getClientIp,
@@ -374,7 +374,7 @@ export default async function handler(req) {
 
   if (action === 'google/exchange') {
     const ip = getClientIp(req);
-    const limit = checkRateLimit(`gex:${ip}`, 'guest');
+    const limit = await checkDurableRateLimit(`gex:${ip}`, 'guest');
     const clearHandoff = `${OAUTH_HANDOFF_COOKIE}=; ${cookieAttrs(origin, 0)}`;
     if (!limit.allowed) {
       return jsonWithCookies({ error: `Rate limit active. Retry in ${limit.reset}s.` }, 429, cors, [clearHandoff]);
@@ -444,7 +444,7 @@ export default async function handler(req) {
 
   try {
     const ip = getClientIp(req);
-    const limit = checkRateLimit(`auth:${ip}`, 'guest');
+    const limit = await checkDurableRateLimit(`auth:${ip}`, 'guest');
     if (!limit.allowed) {
       return Response.json({ error: `Rate limit active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }
@@ -481,8 +481,13 @@ export default async function handler(req) {
       }
       const existing = await db.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
       if (existing) {
+        // Equal PBKDF2 work + generic message eliminates signup email enumeration (S10)
+        await hashPassword(password, DUMMY_SALT);
         await recordD1AuthFailure(db, `signup:${ip}`, 12, 900_000);
-        return Response.json({ error: 'An account with this email already exists.' }, { status: 409, headers: cors });
+        return Response.json(
+          { error: 'Unable to create account with these details. Already registered? Use Sign In or Continue with Google.' },
+          { status: 400, headers: cors }
+        );
       }
 
       const id = 'usr_' + crypto.randomUUID();
@@ -505,12 +510,20 @@ export default async function handler(req) {
 
     if (action === 'signin') {
       const lockKey = `signin:${ip}:${email}`;
-      const lock = await checkD1Lockout(db, lockKey);
-      if (lock.blocked) {
-        return Response.json({ error: `Too many failed sign-in attempts. Retry in ${lock.reset}s.` }, { status: 429, headers: cors });
+      const acctLockKey = `signin_acct:${email}`;
+      const [lock, acctLock] = await Promise.all([
+        checkD1Lockout(db, lockKey),
+        checkD1Lockout(db, acctLockKey),
+      ]);
+      if (lock.blocked || acctLock.blocked) {
+        const waitSec = Math.max(lock.reset || 0, acctLock.reset || 0);
+        return Response.json({ error: `Too many failed sign-in attempts. Retry in ${waitSec}s.` }, { status: 429, headers: cors });
       }
       if (password.length < 6) {
-        await recordD1AuthFailure(db, lockKey);
+        await Promise.all([
+          recordD1AuthFailure(db, lockKey),
+          recordD1AuthFailure(db, acctLockKey, 20, 1_800_000),
+        ]);
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
       const row = await db
@@ -520,20 +533,29 @@ export default async function handler(req) {
       if (!row) {
         // Equal PBKDF2 work prevents email existence timing side-channel
         await hashPassword(password, DUMMY_SALT);
-        await recordD1AuthFailure(db, lockKey);
+        await Promise.all([
+          recordD1AuthFailure(db, lockKey),
+          recordD1AuthFailure(db, acctLockKey, 20, 1_800_000),
+        ]);
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
       if (row.password_hash === '!GOOGLE_OAUTH!') {
         await hashPassword(password, DUMMY_SALT);
-        await recordD1AuthFailure(db, lockKey);
-        return Response.json({ error: 'This account uses Google Sign-In. Click "Continue with Google" above.' }, { status: 401, headers: cors });
+        await Promise.all([
+          recordD1AuthFailure(db, lockKey),
+          recordD1AuthFailure(db, acctLockKey, 20, 1_800_000),
+        ]);
+        return Response.json({ error: 'Invalid email or password. If you signed up with Google, click "Continue with Google".' }, { status: 401, headers: cors });
       }
       const computed = await hashPassword(password, fromHex(row.salt));
       if (!timingSafeEqual(computed, fromHex(row.password_hash))) {
-        await recordD1AuthFailure(db, lockKey);
+        await Promise.all([
+          recordD1AuthFailure(db, lockKey),
+          recordD1AuthFailure(db, acctLockKey, 20, 1_800_000),
+        ]);
         return Response.json({ error: 'Invalid email or password.' }, { status: 401, headers: cors });
       }
-      await clearD1Lockout(db, lockKey);
+      await Promise.all([clearD1Lockout(db, lockKey), clearD1Lockout(db, acctLockKey)]);
       const userObj = {
         id: row.id,
         email: row.email,

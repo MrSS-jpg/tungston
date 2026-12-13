@@ -5,7 +5,7 @@ import {
   verifySupabaseUser,
   getD1,
   getClientIp,
-  checkRateLimit,
+  checkDurableRateLimit,
 } from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
@@ -133,8 +133,8 @@ export default async function handler(req) {
   if (!db) return Response.json({ error: 'Database unavailable.' }, { status: 503, headers: cors });
 
   try {
-    const user = await verifySupabaseUser(req.headers.get('Authorization'));
-    const rl = checkRateLimit(user ? `share:${user.id}` : `share:ip:${getClientIp(req)}`, user ? 'authenticated' : 'guest');
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
+    const rl = await checkDurableRateLimit(user ? `share:${user.id}` : `share:ip:${getClientIp(req)}`, user ? 'authenticated' : 'guest');
     if (!rl.allowed) {
       return Response.json({ error: `Share cooldown active. Retry in ${rl.reset}s.` }, { status: 429, headers: cors });
     }

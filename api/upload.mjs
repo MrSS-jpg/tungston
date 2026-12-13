@@ -1,4 +1,4 @@
-import { checkRateLimit, getClientIp, getCorsHeaders, isOriginAllowed } from './_lib/pool.mjs';
+import { checkDurableRateLimit, getClientIp, getCorsHeaders, isOriginAllowed } from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
 
@@ -50,7 +50,7 @@ export default async function handler(req) {
 
   try {
     const ip = getClientIp(req);
-    const limit = checkRateLimit(`upload:${ip}`, 'guest');
+    const limit = await checkDurableRateLimit(`upload:${ip}`, 'guest');
     if (!limit.allowed) {
       return Response.json({ error: `Upload cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }

@@ -1,5 +1,5 @@
 import {
-  checkRateLimit,
+  checkDurableRateLimit,
   getClientIp,
   getCorsHeaders,
   isOriginAllowed,
@@ -46,7 +46,7 @@ export default async function handler(req) {
 
   try {
     const ip = getClientIp(req);
-    const user = await verifySupabaseUser(req.headers.get('Authorization'));
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
     const userTier = user ? 'authenticated' : 'guest';
 
     const rawByok = req.headers.get('x-byok-key');
@@ -58,7 +58,7 @@ export default async function handler(req) {
     }
 
     const rateId = byokKey ? `byok:pg:${ip}` : user ? `pg:usr:${user.id}` : `pg:ip:${ip}`;
-    const limit = checkRateLimit(rateId, byokKey ? 'authenticated' : userTier);
+    const limit = await checkDurableRateLimit(rateId, byokKey ? 'authenticated' : userTier);
     if (!limit.allowed) {
       const errorMsg =
         limit.reason === 'burst'

@@ -4,7 +4,7 @@ import {
   isOriginAllowed,
   verifySupabaseUser,
   getClientIp,
-  checkRateLimit,
+  checkDurableRateLimit,
   sanitizeHeaderToken,
   isValidByokKeyFormat,
   extractWithTavilyPool,
@@ -52,7 +52,7 @@ export default async function handler(req) {
   if (!isOriginAllowed(req)) return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
 
   try {
-    const user = await verifySupabaseUser(req.headers.get('Authorization'));
+    const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
     const ip = getClientIp(req);
 
     const rawTavily = req.headers.get('x-tavily-key');
@@ -61,7 +61,7 @@ export default async function handler(req) {
       return Response.json({ error: 'Invalid Tavily API key format.' }, { status: 400, headers: cors });
     }
 
-    const rl = checkRateLimit(user ? `ext:usr:${user.id}` : `ext:ip:${ip}`, user || byokTavilyKey ? 'authenticated' : 'guest');
+    const rl = await checkDurableRateLimit(user ? `ext:usr:${user.id}` : `ext:ip:${ip}`, user || byokTavilyKey ? 'authenticated' : 'guest');
     if (!rl.allowed) {
       return Response.json({ error: `Extraction cooldown active (${rl.reset}s).` }, { status: 429, headers: cors });
     }

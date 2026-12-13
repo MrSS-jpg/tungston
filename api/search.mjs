@@ -1,5 +1,5 @@
 import {
-  checkRateLimit,
+  checkDurableRateLimit,
   extractDomain,
   formulateSearchQuery,
   getClientIp,
@@ -26,7 +26,7 @@ export default async function handler(req) {
       return Response.json({ error: 'Invalid Tavily API key format.' }, { status: 400, headers: cors });
     }
 
-    const limit = checkRateLimit(byokTavilyKey ? `byok:search:${ip}` : `search:${ip}`, byokTavilyKey ? 'authenticated' : 'guest');
+    const limit = await checkDurableRateLimit(byokTavilyKey ? `byok:search:${ip}` : `search:${ip}`, byokTavilyKey ? 'authenticated' : 'guest');
     if (!limit.allowed) {
       return Response.json({ error: `Search cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }

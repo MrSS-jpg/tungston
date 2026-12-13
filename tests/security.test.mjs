@@ -1,16 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  setRuntimeEnv,
   isOriginAllowed,
   validatePublishableHtml,
   sanitizeHeaderToken,
   isValidByokKeyFormat,
   timingSafeStringEqual,
   verifyTurnstileToken,
+  checkDurableRateLimit,
+  checkProviderDailyBudget,
+  signAppViewerToken,
+  verifyAppViewerToken,
+  verifySupabaseUser,
+  encryptSecretAtRest,
+  decryptSecretAtRest,
 } from '../api/_lib/pool.mjs';
 
-function fakeReq(url, headers = {}) {
+function fakeReq(url, headers = {}, method = undefined) {
   return {
+    method,
     url,
     headers: { get: (key) => headers[key.toLowerCase()] ?? null },
   };
@@ -74,4 +83,94 @@ test('verifyTurnstileToken: fails closed when site key set but secret missing', 
 test('verifyTurnstileToken: allows dev/CI when neither key is configured', async () => {
   const res = await verifyTurnstileToken('some-token', '1.2.3.4', {});
   assert.equal(res.ok, true);
+});
+
+test('isOriginAllowed: blocks mutating POST without Origin or same-origin Sec-Fetch-Site', () => {
+  assert.equal(isOriginAllowed(fakeReq('https://tungston.pages.dev/api/chat', {}, 'POST')), false);
+  assert.equal(
+    isOriginAllowed(fakeReq('https://tungston.pages.dev/api/chat', { 'sec-fetch-site': 'same-origin' }, 'POST')),
+    true
+  );
+  assert.equal(isOriginAllowed(fakeReq('https://tungston.pages.dev/api/config', {}, 'GET')), true);
+});
+
+function createMockD1() {
+  const rateLimits = new Map();
+  return {
+    prepare(sql) {
+      let args = [];
+      return {
+        bind(...b) {
+          args = b;
+          return this;
+        },
+        async run() {
+          return { success: true };
+        },
+        async first() {
+          if (/INSERT INTO rate_limits/i.test(sql)) {
+            const [bucket, now, windowMs] = args;
+            const prev = rateLimits.get(bucket);
+            if (!prev || now - prev.window_start >= windowMs) {
+              const next = { window_start: now, count: 1 };
+              rateLimits.set(bucket, next);
+              return next;
+            }
+            prev.count += 1;
+            return { window_start: prev.window_start, count: prev.count };
+          }
+          return null;
+        },
+      };
+    },
+  };
+}
+
+test('checkDurableRateLimit & checkProviderDailyBudget: enforce D1 quotas and budgets', async () => {
+  const mockDb = createMockD1();
+  setRuntimeEnv({ DB: mockDb, DAILY_BUDGET_GROQ: '2' });
+  try {
+    const r1 = await checkDurableRateLimit('unit:bucket', 'guest', { limitMax: 2, windowMs: 60_000, minIntervalMs: 0 });
+    const r2 = await checkDurableRateLimit('unit:bucket', 'guest', { limitMax: 2, windowMs: 60_000, minIntervalMs: 0 });
+    const r3 = await checkDurableRateLimit('unit:bucket', 'guest', { limitMax: 2, windowMs: 60_000, minIntervalMs: 0 });
+    assert.equal(r1.allowed, true);
+    assert.equal(r2.allowed, true);
+    assert.equal(r3.allowed, false);
+
+    const b1 = await checkProviderDailyBudget('groq');
+    const b2 = await checkProviderDailyBudget('groq');
+    const b3 = await checkProviderDailyBudget('groq');
+    assert.equal(b1.allowed, true);
+    assert.equal(b2.allowed, true);
+    assert.equal(b3.allowed, false);
+  } finally {
+    setRuntimeEnv({ DB: createMockD1() }, null);
+  }
+});
+
+test('signAppViewerToken: scoped to appId and rejected as user auth token', async () => {
+  const mockDb = createMockD1();
+  setRuntimeEnv({ DB: mockDb, AUTH_JWT_SECRET: 'unit-test-secret-key-at-least-32-chars' });
+  try {
+    const tok = await signAppViewerToken('app1234');
+    assert.ok(tok);
+    assert.equal(await verifyAppViewerToken(tok, 'app1234'), true);
+    assert.equal(await verifyAppViewerToken(tok, 'other99'), false);
+    assert.equal(await verifySupabaseUser(`Bearer ${tok}`, null), null);
+  } finally {
+    setRuntimeEnv({ AUTH_JWT_SECRET: '' }, null);
+  }
+});
+
+test('encryptSecretAtRest & decryptSecretAtRest: round-trips and keeps plaintext compatibility', async () => {
+  setRuntimeEnv({ AUTH_JWT_SECRET: 'unit-test-secret-key-at-least-32-chars' });
+  try {
+    const enc = await encryptSecretAtRest('vercel_tok_secret_123');
+    assert.ok(enc.startsWith('enc:v1:'));
+    assert.notEqual(enc, 'vercel_tok_secret_123');
+    assert.equal(await decryptSecretAtRest(enc), 'vercel_tok_secret_123');
+    assert.equal(await decryptSecretAtRest('legacy_plain_token'), 'legacy_plain_token');
+  } finally {
+    setRuntimeEnv({ AUTH_JWT_SECRET: '' }, null);
+  }
 });

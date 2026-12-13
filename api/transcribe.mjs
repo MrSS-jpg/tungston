@@ -4,7 +4,7 @@ import {
   isOriginAllowed,
   verifySupabaseUser,
   getClientIp,
-  checkRateLimit,
+  checkDurableRateLimit,
   sanitizeHeaderToken,
   sanitizeByokProvider,
   isValidByokKeyFormat,
@@ -70,11 +70,11 @@ export default async function handler(req) {
 
   try {
     const authHeader = req.headers.get('authorization');
-    const user = await verifySupabaseUser(authHeader);
+    const user = await verifySupabaseUser(authHeader, req);
     const tier = user ? 'authenticated' : 'guest';
     const clientId = user ? `stt:user:${user.id}` : `stt:ip:${getClientIp(req)}`;
 
-    const rl = checkRateLimit(clientId, tier);
+    const rl = await checkDurableRateLimit(clientId, tier);
     if (!rl.allowed) {
       return Response.json(
         { error: 'Too many voice requests. Please pause briefly.' },

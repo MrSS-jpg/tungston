@@ -4,7 +4,7 @@ import {
   isOriginAllowed,
   verifySupabaseUser,
   getD1,
-  checkRateLimit,
+  checkDurableRateLimit,
 } from './_lib/pool.mjs';
 
 export const config = { runtime: 'edge' };
@@ -110,7 +110,7 @@ export default async function handler(req) {
     const url = new URL(req.url);
 
     if (req.method === 'GET') {
-      const rl = checkRateLimit(`sync_read:${user.id}`, 'authenticated');
+      const rl = await checkDurableRateLimit(`sync_read:${user.id}`, 'authenticated');
       if (!rl.allowed) {
         return Response.json({ error: 'Sync rate limit reached.' }, { status: 429, headers: cors });
       }
@@ -175,7 +175,7 @@ export default async function handler(req) {
 
     const action = String(body?.action || '').trim();
     const rlBucket = action === 'upsert_work' ? `sync_work:${user.id}` : `sync_write:${user.id}`;
-    const rl = checkRateLimit(rlBucket, 'authenticated');
+    const rl = await checkDurableRateLimit(rlBucket, 'authenticated');
     if (!rl.allowed) {
       return Response.json({ error: 'Sync cooling down briefly.' }, { status: 429, headers: cors });
     }

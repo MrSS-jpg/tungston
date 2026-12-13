@@ -1,6 +1,6 @@
 import {
   buildSessionCookie,
-  checkRateLimit,
+  checkDurableRateLimit,
   getClientIp,
   getCorsHeaders,
   getD1,
@@ -22,7 +22,7 @@ export default async function handler(req) {
 
   try {
     const ip = getClientIp(req);
-    const limit = checkRateLimit(`del:${ip}`, 'guest');
+    const limit = await checkDurableRateLimit(`del:${ip}`, 'guest');
     if (!limit.allowed) {
       return Response.json({ error: `Rate limit active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }
