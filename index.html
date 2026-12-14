@@ -69,13 +69,13 @@
         <span>HOME</span>
       </button>
       <button type="button" id="tab-ai" class="switcher-btn" onclick="switchView('ai')">
-        <span class="hidden sm:inline">AI CHAT</span><span class="sm:hidden">CHAT</span>
+        <span>CHAT</span>
       </button>
       <button type="button" id="tab-playground" class="switcher-btn" onclick="switchView('playground')">
-        <span class="hidden sm:inline">PLAYGROUND</span><span class="sm:hidden">STUDIO</span>
+        <span class="hidden sm:inline">PLAYGROUND</span><span class="sm:hidden">BUILD</span>
       </button>
       <button type="button" id="tab-forgery" class="switcher-btn" onclick="switchView('forgery')">
-        <span class="hidden sm:inline">FORGERY</span><span class="sm:hidden">FORGE</span>
+        <span class="hidden sm:inline">VISUAL EDITOR</span><span class="sm:hidden">EDIT</span>
       </button>
     </nav>
 
@@ -121,12 +121,12 @@
   <section id="view-dashboard" class="app-view active">
     <main class="foundry-main">
       <section class="hero">
-        <div class="hero__kicker">ELEMENT 74 // FAST AI CHAT · LIVE WEB SEARCH · APP STUDIO</div>
+        <div class="hero__kicker">FAST AI CHAT · LIVE WEB ANSWERS · INSTANT APP BUILDER</div>
         <h1 class="wordmark">
           TUNGSTON
           <span class="wordmark__glow" aria-hidden="true">TUNGSTON</span>
         </h1>
-        <p class="tagline">Start chatting immediately below — live web answers, file uploads, and an interactive HTML app builder in one clean workspace.</p>
+        <p class="tagline">Ask anything, upload PDFs or connect your apps, or build a working website in seconds.</p>
 
         <!-- Instant ChatGPT-style Home Prompt Bar -->
         <form id="home-chat-form" class="home-composer" onsubmit="handleHomeChatSubmit(event)">
@@ -134,10 +134,10 @@
             id="home-chat-input"
             type="text"
             class="home-composer__input"
-            placeholder="Message Tungston AI..."
+            placeholder="Ask Tungston AI anything..."
             autocomplete="off"
           />
-          <button type="button" id="home-mic-btn" class="home-composer__mic tool-mic" onclick="toggleVoicePrompt('home-chat-input', 'home-mic-btn')" title="Speak prompt (Groq Whisper)" aria-label="Voice input on Home">
+          <button type="button" id="home-mic-btn" class="home-composer__mic tool-mic" onclick="toggleVoicePrompt('home-chat-input', 'home-mic-btn')" title="Speak prompt" aria-label="Voice input on Home">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
           </button>
           <button type="submit" class="home-composer__btn">ASK AI ↵</button>
@@ -146,23 +146,15 @@
         <div class="home-quick-actions">
           <button type="button" class="quick-pill" onclick="launchHomePreset('/search What are the top tech news stories today?')">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            <span>Search Live Web</span>
+            <span>Search Web</span>
           </button>
           <button type="button" class="quick-pill" onclick="triggerHomeFileUpload()">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-            <span>Upload PDF / Doc</span>
-          </button>
-          <button type="button" id="home-pool-pill" class="quick-pill quick-pill--pool" onclick="switchView('playground', true); openDropModal();" title="View 20 free 3-hour Cloudflare Live Drop slots">
-            <span class="station__dot"></span>
-            <span id="home-pool-pill-text">20 LIVE SITES FREE</span>
-          </button>
-          <button type="button" class="quick-pill" onclick="switchView('forgery')" title="Open Forgery drag-and-drop visual HTML editor">
-            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-            <span>Forgery GUI Editor</span>
+            <span>Upload File / PDF</span>
           </button>
           <button type="button" class="quick-pill" onclick="openSettingsModal('connectors')" title="Connect Gmail, Calendar, Drive, GitHub, or Notion">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-            <span>App Connectors</span>
+            <span>Connect Apps</span>
           </button>
         </div>
       </section>
@@ -171,18 +163,18 @@
       <section class="foundry-grid" aria-label="Core Tungston Tools">
         <article class="station station--ai" onclick="switchView('ai')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('ai');}">
           <div class="station__top">
-            <span class="station__code">CORE-00 // AI ASSISTANT</span>
+            <span class="station__code">AI ASSISTANT</span>
             <span class="station__live"><span class="station__dot"></span>READY</span>
           </div>
           <div>
             <h2 class="station__title">TUNGSTON<br>AI CHAT</h2>
-            <p class="station__desc">Ask questions, search the live web with cited sources, upload up to 5 .md or .txt files, or generate schematic images — free with zero signup.</p>
+            <p class="station__desc">Chat naturally, search the web with sources, read PDFs or images, and pull info from Gmail, Notion, or GitHub.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
-              <span>LIVE SEARCH</span>
-              <span>FILE UPLOAD</span>
-              <span>IMAGE GEN</span>
+              <span>WEB SEARCH</span>
+              <span>PDF &amp; FILES</span>
+              <span>CONNECTED APPS</span>
             </div>
             <span class="station__cta">OPEN CHAT ↗</span>
           </div>
@@ -190,38 +182,37 @@
 
         <article class="station station--play" onclick="switchView('playground')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('playground');}">
           <div class="station__top">
-            <span class="station__code">BUILDER-01 // APP STUDIO</span>
+            <span class="station__code">APP BUILDER</span>
             <span class="station__arrow">→</span>
           </div>
           <div>
-            <h2 class="station__title">HTML APP<br>PLAYGROUND</h2>
-            <p class="station__desc">Describe any calculator, dashboard, timer, or game and watch AI build it live in an interactive sandbox you can preview and deploy.</p>
+            <h2 class="station__title">PLAYGROUND<br>APP STUDIO</h2>
+            <p class="station__desc">Describe any calculator, dashboard, timer, or tool and watch AI build a working webpage you can share in 1 click.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
-              <span>LIVE SANDBOX</span>
-              <span>3H LIVE DROP</span>
+              <span>LIVE PREVIEW</span>
+              <span id="home-pool-pill-text">20 LIVE SITES FREE</span>
             </div>
-            <span class="station__cta station__cta--dark">OPEN STUDIO →</span>
+            <span class="station__cta station__cta--dark">BUILD APP →</span>
           </div>
         </article>
 
         <article class="station station--forgery" onclick="switchView('forgery')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('forgery');}">
           <div class="station__top">
-            <span class="station__code">EDITOR-02 // VISUAL BUILDER</span>
+            <span class="station__code">VISUAL EDITOR</span>
             <span class="station__arrow">★</span>
           </div>
           <div>
-            <h2 class="station__title">FORGERY<br>HTML GUI</h2>
-            <p class="station__desc">Drop in any .html file or drag ready-made blocks onto the canvas. Click anything to edit text, colors, layouts, and switch 10 full design themes in 1 click.</p>
+            <h2 class="station__title">FORGERY<br>PAGE EDITOR</h2>
+            <p class="station__desc">Drop in any webpage or drag ready-made sections onto the canvas. Click anything to edit text, colors, and themes.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
               <span>DRAG &amp; DROP</span>
               <span>10 THEMES</span>
-              <span>1-CLICK EDIT</span>
             </div>
-            <span class="station__cta">OPEN FORGERY →</span>
+            <span class="station__cta">OPEN EDITOR →</span>
           </div>
         </article>
       </section>
@@ -302,27 +293,23 @@
           </button>
 
           <select id="chat-model-select" class="model-select" onchange="setChatModel(this.value)" aria-label="AI Model">
-            <option value="jev-auto" selected>JEV · AUTO (BEST MODEL)</option>
-            <optgroup label="GROQ LPU">
+            <option value="jev-auto" selected>AUTO (BEST MODEL)</option>
+            <optgroup label="FAST &amp; SMART">
               <option value="qwen/qwen3.8-27b">SMART · QWEN 27B</option>
               <option value="openai/gpt-oss-20b">FAST · GPT 20B</option>
               <option value="openai/gpt-oss-120b">DEEP · GPT 120B</option>
             </optgroup>
-            <optgroup label="GOOGLE GEMINI (FREE TIER + VISION)">
-              <option value="gemini-3-flash-preview">GOOGLE · GEMINI 3 FLASH</option>
-              <option value="gemini-flash-lite-latest">GOOGLE · GEMINI FLASH LITE</option>
-              <option value="gemini-flash-latest">GOOGLE · GEMINI FLASH</option>
+            <optgroup label="GOOGLE GEMINI (VISION)">
+              <option value="gemini-3-flash-preview">GEMINI 3 FLASH</option>
+              <option value="gemini-flash-lite-latest">GEMINI FLASH LITE</option>
+              <option value="gemini-flash-latest">GEMINI FLASH</option>
             </optgroup>
-            <optgroup label="KILO CODE GATEWAY (FREE)">
-              <option value="nvidia/nemotron-3.5-lightning:free">KILO · NEMOTRON LIGHTNING</option>
-              <option value="nvidia/nemotron-3.5-super-vl:free">KILO · NEMOTRON SUPER VL</option>
-              <option value="kilo-auto/free">KILO · AUTO FREE</option>
-            </optgroup>
-            <optgroup label="CLOUDFLARE NEURONS (10K/DAY)">
-              <option value="@cf/zai-org/glm-4.7-flash">CF EDGE · GLM 4.7 FLASH</option>
-            </optgroup>
-            <optgroup label="OPENROUTER (FREE POOL)">
-              <option value="openrouter/free">OPENROUTER · AUTO FREE</option>
+            <optgroup label="COMMUNITY FREE MODELS">
+              <option value="nvidia/nemotron-3.5-lightning:free">NEMOTRON LIGHTNING</option>
+              <option value="nvidia/nemotron-3.5-super-vl:free">NEMOTRON SUPER VL</option>
+              <option value="kilo-auto/free">KILO AUTO FREE</option>
+              <option value="@cf/zai-org/glm-4.7-flash">GLM 4.7 FLASH</option>
+              <option value="openrouter/free">OPENROUTER AUTO</option>
             </optgroup>
           </select>
         </div>
@@ -473,11 +460,7 @@
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
                     <span id="web-search-label" class="tool-toggle__label"><span class="hidden sm:inline">SEARCH: </span><span id="web-search-mode-word">AUTO</span></span>
                   </button>
-                  <button type="button" id="ai-apps-btn" class="tool-toggle" onclick="openConnectorPullModal()" title="Pull read-only context from Gmail, Calendar, Drive, GitHub, or Notion" aria-label="Pull from Connected Apps">
-                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                    <span class="tool-toggle__label">APPS</span>
-                  </button>
-                  <button type="button" id="ai-mic-btn" class="tool-toggle tool-mic" onclick="toggleVoicePrompt('chat-input', 'ai-mic-btn')" title="Speak your prompt (Groq Whisper)" aria-label="Voice input for Tungston AI">
+                  <button type="button" id="ai-mic-btn" class="tool-toggle tool-mic" onclick="toggleVoicePrompt('chat-input', 'ai-mic-btn')" title="Speak your prompt" aria-label="Voice input for Tungston AI">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                     <span class="tool-toggle__label">VOICE</span>
                   </button>
@@ -491,8 +474,8 @@
             </form>
 
             <div class="composer-footer">
-              <span id="composer-status-meta">SIMPLE WORKSPACE · +TOOLS FOR URL / PDF / PROJECTS</span>
-              <span class="hidden sm:inline">ENTER TO SEND · CTRL+K PALETTE</span>
+              <span id="composer-status-meta">USE + TOOLS FOR FILES, URLS &amp; CONNECTED APPS</span>
+              <span class="hidden sm:inline">ENTER TO SEND · CTRL+K COMMANDS</span>
             </div>
           </div>
         </div>
@@ -509,13 +492,13 @@
       <div class="playground-subbar">
         <div class="pg-bar-group">
           <div class="seg-group" role="group" aria-label="Build mode">
-            <button id="mode-btn-fresh" type="button" onclick="setPlaygroundMode('fresh')" class="seg-btn active" title="Start from a blank canvas">
+            <button id="mode-btn-fresh" type="button" onclick="setPlaygroundMode('fresh')" class="seg-btn active" title="Start a brand new app">
               <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-              <span>FRESH</span>
+              <span>NEW</span>
             </button>
-            <button id="mode-btn-refine" type="button" onclick="setPlaygroundMode('refine')" class="seg-btn" title="Modify the active generated app">
+            <button id="mode-btn-refine" type="button" onclick="setPlaygroundMode('refine')" class="seg-btn" title="Update the current app">
               <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-              <span>ITERATE</span>
+              <span>EDIT</span>
             </button>
           </div>
         </div>
@@ -529,11 +512,11 @@
         </div>
 
         <div class="pg-bar-group">
-          <button id="drop-site-btn" type="button" onclick="openDropModal()" class="subbar-btn subbar-btn--accent" title="Deploy frontend to 1 of 20 instant 3-hour live Cloudflare slots">
-            <span>DROP LIVE (3H)</span>
+          <button id="drop-site-btn" type="button" onclick="openDropModal()" class="subbar-btn subbar-btn--accent" title="Host this app live for 3 hours on Cloudflare">
+            <span>GO LIVE</span>
           </button>
-          <button id="share-app-btn" type="button" onclick="sharePlaygroundHtml()" class="subbar-btn" title="Publish Permanent Link (/app/:id)">
-            <span>SHARE</span>
+          <button id="share-app-btn" type="button" onclick="sharePlaygroundHtml()" class="subbar-btn" title="Save &amp; share a permanent link">
+            <span>SHARE LINK</span>
           </button>
           <div class="popover-wrap" id="pg-more-wrap">
             <button type="button" id="pg-tools-btn" class="subbar-btn" onclick="toggleMenuPopover('pg-tools-menu')" title="Export, .ZIP, Arena Compare & Fullscreen">
@@ -584,7 +567,7 @@
                 rows="4"
                 maxlength="4000"
                 oninput="updatePromptUIState()"
-                placeholder="Describe any app to build or changes to make... (e.g. 'Build a retro brutalist metronome with Web Audio click & BPM tapper')"
+                placeholder="Describe what you want to build (e.g. 'A clean tip calculator' or 'A study timer')..."
                 class="pg-textarea"
               ></textarea>
 
