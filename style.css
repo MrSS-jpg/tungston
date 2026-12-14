@@ -1765,30 +1765,60 @@ body.canvas-focus-mode .mality-root {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 13px;
+  gap: 8px;
+  height: 42px;
+  padding: 0 15px;
   border: var(--border-w) solid var(--line);
-  background: var(--card-bg);
-  color: var(--ink);
-  font-size: 0.72rem;
+  background: var(--filament);
+  color: var(--filament-ink);
+  font-size: 0.76rem;
   font-weight: 900;
   letter-spacing: 0.04em;
   box-shadow: 4px 4px 0 var(--shadow-col);
   cursor: pointer;
-  transition: transform 0.1s ease, background 0.12s ease;
+  transition: transform 0.1s ease, filter 0.12s ease;
 }
-.mality-fab:hover { background: var(--filament); color: var(--filament-ink); transform: translate(-1px, -1px); }
-.mality-fab[aria-expanded="true"] { background: var(--filament); color: var(--filament-ink); }
+.mality-fab:hover { filter: brightness(0.95); transform: translate(-1px, -1px); }
+.mality-fab[aria-expanded="true"] { background: var(--card-bg); color: var(--ink); }
 .mality-fab__dot {
-  width: 8px;
-  height: 8px;
-  background: var(--filament);
+  width: 9px;
+  height: 9px;
+  background: var(--filament-ink);
   border: 1px solid var(--line);
   animation: malityPulse 2s infinite;
 }
-.mality-fab:hover .mality-fab__dot,
-.mality-fab[aria-expanded="true"] .mality-fab__dot { background: var(--filament-ink); }
+.mality-fab[aria-expanded="true"] .mality-fab__dot { background: var(--filament); }
+.mality-fab__badge {
+  font-size: 0.62rem;
+  padding: 2px 5px;
+  border: 1.5px solid currentColor;
+  line-height: 1;
+}
+.mality-nudge {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 280px;
+  padding: 8px 10px;
+  border: var(--border-w) solid var(--line);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  box-shadow: 4px 4px 0 var(--shadow-col);
+}
+.mality-nudge.hidden { display: none; }
+.mality-nudge__close {
+  background: none;
+  border: none;
+  color: var(--ink);
+  font-weight: 900;
+  font-size: 0.72rem;
+  cursor: pointer;
+  padding: 2px 4px;
+  flex-shrink: 0;
+}
 @keyframes malityPulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }

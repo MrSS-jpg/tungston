@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600;700;800&family=Noto+Color+Emoji&display=swap" rel="stylesheet">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/tailwind.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous">
   <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js" integrity="sha384-H+hy9ULve6xfxRkWIh/YOtvDdpXgV2fmAGQkIDTxIgZwNoaoBal14Di2YTMR6MzR" crossorigin="anonymous"></script>
@@ -413,12 +413,12 @@
                   </span>
                   <span>Build a responsive portfolio page</span>
                 </button>
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('/image Isometric brutalist aerospace reactor blueprint diagram')">
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Help me compare pros and cons and build a clear decision checklist.')">
                   <span class="prompt-chip__cat">
-                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                    IMAGE
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                    PLAN
                   </span>
-                  <span>Create a brutalist schematic diagram</span>
+                  <span>Compare options &amp; make a plan</span>
                 </button>
               </div>
             </div>
@@ -1367,7 +1367,7 @@
           <span class="mality-badge" aria-hidden="true">M</span>
           <div>
             <div class="mality-title">MALITY</div>
-            <div class="mality-sub">NAV HELPER · GPT-OSS 120B</div>
+            <div class="mality-sub">YOUR TUNGSTON GUIDE</div>
           </div>
         </div>
         <div class="mality-head-actions">
@@ -1394,6 +1394,11 @@
       </form>
     </div>
 
+    <div id="mality-nudge" class="mality-nudge hidden" role="status">
+      <span>Need a hand? Ask <strong>Mality</strong> how to chat, upload PDFs, or build apps!</span>
+      <button type="button" class="mality-nudge__close" onclick="dismissMalityNudge(event)" aria-label="Dismiss tip">[×]</button>
+    </div>
+
     <button
       type="button"
       id="mality-fab"
@@ -1401,11 +1406,12 @@
       onclick="toggleMalityPanel()"
       aria-expanded="false"
       aria-controls="mality-panel"
-      title="Ask Mality how to navigate Tungston"
+      title="Ask Mality how to use Tungston"
     >
       <span class="mality-fab__dot" aria-hidden="true"></span>
       <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      <span class="mality-fab__label">MALITY</span>
+      <span class="mality-fab__label">ASK MALITY</span>
+      <span class="mality-fab__badge">GUIDE</span>
     </button>
   </div>
 

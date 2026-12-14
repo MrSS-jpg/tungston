@@ -33,6 +33,7 @@ const PUBLIC_FILES = new Map([
   ['/builder.html', 'builder.html'],
   ['/forgery', 'forgery.html'],
   ['/forgery.html', 'forgery.html'],
+  ['/tailwind.css', 'tailwind.css'],
   ['/style.css', 'style.css'],
   ['/script.js', 'script.js'],
   ['/forgery.js', 'forgery.js'],

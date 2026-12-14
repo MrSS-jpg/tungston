@@ -1818,6 +1818,14 @@ function renderChatUI() {
   if (welcomeHero) welcomeHero.style.display = 'none';
   list.innerHTML = '';
 
+  if (msgs.length >= 20) {
+    const notice = document.createElement('div');
+    notice.className = 'notice-banner notice-banner--warn';
+    notice.style.marginBottom = '10px';
+    notice.innerHTML = '<span>[i] Long thread (' + msgs.length + ' msgs) — the AI keeps the latest 24 messages in memory. Click <strong>+ NEW</strong> anytime for a fresh topic.</span>';
+    list.appendChild(notice);
+  }
+
   msgs.forEach((msg, idx) => {
     const row = document.createElement('div');
     const isLatest = idx === msgs.length - 1;
@@ -3489,6 +3497,7 @@ window.addEventListener('DOMContentLoaded', () => {
   refreshHomeDropPill();
   loadShowcaseApps(false);
   loadFeedback();
+  initMalityNudge();
 });
 function openPublishModal(data) {
   const modal = document.getElementById('publish-modal');
@@ -4277,9 +4286,10 @@ function renderMalityMessages() {
     const chips = document.createElement('div');
     chips.className = 'mality-quick-list';
     [
-      'Where is voice speech-to-text?',
-      'Are any 3h Live Drop sites free?',
-      'How do I sync chats to my phone?',
+      'How do I build and share an app?',
+      'How do I connect Gmail or Notion?',
+      'How do I upload a PDF or image?',
+      'Which AI model should I pick?',
     ].forEach((q) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -4341,9 +4351,27 @@ function renderMalityMessages() {
   box.scrollTop = box.scrollHeight;
 }
 
+function initMalityNudge() {
+  const nudge = document.getElementById('mality-nudge');
+  if (!nudge) return;
+  try {
+    if (localStorage.getItem('tungston:mality_seen') === '1') return;
+  } catch (_) {}
+  setTimeout(() => {
+    if (!malityIsOpen) nudge.classList.remove('hidden');
+  }, 1800);
+}
+
+function dismissMalityNudge(e) {
+  if (e) e.stopPropagation();
+  document.getElementById('mality-nudge')?.classList.add('hidden');
+  try { localStorage.setItem('tungston:mality_seen', '1'); } catch (_) {}
+}
+
 function toggleMalityPanel(forceState) {
   const next = typeof forceState === 'boolean' ? forceState : !malityIsOpen;
   malityIsOpen = next;
+  if (next) dismissMalityNudge();
   const panel = document.getElementById('mality-panel');
   const fab = document.getElementById('mality-fab');
   if (panel) {

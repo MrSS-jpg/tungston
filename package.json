@@ -8,5 +8,9 @@
     "build": "node scripts/build-cf-worker.mjs",
     "check": "node scripts/check-syntax.mjs",
     "test": "node --test tests/security.test.mjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
   }
 }
