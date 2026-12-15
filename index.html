@@ -152,6 +152,10 @@
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
             <span>Upload File / PDF</span>
           </button>
+          <button type="button" class="quick-pill" onclick="switchView('playground')" title="Describe any app and watch AI build it live">
+            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span>Build an App</span>
+          </button>
           <button type="button" class="quick-pill" onclick="openSettingsModal('connectors')" title="Connect Gmail, Calendar, Drive, GitHub, or Notion">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
             <span>Connect Apps</span>
@@ -332,9 +336,8 @@
               <button type="button" id="ai-share-btn" class="pop-item" onclick="closeMenuPopovers(); shareActiveConversation()"><span>Share Chat Snapshot</span><span>/SHARE</span></button>
               <button type="button" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('session')"><span>Import / Export Chats</span><span>IMPORT</span></button>
               <button type="button" id="btn-auto-speak" class="pop-item" onclick="toggleContinuousVoiceReplies()"><span>Auto-Speak Replies</span><span id="auto-speak-word">OFF</span></button>
-              <button type="button" id="btn-open-settings" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal()"><span>API Keys &amp; Export</span><span id="byok-status-badge">SETTINGS</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openCmdPalette()"><span>Quick Palette</span><span>CTRL+K</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openAdminModal()"><span>Owner Telemetry</span><span>ADMIN</span></button>
+              <button type="button" id="btn-open-settings" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('connectors')"><span>Settings &amp; Connected Apps</span><span id="byok-status-badge">SETTINGS</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openCmdPalette()"><span>Quick Shortcuts</span><span>CTRL+K</span></button>
             </div>
           </div>
         </div>
@@ -1130,23 +1133,23 @@
       <div class="modal-header">
         <span id="settings-modal-title" class="modal-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>TOOLS &amp; API KEYS</span>
+          <span>SETTINGS &amp; APPS</span>
         </span>
         <button type="button" class="modal-close" onclick="closeSettingsModal()" aria-label="Close">[X]</button>
       </div>
 
       <div class="modal-content space-y-4">
         <div class="tab-strip">
-          <button type="button" id="set-tab-keys" onclick="setSettingsTab('keys')" class="tab-btn active">API KEYS (BYOK)</button>
+          <button type="button" id="set-tab-keys" onclick="setSettingsTab('keys')" class="tab-btn active">CUSTOM KEYS</button>
           <button type="button" id="set-tab-connectors" onclick="setSettingsTab('connectors')" class="tab-btn">CONNECTORS</button>
-          <button type="button" id="set-tab-session" onclick="setSettingsTab('session')" class="tab-btn">SESSION &amp; EXPORT</button>
-          <button type="button" id="set-tab-guide" onclick="setSettingsTab('guide')" class="tab-btn">COMMANDS</button>
+          <button type="button" id="set-tab-session" onclick="setSettingsTab('session')" class="tab-btn">CHATS &amp; BACKUP</button>
+          <button type="button" id="set-tab-guide" onclick="setSettingsTab('guide')" class="tab-btn">TIPS</button>
         </div>
 
         <!-- Tab 1: BYOK API Keys -->
         <div id="settings-pane-keys" class="space-y-3">
           <p class="text-xs opacity-80 leading-relaxed">
-            Tungston includes a shared Groq LPU, Google Gemini &amp; 16-key Tavily Web Search pool. Optionally override them with your own keys stored strictly in your browser <code class="inline-code">localStorage</code>.
+            Tungston already includes free built-in AI &amp; live web search. Only add your own API key below if you want higher personal limits (stored only in your browser).
           </p>
 
           <div class="field-group">
