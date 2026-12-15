@@ -2226,6 +2226,17 @@ body.canvas-focus-mode .mality-root {
   font-size: 0.7rem;
   font-weight: 800;
 }
+.pg-error-banner.hidden,
+.qr-card.hidden,
+.turnstile-wrap.hidden,
+.pg-code-wrap.hidden,
+.pg-drawer__body.hidden,
+.fg-scroll-pane.hidden,
+.field-group.hidden,
+.notice-banner.hidden,
+.form-error.hidden {
+  display: none;
+}
 .pg-error-fix-btn {
   border: 1.5px solid var(--line);
   background: var(--filament);
