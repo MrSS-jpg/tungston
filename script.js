@@ -2009,6 +2009,29 @@ async function handleChatSubmit(e) {
   stagedAttachments = [];
   renderStagedAttachments();
 
+  // Secret Easter Egg slash commands (local, zero API cost)
+  const lowerCmd = prompt.toLowerCase();
+  if (['/coffee', '/tungsten', '/74', '/flip'].includes(lowerCmd)) {
+    const convo = getActiveConversation();
+    convo.messages.push({ role: 'user', content: prompt, time: formatTime() });
+    let reply = '';
+    if (lowerCmd === '/coffee') {
+      reply = '```\n   ( (\n    ) )\n  ........\n  |      |]\n  \\      /\n   `----\'\n```\n**Fresh espresso brewed at 74 PSI.** Back to shipping!';
+    } else if (lowerCmd === '/flip') {
+      const flipped = document.body.style.transform === 'rotate(180deg)';
+      document.body.style.transition = 'transform 0.5s ease';
+      document.body.style.transform = flipped ? '' : 'rotate(180deg)';
+      reply = flipped ? 'Gravity restored! Welcome back right-side up.' : 'Gravity reversed! Type `/flip` again to flip back.';
+    } else {
+      reply = '**ELEMENT 74 // WOLFRAM (W)**\n- **Melting Point:** 3,422°C (highest of all pure metals)\n- **Density:** 19.25 g/cm³\n- **Built For:** Running heavy-duty AI & instant apps without melting.';
+    }
+    convo.messages.push({ role: 'assistant', content: reply, model: 'W-74 EASTER EGG', time: formatTime() });
+    saveConversations();
+    renderChatUI();
+    if (typeof playMechanicalClick === 'function') playMechanicalClick(780);
+    return;
+  }
+
   // Check Image Mode or /image command
   if (imageComposerMode || prompt.toLowerCase().startsWith('/image')) {
     const imgPrompt = prompt.replace(/^\/image\s*/i, '').trim();
@@ -4395,6 +4418,19 @@ async function sendMalityPrompt(rawText) {
   const text = String(rawText || '').trim().slice(0, 600);
   if (!text || malityBusy) return;
 
+  // Secret Mality easter eggs (instant local reply)
+  const lowMality = text.toLowerCase();
+  if (/^(tell me a secret|who made you|3422|tungsten secret)$/i.test(lowMality)) {
+    malityMessages.push({ role: 'user', content: text });
+    const secretReply = /who made you/i.test(lowMality)
+      ? 'I was forged in the Element 74 Foundry to keep Tungston friendly — try clicking the top-left W-74 badge 5 times or typing /coffee in Chat!'
+      : 'Psst... try the Konami Code (↑ ↑ ↓ ↓ ← → ← → B A), type "barrel roll" in Ctrl+K, or send /flip in AI Chat.';
+    malityMessages.push({ role: 'assistant', content: secretReply });
+    renderMalityMessages();
+    if (typeof playMechanicalClick === 'function') playMechanicalClick(840);
+    return;
+  }
+
   malityBusy = true;
   const sendBtn = document.getElementById('mality-send-btn');
   if (sendBtn) sendBtn.disabled = true;
@@ -5723,7 +5759,15 @@ function renderCmdPaletteResults(query) {
     tag: `${(c.messages || []).length} MSGS`,
     run: () => { switchView('ai', true); switchConversation(c.id); },
   }));
-  const matches = [...baseCmds, ...threadCmds].filter((item) => !q || item.label.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q));
+  const secretCmds = [];
+  if (q === '42') {
+    secretCmds.push({ label: 'Answer to the Ultimate Question of Life, the Universe, and Everything', tag: '42', run: () => showToast('42. Always bring a towel.') });
+  } else if (q === 'barrel roll') {
+    secretCmds.push({ label: 'Do a Barrel Roll!', tag: 'SPIN', run: () => triggerBarrelRoll() });
+  } else if (q === 'matrix') {
+    secretCmds.push({ label: 'Enter the W-74 Matrix Shutter', tag: '74', run: () => triggerOverclockEgg() });
+  }
+  const matches = [...baseCmds, ...threadCmds, ...secretCmds].filter((item) => !q || item.label.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q) || secretCmds.includes(item));
   cmdPaletteState.matches = matches.slice(0, 12);
   cmdPaletteState.active = -1;
   box.textContent = '';
@@ -5831,6 +5875,66 @@ updateFeedbackStarTabIndex();
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.popover-wrap')) closeMenuPopovers();
 });
+
+// ---- Fun Hidden Easter Eggs (Zero UI Clutter) ----
+function triggerBarrelRoll() {
+  document.body.style.transition = 'transform 0.9s ease-in-out';
+  document.body.style.transform = 'rotate(360deg)';
+  showToast('W-74 BARREL ROLL!');
+  setTimeout(() => {
+    document.body.style.transition = '';
+    document.body.style.transform = '';
+  }, 950);
+}
+
+function triggerOverclockEgg() {
+  if (typeof playMechanicalClick === 'function') {
+    playMechanicalClick(523);
+    setTimeout(() => playMechanicalClick(659), 90);
+    setTimeout(() => playMechanicalClick(784), 180);
+  }
+  document.body.style.transition = 'filter 0.25s ease';
+  document.body.style.filter = 'saturate(1.6) contrast(1.08)';
+  showToast('W-74 OVERCLOCK UNLOCKED — Filament glowing at 3,422°C!');
+  setTimeout(() => { document.body.style.filter = ''; }, 3200);
+}
+
+(() => {
+  // 1. Konami Code: ↑ ↑ ↓ ↓ ← → ← → B A
+  const seq = ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a'];
+  let pos = 0;
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (k === seq[pos]) {
+      pos++;
+      if (pos === seq.length) {
+        pos = 0;
+        triggerOverclockEgg();
+      }
+    } else {
+      pos = k === seq[0] ? 1 : 0;
+    }
+  });
+
+  // 2. 5x fast clicks on topbar W-74 logo
+  const logoBtn = document.querySelector('.topbar .elemtag');
+  const numEl = document.querySelector('.topbar .elemtag__num');
+  let clicks = 0;
+  let timer = null;
+  logoBtn?.addEventListener('click', () => {
+    clicks++;
+    clearTimeout(timer);
+    timer = setTimeout(() => { clicks = 0; }, 1400);
+    if (clicks >= 5) {
+      clicks = 0;
+      if (numEl) {
+        numEl.textContent = '3422°';
+        setTimeout(() => { numEl.textContent = '74'; }, 3000);
+      }
+      showToast('Element 74 (Wolfram / Tungsten): Highest melting point of all pure metals!');
+    }
+  });
+})();
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
