@@ -2009,20 +2009,35 @@ async function handleChatSubmit(e) {
   stagedAttachments = [];
   renderStagedAttachments();
 
-  // Secret Easter Egg slash commands (local, zero API cost)
+  // Secret Easter Egg slash commands (local, zero API cost, works on mobile & desktop)
   const lowerCmd = prompt.toLowerCase();
-  if (['/coffee', '/tungsten', '/74', '/flip'].includes(lowerCmd)) {
+  if (['/coffee', '/tungsten', '/74', '/flip', '/roll', '/matrix', '/party', '/disco', '/retro', '/confetti'].includes(lowerCmd)) {
     const convo = getActiveConversation();
     convo.messages.push({ role: 'user', content: prompt, time: formatTime() });
     let reply = '';
     if (lowerCmd === '/coffee') {
-      reply = '```\n   ( (\n    ) )\n  ........\n  |      |]\n  \\      /\n   `----\'\n```\n**Fresh espresso brewed at 74 PSI.** Back to shipping!';
+      reply = '```\n   ( (\n    ) )\n  ........\n  |      |]\n  \\      /\n   `----\'\n```\n**Fresh espresso brewed at 3,422°C.** Back to shipping!';
+      triggerConfettiEgg(18);
     } else if (lowerCmd === '/flip') {
-      const flipped = document.body.style.transform === 'rotate(180deg)';
-      document.body.style.transition = 'transform 0.5s ease';
-      document.body.style.transform = flipped ? '' : 'rotate(180deg)';
-      reply = flipped ? 'Gravity restored! Welcome back right-side up.' : 'Gravity reversed! Type `/flip` again to flip back.';
+      const flipped = document.documentElement.classList.toggle('tungston-flipped');
+      reply = flipped ? 'Gravity reversed! Type `/flip` again to fix.' : 'Gravity restored! Welcome back right-side up.';
+    } else if (lowerCmd === '/roll') {
+      triggerBarrelRoll();
+      reply = 'Doing a W-74 barrel roll!';
+    } else if (lowerCmd === '/matrix') {
+      triggerMatrixRainEgg();
+      reply = 'Entering the W-74 Matrix (click anywhere on the rain to exit early).';
+    } else if (lowerCmd === '/party' || lowerCmd === '/disco') {
+      triggerDiscoEgg();
+      reply = 'Disco mode activated across all 6 Brutalist tones!';
+    } else if (lowerCmd === '/retro') {
+      const crtOn = document.documentElement.classList.toggle('tungston-crt');
+      reply = crtOn ? 'Retro CRT scanlines **ON**. Type `/retro` again to turn off.' : 'Retro CRT scanlines **OFF**.';
+    } else if (lowerCmd === '/confetti') {
+      triggerConfettiEgg(55);
+      reply = 'Confetti launched!';
     } else {
+      triggerConfettiEgg(30);
       reply = '**ELEMENT 74 // WOLFRAM (W)**\n- **Melting Point:** 3,422°C (highest of all pure metals)\n- **Density:** 19.25 g/cm³\n- **Built For:** Running heavy-duty AI & instant apps without melting.';
     }
     convo.messages.push({ role: 'assistant', content: reply, model: 'W-74 EASTER EGG', time: formatTime() });
@@ -4418,13 +4433,26 @@ async function sendMalityPrompt(rawText) {
   const text = String(rawText || '').trim().slice(0, 600);
   if (!text || malityBusy) return;
 
-  // Secret Mality easter eggs (instant local reply)
+  // Secret Mality easter eggs (instant local reply + live visual effects)
   const lowMality = text.toLowerCase();
-  if (/^(tell me a secret|who made you|3422|tungsten secret)$/i.test(lowMality)) {
+  if (/\b(tell me a secret|who made you|3422|tungsten secret|party|disco|matrix|barrel roll|confetti)\b/i.test(lowMality)) {
     malityMessages.push({ role: 'user', content: text });
-    const secretReply = /who made you/i.test(lowMality)
-      ? 'I was forged in the Element 74 Foundry to keep Tungston friendly — try clicking the top-left W-74 badge 5 times or typing /coffee in Chat!'
-      : 'Psst... try the Konami Code (↑ ↑ ↓ ↓ ← → ← → B A), type "barrel roll" in Ctrl+K, or send /flip in AI Chat.';
+    let secretReply = 'Try typing `/matrix`, `/party`, `/retro`, `/roll`, `/flip`, `/confetti`, or `/coffee` in AI Chat — or click the top-left W-74 badge 5 times!';
+    if (/party|disco/i.test(lowMality)) {
+      triggerDiscoEgg();
+      secretReply = 'Disco lightshow launched! You can also type `/party` in AI Chat anytime.';
+    } else if (/matrix/i.test(lowMality)) {
+      triggerMatrixRainEgg();
+      secretReply = 'Entering the Element 74 Matrix! Click anywhere on the rain to close.';
+    } else if (/barrel roll/i.test(lowMality)) {
+      triggerBarrelRoll();
+      secretReply = 'W-74 Barrel Roll!';
+    } else if (/confetti/i.test(lowMality)) {
+      triggerConfettiEgg(50);
+      secretReply = 'Boom — Brutalist confetti!';
+    } else if (/who made you/i.test(lowMality)) {
+      secretReply = 'I was forged in the Element 74 Foundry to keep Tungston friendly. Try `/party`, `/matrix`, or `/retro` in Chat!';
+    }
     malityMessages.push({ role: 'assistant', content: secretReply });
     renderMalityMessages();
     if (typeof playMechanicalClick === 'function') playMechanicalClick(840);
@@ -5760,12 +5788,20 @@ function renderCmdPaletteResults(query) {
     run: () => { switchView('ai', true); switchConversation(c.id); },
   }));
   const secretCmds = [];
-  if (q === '42') {
-    secretCmds.push({ label: 'Answer to the Ultimate Question of Life, the Universe, and Everything', tag: '42', run: () => showToast('42. Always bring a towel.') });
-  } else if (q === 'barrel roll') {
+  if (q.includes('42')) {
+    secretCmds.push({ label: 'Answer to the Ultimate Question (42)', tag: '42', run: () => { triggerConfettiEgg(42); showToast('42. Always bring a towel.'); } });
+  }
+  if (q.includes('barrel') || q.includes('roll')) {
     secretCmds.push({ label: 'Do a Barrel Roll!', tag: 'SPIN', run: () => triggerBarrelRoll() });
-  } else if (q === 'matrix') {
-    secretCmds.push({ label: 'Enter the W-74 Matrix Shutter', tag: '74', run: () => triggerOverclockEgg() });
+  }
+  if (q.includes('matrix')) {
+    secretCmds.push({ label: 'Enter the W-74 Matrix Rain', tag: '74', run: () => triggerMatrixRainEgg() });
+  }
+  if (q.includes('party') || q.includes('disco')) {
+    secretCmds.push({ label: 'Start Brutalist Disco Mode', tag: 'FUN', run: () => triggerDiscoEgg() });
+  }
+  if (q.includes('retro') || q.includes('crt')) {
+    secretCmds.push({ label: 'Toggle Retro CRT Scanlines', tag: 'CRT', run: () => { const on = document.documentElement.classList.toggle('tungston-crt'); showToast(on ? 'CRT Scanlines ON' : 'CRT Scanlines OFF'); } });
   }
   const matches = [...baseCmds, ...threadCmds, ...secretCmds].filter((item) => !q || item.label.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q) || secretCmds.includes(item));
   cmdPaletteState.matches = matches.slice(0, 12);
@@ -5878,13 +5914,86 @@ document.addEventListener('click', (e) => {
 
 // ---- Fun Hidden Easter Eggs (Zero UI Clutter) ----
 function triggerBarrelRoll() {
-  document.body.style.transition = 'transform 0.9s ease-in-out';
-  document.body.style.transform = 'rotate(360deg)';
+  document.documentElement.classList.remove('tungston-barrel-roll');
+  void document.documentElement.offsetWidth;
+  document.documentElement.classList.add('tungston-barrel-roll');
   showToast('W-74 BARREL ROLL!');
-  setTimeout(() => {
-    document.body.style.transition = '';
-    document.body.style.transform = '';
-  }, 950);
+  setTimeout(() => document.documentElement.classList.remove('tungston-barrel-roll'), 950);
+}
+
+function triggerConfettiEgg(count = 45) {
+  const colors = ['#FFB800', '#2563EB', '#E11D48', '#10B981', '#7C3AED', '#EEEEE6'];
+  for (let i = 0; i < count; i++) {
+    const piece = document.createElement('span');
+    piece.className = 'egg-confetti-piece';
+    const size = 7 + Math.floor(Math.random() * 8);
+    piece.style.width = `${size}px`;
+    piece.style.height = `${size}px`;
+    piece.style.left = `${Math.random() * 98}vw`;
+    piece.style.background = colors[i % colors.length];
+    piece.style.animationDelay = `${(Math.random() * 0.45).toFixed(2)}s`;
+    piece.style.animationDuration = `${(1.8 + Math.random() * 1.1).toFixed(2)}s`;
+    document.body.appendChild(piece);
+    setTimeout(() => piece.remove(), 3400);
+  }
+}
+
+let discoTimer = null;
+function triggerDiscoEgg() {
+  if (discoTimer) return;
+  const tones = ['gold', 'cobalt', 'vermilion', 'phosphor', 'violet'];
+  const original = document.documentElement.dataset.tone || 'gold';
+  let step = 0;
+  showToast('W-74 DISCO MODE!');
+  discoTimer = setInterval(() => {
+    const t = tones[step % tones.length];
+    if (t === 'gold') delete document.documentElement.dataset.tone;
+    else document.documentElement.dataset.tone = t;
+    if (typeof playMechanicalClick === 'function') playMechanicalClick(440 + (step % 5) * 90);
+    step++;
+    if (step >= 12) {
+      clearInterval(discoTimer);
+      discoTimer = null;
+      if (original === 'gold') delete document.documentElement.dataset.tone;
+      else document.documentElement.dataset.tone = original;
+    }
+  }, 300);
+}
+
+function triggerMatrixRainEgg() {
+  document.querySelector('.egg-matrix-canvas')?.remove();
+  const canvas = document.createElement('canvas');
+  canvas.className = 'egg-matrix-canvas';
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+  const cols = Math.max(10, Math.floor(canvas.width / 16));
+  const drops = Array(cols).fill(1);
+  const chars = 'W74TUNGSTON01アイウエオカキクケコ⚡';
+  let alive = true;
+  const cleanup = () => {
+    alive = false;
+    canvas.remove();
+  };
+  canvas.onclick = cleanup;
+  setTimeout(cleanup, 8000);
+  const draw = () => {
+    if (!alive || !ctx) return;
+    ctx.fillStyle = 'rgba(11, 12, 13, 0.14)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.font = 'bold 14px monospace';
+    for (let i = 0; i < drops.length; i++) {
+      const ch = chars[Math.floor(Math.random() * chars.length)];
+      ctx.fillStyle = i % 5 === 0 ? '#FFB800' : '#10B981';
+      ctx.fillText(ch, i * 16, drops[i] * 16);
+      if (drops[i] * 16 > canvas.height && Math.random() > 0.975) drops[i] = 0;
+      drops[i]++;
+    }
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+  showToast('W-74 MATRIX RAIN — click anywhere to exit');
 }
 
 function triggerOverclockEgg() {
@@ -5893,10 +6002,8 @@ function triggerOverclockEgg() {
     setTimeout(() => playMechanicalClick(659), 90);
     setTimeout(() => playMechanicalClick(784), 180);
   }
-  document.body.style.transition = 'filter 0.25s ease';
-  document.body.style.filter = 'saturate(1.6) contrast(1.08)';
-  showToast('W-74 OVERCLOCK UNLOCKED — Filament glowing at 3,422°C!');
-  setTimeout(() => { document.body.style.filter = ''; }, 3200);
+  triggerConfettiEgg(50);
+  showToast('W-74 OVERCLOCK UNLOCKED — Melting point: 3,422°C!');
 }
 
 (() => {
@@ -5931,7 +6038,7 @@ function triggerOverclockEgg() {
         numEl.textContent = '3422°';
         setTimeout(() => { numEl.textContent = '74'; }, 3000);
       }
-      showToast('Element 74 (Wolfram / Tungsten): Highest melting point of all pure metals!');
+      triggerOverclockEgg();
     }
   });
 })();
