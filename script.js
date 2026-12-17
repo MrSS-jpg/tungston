@@ -6159,14 +6159,14 @@ document.addEventListener('keydown', (e) => {
 // ---- 3D Tactile Brutalist Micro-Tilt Physics (Respects Reduced Motion & Touch) ----
 (() => {
   if (typeof window === 'undefined') return;
-  const canHover = window.matchMedia && window.matchMedia('(hover: hover)').matches;
   const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!canHover || reduced) return;
+  if (reduced) return;
 
   let activeCard = null;
   const TILT_SELECTOR = '.station, .showcase-card, .feedback-card, .prompt-chip, .bp-card, .member-card';
 
   document.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
     const card = e.target?.closest?.(TILT_SELECTOR);
     if (activeCard && activeCard !== card) {
       activeCard.style.transform = '';
