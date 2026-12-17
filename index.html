@@ -137,7 +137,7 @@
             id="home-chat-input"
             type="text"
             class="home-composer__input"
-            placeholder="Ask Tungston AI anything..."
+            placeholder="Ask anything, or say 'draw a...' to create an image..."
             autocomplete="off"
           />
           <button type="button" id="home-mic-btn" class="home-composer__mic tool-mic" onclick="toggleVoicePrompt('home-chat-input', 'home-mic-btn')" title="Speak prompt" aria-label="Voice input on Home">
@@ -377,7 +377,7 @@
               <div class="chat-welcome__badge">TUNGSTON AI // ELEMENT 74</div>
               <h2 class="chat-welcome__title">WHAT CAN I HELP WITH?</h2>
               <p class="chat-welcome__desc" id="chat-welcome-status">
-                Type a message below — live web search and .md / .txt file uploads work right out of the box.
+                Type a message below — live web search, file uploads, and automatic image generation work right out of the box.
               </p>
 
               <div class="prompt-suggestions">
@@ -442,7 +442,7 @@
                       <button type="button" id="btn-connector-pull" class="pop-item" onclick="closeMenuPopovers(); openConnectorPullModal()"><span>Pull from Connected App</span><span>+APP</span></button>
                       <button type="button" id="btn-connector-manage" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('connectors')"><span>Manage App Connectors</span><span>APPS</span></button>
                       <button type="button" id="btn-project-context" class="pop-item" onclick="closeMenuPopovers(); openProjectsModal()"><span>Project Context Folder</span><span id="active-project-label">PROJECT</span></button>
-                      <button type="button" id="btn-image-mode" class="pop-item" onclick="closeMenuPopovers(); toggleImageComposerMode()"><span>Create Image (/image)</span><span>/IMAGE</span></button>
+                      <button type="button" id="btn-image-mode" class="pop-item" onclick="closeMenuPopovers(); toggleImageComposerMode()"><span>Force Image Mode</span><span>IMG</span></button>
                     </div>
                   </div>
                   <button type="button" id="btn-web-search" class="tool-toggle active" onclick="cycleWebSearchMode()" title="Cycle Live Web Search (Auto / On / Off)">
@@ -607,7 +607,7 @@
             <button type="button" class="focus-exit-fab" onclick="toggleFocusMode()">[X] EXIT FOCUS</button>
             <div id="pg-build-overlay" class="pg-build-overlay hidden" aria-live="polite">
               <div class="pg-build-overlay__card">
-                <div class="stream-status-pill"><span class="stream-status-dot"></span><span>BUILDING STANDALONE HTML5...</span></div>
+                <div class="stream-status-pill"><span class="stream-status-dot"></span><span id="pg-build-status-text">BUILDING STANDALONE HTML5...</span></div>
                 <div id="pg-stream-bytes" class="pg-build-overlay__meta">0 bytes generated</div>
               </div>
             </div>

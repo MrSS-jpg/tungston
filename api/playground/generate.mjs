@@ -2,6 +2,7 @@ import {
   checkDurableRateLimit,
   getClientIp,
   getCorsHeaders,
+  isGeminiModel,
   isOriginAllowed,
   isValidByokKeyFormat,
   sanitizeByokProvider,
@@ -34,6 +35,8 @@ CRITICAL OUTPUT SPECIFICATIONS:
      * Always wrap \`Tungston.save\` / \`Tungston.load\` calls in \`try/catch\` with user feedback and guard \`if (window.Tungston)\` cleanly.
 7. INTERNAL NAVIGATION & LOGOS:
    - For navbar brand logos, links, and section buttons inside a single-file app, ALWAYS use \`#top\`, \`#section-id\`, or JavaScript view state. NEVER use \`href="/"\`, \`href="index.html"\`, or relative multi-page paths like \`/about\`.
+8. CONCISE COMPLETE EXECUTION:
+   - Keep the entire HTML document concise, focused, and clean (~180-450 lines) without redundant boilerplate or huge inline SVG blocks so the response builds quickly and ALWAYS closes cleanly with </body></html>.
 
 ITERATIVE REVISIONS:
 If the user provides existing HTML with an update request, modify and enhance that existing HTML precisely according to their instruction while preserving existing functional features. Always output the entire updated <!DOCTYPE html> document.`;
@@ -84,9 +87,20 @@ export default async function handler(req) {
     const userPrompt = body.prompt.trim().slice(0, 4000);
     const fixError = typeof body.fixError === 'string' ? body.fixError.trim().slice(0, 800) : '';
     const existingHtml = typeof body.existingHtml === 'string' ? body.existingHtml.slice(0, 80000) : '';
-    const ALLOWED_PG_MODELS = new Set(['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3-flash-preview', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    const ALLOWED_PG_MODELS = new Set([
+      'gemini-3-flash-preview',
+      'openai/gpt-oss-120b',
+      'qwen/qwen3.8-27b',
+      'openai/gpt-oss-20b',
+      'nvidia/nemotron-3.5-lightning:free',
+      'gemini-flash-lite-latest',
+      'gemini-flash-latest',
+    ]);
     const useJev = !byokKey && (!body.model || body.model === 'jev-auto');
-    const chosenModel = ALLOWED_PG_MODELS.has(body.model) ? body.model : 'gemini-flash-lite-latest';
+    const chosenModel = ALLOWED_PG_MODELS.has(body.model) ? body.model : 'gemini-3-flash-preview';
+    const excludeModels = Array.isArray(body.excludeModels)
+      ? body.excludeModels.slice(0, 8).map((m) => String(m || '').trim()).filter(Boolean)
+      : [];
     const messages = [];
 
     if (existingHtml && fixError) {
@@ -109,7 +123,12 @@ export default async function handler(req) {
     let stream = null;
     let routedModel = chosenModel;
     if (useJev) {
-      const plan = selectPlaygroundJevPlan(userPrompt, Boolean(existingHtml && !fixError), Boolean(existingHtml && fixError));
+      const plan = selectPlaygroundJevPlan(
+        userPrompt,
+        Boolean(existingHtml && !fixError),
+        Boolean(existingHtml && fixError),
+        excludeModels
+      );
       let lastErr = null;
       for (const cand of plan.candidates) {
         try {
@@ -118,7 +137,7 @@ export default async function handler(req) {
             modelOverride: cand.model,
             strictModel: true,
             temperature: 0.4,
-            max_tokens: 8192,
+            max_tokens: isGeminiModel(cand.model) ? 16384 : 8192,
           });
           routedModel = cand.model;
           break;
@@ -134,7 +153,7 @@ export default async function handler(req) {
         byokApiKey: byokKey,
         byokProvider,
         temperature: 0.4,
-        max_tokens: 8192,
+        max_tokens: isGeminiModel(chosenModel) || byokProvider === 'gemini' ? 16384 : 8192,
       });
     }
 

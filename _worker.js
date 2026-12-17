@@ -1089,29 +1089,84 @@ function selectJevRoutePlan(messages = [], options = {}) {
   return { tier, candidates };
 }
 
-function selectPlaygroundJevPlan(prompt = '', isRefine = false, isFix = false) {
+function selectPlaygroundJevPlan(prompt = '', isRefine = false, isFix = false, excludeModels = []) {
   const avail = getProviderAvailability();
+  const excluded = new Set(Array.isArray(excludeModels) ? excludeModels.map((m) => String(m || '').trim()).filter(Boolean) : []);
   const text = String(prompt || '').toLowerCase();
   let tier = 'BUILD';
-  let ranked = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'qwen/qwen3.8-27b'];
+  // Prioritize complete, fast HTML builders first; keep flash-lite/flash-latest as trailing fallbacks
+  // because they have higher mid-stream truncation/thinking-stall rates on full single-file apps.
+  let ranked = ['gemini-3-flash-preview', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
 
   if (isFix) {
     tier = 'FIX';
-    ranked = ['qwen/qwen3.8-27b', 'gemini-3-flash-preview', 'gemini-flash-lite-latest'];
+    ranked = ['openai/gpt-oss-120b', 'gemini-3-flash-preview', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
   } else if (isRefine || /\b(3d|webgl|three\.js|canvas|game|synth|audio|physics|particle|dashboard|editor|studio)\b/.test(text)) {
     tier = 'STUDIO';
-    ranked = ['gemini-3-flash-preview', 'gemini-flash-latest', 'qwen/qwen3.8-27b', 'gemini-flash-lite-latest'];
+    ranked = ['gemini-3-flash-preview', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'nvidia/nemotron-3.5-lightning:free'];
   }
 
   const seen = new Set();
   const candidates = [];
-  for (const model of [...ranked, 'gemini-flash-lite-latest', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b']) {
-    if (seen.has(model)) continue;
+  for (const model of [...ranked, 'gemini-3-flash-preview', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'nvidia/nemotron-3.5-lightning:free', 'gemini-flash-lite-latest']) {
+    if (seen.has(model) || excluded.has(model)) continue;
     seen.add(model);
     const meta = detectProviderForModel(model);
     if (avail[meta.provider]) candidates.push({ model, provider: meta.provider, tier });
   }
   return { tier, candidates };
+}
+
+const AUTO_IMG_CREATE_VERBS = '(?:generate|create|make|draw|paint|sketch|render|illustrate|design|craft|produce|imagine|visualize|visualise|depict)';
+const AUTO_IMG_VISUAL_NOUNS = '(?:images?|pictures?|pics?|photos?|photographs?|illustrations?|paintings?|drawings?|sketches?|artworks?|portraits?|avatars?|pfps?|wallpapers?|banners?|posters?|logos?|icons?|stickers?|memes?|thumbnails?|concept\\s*art|3d\\s*renders?|digital\\s*art)';
+
+function shouldAutoGenerateImage(prompt, attachments = [], modelId = 'jev-auto') {
+  if ((modelId || 'jev-auto').trim().toLowerCase() !== 'jev-auto') return false;
+  const raw = String(prompt || '').trim();
+  if (!raw || raw.length < 4 || raw.length > 500) return false;
+  if (raw.startsWith('/')) return false;
+  if (/```[\s\S]*```/.test(raw)) return false;
+  if (Array.isArray(attachments) && attachments.some((a) => a && (a.dataUrl || String(a.mimeType || '').startsWith('image/')))) {
+    return false;
+  }
+
+  const lower = raw.toLowerCase();
+  if (/\b(website|webpage|web\s*app|webapp|landing\s*page|portfolio|dashboard|html|css|javascript|typescript|python|react|vue|svelte|tailwind|regex|sql|api|script|code|function|component|tag|<img>|ascii|mermaid|flowchart|codebase|markdown|latex|equation|spreadsheet)\b/i.test(lower)) {
+    return false;
+  }
+  if (/^\s*(?:how\s+(?:do|to|can|does)|what\s+(?:is|are|does)|why\s+(?:is|are|do|does)|when\s+|where\s+|who\s+|explain|describe|analyze|analyse|summarize|compare|identify|inspect|detect|classify|find\s+(?:an?\s+)?(?:image|picture|photo)|search\s+(?:for\s+)?(?:images?|pictures?|photos?)|resize|compress|convert|crop|upscale|encode|decode|base64)\b/i.test(lower)) {
+    return false;
+  }
+  if (/\b(?:draw\s+(?:conclusions?|comparisons?|parallels?|lines?\s+between|attention)|paint\s+(?:a\s+)?(?:clear\s+)?picture\s+of\s+(?:the\s+)?(?:economy|situation|market)|big\s+picture|mental\s+picture|(?:in|from|on)\s+this\s+(?:image|photo|picture)|attached\s+(?:image|photo|picture)|uploaded\s+(?:image|photo|picture))\b/i.test(lower)) {
+    return false;
+  }
+
+  if (new RegExp(`\\b${AUTO_IMG_CREATE_VERBS}\\s+(?:me\\s+)?(?:an?\\s+|some\\s+|more\\s+|another\\s+)?(?:[a-z0-9-]+\\s+){0,4}${AUTO_IMG_VISUAL_NOUNS}\\b`, 'i').test(lower)) {
+    return true;
+  }
+  if (/^(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?(?:please\s+|pls\s+|just\s+|now\s+)?(?:draw|paint|sketch|illustrate|visualize|visualise)\s+(?:me\s+)?(?:an?\s+|the\s+)?\S+/i.test(lower)) {
+    return true;
+  }
+  if (new RegExp(`^(?:(?:i\\s+(?:want|need)|give\\s+me|show\\s+me|let'?s\\s+(?:make|create|generate|see)|can\\s+i\\s+get)\\s+)?(?:an?\\s+)?(?:[a-z0-9-]+\\s+){0,3}${AUTO_IMG_VISUAL_NOUNS}\\s+(?:of|for|showing|with|featuring|depicting|about)\\b`, 'i').test(lower)) {
+    return true;
+  }
+  if (new RegExp(`^${AUTO_IMG_VISUAL_NOUNS}\\s*[:\\-]\\s*\\S+`, 'i').test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+function extractAutoImagePrompt(prompt) {
+  let out = String(prompt || '').trim();
+  out = out.replace(/^(?:(?:hey|hi)\s+(?:tungston|ai)[,!\s]+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?|(?:please|pls)\s+/i, '').trim();
+  out = out.replace(/^(?:i\s+(?:want|need)|give\s+me|show\s+me|can\s+i\s+get|let'?s\s+(?:make|create|generate))\s+/i, '').trim();
+  out = out.replace(
+    /^(?:(?:generate|create|make|draw|paint|sketch|render|illustrate|design|craft|produce|imagine|visualize|visualise|depict)\s+(?:me\s+)?)?(?:an?\s+|some\s+)?(?:images?|pictures?|pics?|photos?|photographs?|artworks?)\s+(?:of|showing|with|featuring|depicting|about)\s+/i,
+    ''
+  ).trim();
+  out = out.replace(/^(?:generate|create|make|draw|design|craft|produce|render|imagine|visualize|visualise|depict)\s+(?:me\s+)?/i, '').trim();
+  out = out.replace(/[?.!]+$/, '').trim();
+  return out || String(prompt || '').trim();
 }
 
 function resolveGroqModel(requested, fallback = 'qwen/qwen3.8-27b') {
@@ -1375,6 +1430,68 @@ function toGeminiContents(messages) {
     });
 }
 
+async function readStreamChunkWithTimeout(reader, timeoutMs = 22_000) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Upstream stream idle timeout')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function pipeSseTextStream(rawBody, onEvent, idleMs = 22_000) {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    async start(controller) {
+      const reader = rawBody.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      const emitLine = (rawLine) => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === '[DONE]') return;
+        let data;
+        try {
+          data = JSON.parse(jsonStr);
+        } catch {
+          return;
+        }
+        onEvent(data, (text) => {
+          if (text) controller.enqueue(encoder.encode(text));
+        });
+      };
+
+      try {
+        while (true) {
+          const { done, value } = await readStreamChunkWithTimeout(reader, idleMs);
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              for (const rem of buffer.split(/\r?\n/)) emitLine(rem);
+            }
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+          for (const line of lines) emitLine(line);
+        }
+      } catch {
+        reader.cancel().catch(() => {});
+        controller.enqueue(encoder.encode('\n\n[stream error: connection interrupted]'));
+      } finally {
+        controller.close();
+      }
+    },
+  });
+}
+
 async function streamGeminiCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
   const candidateKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
@@ -1389,7 +1506,9 @@ async function streamGeminiCompletion(messages, system, options = {}) {
   }
 
   const chosen = resolveGeminiModel(options.modelOverride, 'gemini-3-flash-preview');
-  const candidateModels = [chosen, ...ACTIVE_GEMINI_MODELS.filter((x) => x !== chosen)];
+  const candidateModels = options.strictModel
+    ? [chosen]
+    : [chosen, ...ACTIVE_GEMINI_MODELS.filter((x) => x !== chosen)];
   const contents = toGeminiContents(messages);
 
   let activeRes = null;
@@ -1408,11 +1527,19 @@ async function streamGeminiCompletion(messages, system, options = {}) {
         };
         if (system) payload.systemInstruction = { parts: [{ text: system }] };
 
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': keyToTry },
-          body: JSON.stringify(payload),
-        });
+        const firstByteController = new AbortController();
+        const firstByteTimer = setTimeout(() => firstByteController.abort(), 18_000);
+        let res;
+        try {
+          res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': keyToTry },
+            body: JSON.stringify(payload),
+            signal: firstByteController.signal,
+          });
+        } finally {
+          clearTimeout(firstByteTimer);
+        }
 
         if (res.ok && res.body) {
           activeRes = res;
@@ -1442,40 +1569,16 @@ async function streamGeminiCompletion(messages, system, options = {}) {
     throw new Error(lastErr || 'All Gemini key pool accounts exhausted.');
   }
 
-  const encoder = new TextEncoder();
-  return new ReadableStream({
-    async start(controller) {
-      const reader = activeRes.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
-          for (const line of lines) {
-            if (!line.startsWith('data: ')) continue;
-            const jsonStr = line.slice(6).trim();
-            if (!jsonStr || jsonStr === '[DONE]') continue;
-            try {
-              const data = JSON.parse(jsonStr);
-              const parts = data?.candidates?.[0]?.content?.parts || [];
-              for (const part of parts) {
-                if (!part?.thought && typeof part?.text === 'string' && part.text) {
-                  controller.enqueue(encoder.encode(part.text));
-                }
-              }
-            } catch {}
-          }
-        }
-      } catch {
-        controller.enqueue(encoder.encode('\n\n[stream error: connection interrupted]'));
-      } finally {
-        controller.close();
-      }
-    },
+  return pipeSseTextStream(activeRes.body, (data, emit) => {
+    if (data?.error?.message) throw new Error(String(data.error.message));
+    const cand = data?.candidates?.[0];
+    const parts = cand?.content?.parts || [];
+    for (const part of parts) {
+      if (!part?.thought && typeof part?.text === 'string' && part.text) emit(part.text);
+    }
+    if (cand?.finishReason && ['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII'].includes(cand.finishReason)) {
+      throw new Error(`Gemini stopped: ${cand.finishReason}`);
+    }
   });
 }
 
@@ -1547,35 +1650,9 @@ async function streamCloudflareAiCompletion(messages, system, options = {}) {
     throw new Error(lastErr || 'Cloudflare Workers AI temporarily unavailable.');
   }
 
-  const encoder = new TextEncoder();
-  return new ReadableStream({
-    async start(controller) {
-      const reader = rawStream.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/);
-          buffer = lines.pop() ?? '';
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith('data:') || line === 'data: [DONE]' || line === 'data:[DONE]') continue;
-            try {
-              const data = JSON.parse(line.slice(5).trim());
-              const delta = data?.response ?? data?.result?.response ?? data?.choices?.[0]?.delta?.content;
-              if (delta) controller.enqueue(encoder.encode(delta));
-            } catch {}
-          }
-        }
-      } catch {
-        controller.enqueue(encoder.encode('\n\n[stream error: connection interrupted]'));
-      } finally {
-        controller.close();
-      }
-    },
+  return pipeSseTextStream(rawStream, (data, emit) => {
+    const delta = data?.response ?? data?.result?.response ?? data?.choices?.[0]?.delta?.content;
+    if (delta) emit(delta);
   });
 }
 
@@ -1766,35 +1843,10 @@ async function streamCompletion(messages, system, options = {}) {
     throw new Error(lastErr || `All ${cfg.provider} key pool accounts exhausted.`);
   }
 
-  const encoder = new TextEncoder();
-  return new ReadableStream({
-    async start(controller) {
-      const reader = activeRes.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/);
-          buffer = lines.pop() ?? '';
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith('data:') || line === 'data: [DONE]' || line === 'data:[DONE]') continue;
-            try {
-              const data = JSON.parse(line.slice(5).trim());
-              const delta = data?.choices?.[0]?.delta?.content;
-              if (delta) controller.enqueue(encoder.encode(delta));
-            } catch {}
-          }
-        }
-      } catch {
-        controller.enqueue(encoder.encode('\n\n[stream error: connection interrupted]'));
-      } finally {
-        controller.close();
-      }
-    },
+  return pipeSseTextStream(activeRes.body, (data, emit) => {
+    if (data?.error?.message) throw new Error(String(data.error.message));
+    const delta = data?.choices?.[0]?.delta?.content;
+    if (delta) emit(delta);
   });
 }
 
@@ -2299,6 +2351,8 @@ CRITICAL OUTPUT SPECIFICATIONS:
      * Always wrap \`Tungston.save\` / \`Tungston.load\` calls in \`try/catch\` with user feedback and guard \`if (window.Tungston)\` cleanly.
 7. INTERNAL NAVIGATION & LOGOS:
    - For navbar brand logos, links, and section buttons inside a single-file app, ALWAYS use \`#top\`, \`#section-id\`, or JavaScript view state. NEVER use \`href="/"\`, \`href="index.html"\`, or relative multi-page paths like \`/about\`.
+8. CONCISE COMPLETE EXECUTION:
+   - Keep the entire HTML document concise, focused, and clean (~180-450 lines) without redundant boilerplate or huge inline SVG blocks so the response builds quickly and ALWAYS closes cleanly with </body></html>.
 
 ITERATIVE REVISIONS:
 If the user provides existing HTML with an update request, modify and enhance that existing HTML precisely according to their instruction while preserving existing functional features. Always output the entire updated <!DOCTYPE html> document.`;
@@ -2349,9 +2403,20 @@ async function __HANDLER__(req) {
     const userPrompt = body.prompt.trim().slice(0, 4000);
     const fixError = typeof body.fixError === 'string' ? body.fixError.trim().slice(0, 800) : '';
     const existingHtml = typeof body.existingHtml === 'string' ? body.existingHtml.slice(0, 80000) : '';
-    const ALLOWED_PG_MODELS = new Set(['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3-flash-preview', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    const ALLOWED_PG_MODELS = new Set([
+      'gemini-3-flash-preview',
+      'openai/gpt-oss-120b',
+      'qwen/qwen3.8-27b',
+      'openai/gpt-oss-20b',
+      'nvidia/nemotron-3.5-lightning:free',
+      'gemini-flash-lite-latest',
+      'gemini-flash-latest',
+    ]);
     const useJev = !byokKey && (!body.model || body.model === 'jev-auto');
-    const chosenModel = ALLOWED_PG_MODELS.has(body.model) ? body.model : 'gemini-flash-lite-latest';
+    const chosenModel = ALLOWED_PG_MODELS.has(body.model) ? body.model : 'gemini-3-flash-preview';
+    const excludeModels = Array.isArray(body.excludeModels)
+      ? body.excludeModels.slice(0, 8).map((m) => String(m || '').trim()).filter(Boolean)
+      : [];
     const messages = [];
 
     if (existingHtml && fixError) {
@@ -2374,7 +2439,12 @@ async function __HANDLER__(req) {
     let stream = null;
     let routedModel = chosenModel;
     if (useJev) {
-      const plan = selectPlaygroundJevPlan(userPrompt, Boolean(existingHtml && !fixError), Boolean(existingHtml && fixError));
+      const plan = selectPlaygroundJevPlan(
+        userPrompt,
+        Boolean(existingHtml && !fixError),
+        Boolean(existingHtml && fixError),
+        excludeModels
+      );
       let lastErr = null;
       for (const cand of plan.candidates) {
         try {
@@ -2383,7 +2453,7 @@ async function __HANDLER__(req) {
             modelOverride: cand.model,
             strictModel: true,
             temperature: 0.4,
-            max_tokens: 8192,
+            max_tokens: isGeminiModel(cand.model) ? 16384 : 8192,
           });
           routedModel = cand.model;
           break;
@@ -2399,7 +2469,7 @@ async function __HANDLER__(req) {
         byokApiKey: byokKey,
         byokProvider,
         temperature: 0.4,
-        max_tokens: 8192,
+        max_tokens: isGeminiModel(chosenModel) || byokProvider === 'gemini' ? 16384 : 8192,
       });
     }
 
@@ -6290,7 +6360,7 @@ function buildMalitySystemPrompt(currentView, isSignedIn, slotSummary = '') {
     '',
     'What exists in Tungston (ONLY explain real features below):',
     '1. Home (Dashboard): Voice Mic & quick prompt bar (#home-chat-input), Live 20-Site Drop capacity gauge, Showcase Gallery ("Built on Tungston" 1-click Remix cards), and shortcuts to AI, Playground, and Forgery.',
-    '2. Tungston AI (/ai): Natural chat with JEV Auto-Router across Groq, Gemini, Kilo Code, Cloudflare Workers AI, and OpenRouter. Features: +TOOLS menu (Attach .pdf/.md/.txt/code/images, Read URL, Project folders, /image mode), Web Search toggle, Voice Mic, Listen/Auto-Speak, and ••• menu (Share /share/:id, Import/Export Chats from ChatGPT/Claude, Auto-Speak, Settings, Ctrl+K).',
+    '2. Tungston AI (/ai): Natural chat with JEV Auto-Router across Groq, Gemini, Kilo Code, Cloudflare Workers AI, and OpenRouter. Features: Auto image detection (just say "draw a..." or "create an image of..." — no /image needed), +TOOLS menu (Attach .pdf/.md/.txt/code/images, Read URL, Project folders, manual Image generator), Web Search toggle, Voice Mic, Listen/Auto-Speak, and ••• menu (Share /share/:id, Import/Export Chats from ChatGPT/Claude, Auto-Speak, Settings, Ctrl+K).',
     '3. Playground (/playground): Describe or speak a UI idea to build a live single-file HTML5 app. Features: 3-Hour Cloudflare Live Drop across 20 slots, Share Permanent App (/app/:id + QR + Home Gallery), and TOOLS ▾ (Copy HTML, Single .HTML, .ZIP bundle, Compare 2-model Arena, Open in FORGERY, Fullscreen Focus).',
     '4. Forgery (#forgery): Drag & drop your own .html file or drag in ready-made blocks (Heroes, Navbars, Bento Grids, Pricing, Forms, FAQs), click any element to edit text, links, colors, borders, shadows, spacing & layout, and switch instant UI themes (Brutalism, Glassmorphism, Neumorphism, Minimal, Cyberpunk, Claymorphism, Editorial, Bento Dark, Christmas). Export .HTML/.ZIP or send straight to Live Drop.',
     '5. Tones & Holiday Theme: Use topbar TONE button to switch Light/Dark, 6 Brutalist Color Tones, or toggle the removable Christmas Festive UI.',

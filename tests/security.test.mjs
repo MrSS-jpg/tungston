@@ -15,6 +15,9 @@ import {
   verifySupabaseUser,
   encryptSecretAtRest,
   decryptSecretAtRest,
+  shouldAutoGenerateImage,
+  extractAutoImagePrompt,
+  selectPlaygroundJevPlan,
 } from '../api/_lib/pool.mjs';
 
 function fakeReq(url, headers = {}, method = undefined) {
@@ -270,5 +273,60 @@ test('image handler: rejects invalid x-tavily-key header format', async () => {
     assert.equal(res.status, 400);
   } finally {
     setRuntimeEnv({ DB: null }, null);
+  }
+});
+
+test('shouldAutoGenerateImage & extractAutoImagePrompt: detects natural image asks without /image and rejects code/apps', () => {
+  const positives = [
+    'generate an image of a cyberpunk samurai',
+    'Can you please create a picture of a golden retriever on Mars?',
+    'draw a brutalist house in misty mountains',
+    'paint a watercolor sunset over Tokyo',
+    'design a minimalist logo for my coffee brand',
+    'make me a desktop wallpaper of glowing gold shapes',
+    'wallpaper: neon cyber street in rain',
+    'show me a photo of 2026 cybertruck',
+  ];
+  for (const p of positives) {
+    assert.equal(shouldAutoGenerateImage(p, [], 'jev-auto'), true, `expected true for: ${p}`);
+  }
+  assert.equal(extractAutoImagePrompt('Can you please generate an image of a glowing wolf?'), 'a glowing wolf');
+  assert.equal(extractAutoImagePrompt('draw a brutalist cabin in snow'), 'a brutalist cabin in snow');
+
+  const negatives = [
+    'create a website for my photography portfolio',
+    'build an image gallery app in HTML and Tailwind',
+    'write python code to draw a fractal',
+    'how do I generate images in Python?',
+    'describe what is in this picture',
+    'search the web for photos of Paris',
+    'draw a comparison between React and Vue',
+    '/search images of Mars',
+    'render this JSON list cleanly',
+  ];
+  for (const p of negatives) {
+    assert.equal(shouldAutoGenerateImage(p, [], 'jev-auto'), false, `expected false for: ${p}`);
+  }
+  // When image attachment is staged, auto image gen must defer to vision analysis
+  assert.equal(
+    shouldAutoGenerateImage('create a similar picture', [{ mimeType: 'image/png', dataUrl: 'data:image/png;base64,abc' }], 'jev-auto'),
+    false
+  );
+  // Explicit non-AUTO text models must not hijack to image mode
+  assert.equal(shouldAutoGenerateImage('draw a mountain sunset', [], 'openai/gpt-oss-120b'), false);
+});
+
+test('selectPlaygroundJevPlan: prioritizes non-stalling builders and respects excludeModels', () => {
+  setRuntimeEnv({ GEMINI_API_KEY: 'AIzaSyFakeTestKey1234567890abcdef', GROQ_API_KEY: 'gsk_FakeTestKey1234567890abcdef' });
+  try {
+    const plan = selectPlaygroundJevPlan('Make a portfolio website for a photographer');
+    assert.equal(plan.candidates[0].model, 'gemini-3-flash-preview');
+    assert.equal(plan.candidates[1].model, 'openai/gpt-oss-120b');
+
+    const retryPlan = selectPlaygroundJevPlan('Make a portfolio website', false, false, ['gemini-3-flash-preview']);
+    assert.equal(retryPlan.candidates[0].model, 'openai/gpt-oss-120b');
+    assert.ok(!retryPlan.candidates.some((c) => c.model === 'gemini-3-flash-preview'));
+  } finally {
+    setRuntimeEnv({ GEMINI_API_KEY: '', GROQ_API_KEY: '' });
   }
 });

@@ -1851,11 +1851,12 @@ function renderChatUI() {
           : safeImg.startsWith('data:image/webp') ? 'webp'
             : safeImg.startsWith('data:image/gif') ? 'gif' : 'svg';
       row.className = 'msg-item msg-item--assistant';
+      const rightMeta = msg.modelBadge ? `${msg.modelBadge} · ${msg.time || ''}` : (msg.time || '');
       row.innerHTML = `
         <div class="msg-bubble-assistant">
           <div class="msg-header">
-            <span class="msg-tag-assistant"><span class="dot"></span>W-74 // VISUAL SYNTHESIS</span>
-            <span>${escapeHtml(msg.time || '')}</span>
+            <span class="msg-tag-assistant"><span class="dot"></span>${escapeHtml(msg.headerTag || 'W-74 // VISUAL SYNTHESIS')}</span>
+            <span>${escapeHtml(rightMeta)}</span>
           </div>
           <div class="image-result-card">
             ${safeImg
@@ -2009,7 +2010,8 @@ function handleHomeChatSubmit(e) {
     return;
   }
   if (homeBoxMode === 'img') {
-    launchHomePreset(`/image ${text}`);
+    applyViewChange('ai');
+    generateChatImage(text, { userDisplay: text, autoDetected: false });
     return;
   }
   launchHomePreset(text);
@@ -2042,6 +2044,55 @@ function launchHomePreset(text) {
     chatInp.value = text;
     handleChatSubmit();
   }
+}
+
+function shouldAutoGenerateImage(prompt, attachments = [], modelId = 'jev-auto') {
+  if ((modelId || 'jev-auto').trim().toLowerCase() !== 'jev-auto') return false;
+  const raw = String(prompt || '').trim();
+  if (!raw || raw.length < 4 || raw.length > 500) return false;
+  if (raw.startsWith('/')) return false;
+  if (/```[\s\S]*```/.test(raw)) return false;
+  if (Array.isArray(attachments) && attachments.some((a) => a && (a.dataUrl || String(a.mimeType || '').startsWith('image/')))) {
+    return false;
+  }
+
+  const lower = raw.toLowerCase();
+  if (/\b(website|webpage|web\s*app|webapp|landing\s*page|portfolio|dashboard|html|css|javascript|typescript|python|react|vue|svelte|tailwind|regex|sql|api|script|code|function|component|tag|<img>|ascii|mermaid|flowchart|codebase|markdown|latex|equation|spreadsheet)\b/i.test(lower)) {
+    return false;
+  }
+  if (/^\s*(?:how\s+(?:do|to|can|does)|what\s+(?:is|are|does)|why\s+(?:is|are|do|does)|when\s+|where\s+|who\s+|explain|describe|analyze|analyse|summarize|compare|identify|inspect|detect|classify|find\s+(?:an?\s+)?(?:image|picture|photo)|search\s+(?:for\s+)?(?:images?|pictures?|photos?)|resize|compress|convert|crop|upscale|encode|decode|base64)\b/i.test(lower)) {
+    return false;
+  }
+  if (/\b(?:draw\s+(?:conclusions?|comparisons?|parallels?|lines?\s+between|attention)|paint\s+(?:a\s+)?(?:clear\s+)?picture\s+of\s+(?:the\s+)?(?:economy|situation|market)|big\s+picture|mental\s+picture|(?:in|from|on)\s+this\s+(?:image|photo|picture)|attached\s+(?:image|photo|picture)|uploaded\s+(?:image|photo|picture))\b/i.test(lower)) {
+    return false;
+  }
+
+  const verbs = '(?:generate|create|make|draw|paint|sketch|render|illustrate|design|craft|produce|imagine|visualize|visualise|depict)';
+  const nouns = '(?:images?|pictures?|pics?|photos?|photographs?|illustrations?|paintings?|drawings?|sketches?|artworks?|portraits?|avatars?|pfps?|wallpapers?|banners?|posters?|logos?|icons?|stickers?|memes?|thumbnails?|concept\\s*art|3d\\s*renders?|digital\\s*art)';
+
+  if (new RegExp(`\\b${verbs}\\s+(?:me\\s+)?(?:an?\\s+|some\\s+|more\\s+|another\\s+)?(?:[a-z0-9-]+\\s+){0,4}${nouns}\\b`, 'i').test(lower)) {
+    return true;
+  }
+  if (/^(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?(?:please\s+|pls\s+|just\s+|now\s+)?(?:draw|paint|sketch|illustrate|visualize|visualise)\s+(?:me\s+)?(?:an?\s+|the\s+)?\S+/i.test(lower)) {
+    return true;
+  }
+  if (new RegExp(`^(?:(?:i\\s+(?:want|need)|give\\s+me|show\\s+me|let'?s\\s+(?:make|create|generate|see)|can\\s+i\\s+get)\\s+)?(?:an?\\s+)?(?:[a-z0-9-]+\\s+){0,3}${nouns}\\s+(?:of|for|showing|with|featuring|depicting|about)\\b`, 'i').test(lower)) {
+    return true;
+  }
+  return new RegExp(`^${nouns}\\s*[:\\-]\\s*\\S+`, 'i').test(lower);
+}
+
+function extractAutoImagePrompt(prompt) {
+  let out = String(prompt || '').trim();
+  out = out.replace(/^(?:(?:hey|hi)\s+(?:tungston|ai)[,!\s]+)?(?:can|could|would|will)\s+you\s+(?:please\s+)?|(?:please|pls)\s+/i, '').trim();
+  out = out.replace(/^(?:i\s+(?:want|need)|give\s+me|show\s+me|can\s+i\s+get|let'?s\s+(?:make|create|generate))\s+/i, '').trim();
+  out = out.replace(
+    /^(?:(?:generate|create|make|draw|paint|sketch|render|illustrate|design|craft|produce|imagine|visualize|visualise|depict)\s+(?:me\s+)?)?(?:an?\s+|some\s+)?(?:images?|pictures?|pics?|photos?|photographs?|artworks?)\s+(?:of|showing|with|featuring|depicting|about)\s+/i,
+    ''
+  ).trim();
+  out = out.replace(/^(?:generate|create|make|draw|design|craft|produce|render|imagine|visualize|visualise|depict)\s+(?:me\s+)?/i, '').trim();
+  out = out.replace(/[?.!]+$/, '').trim();
+  return out || String(prompt || '').trim();
 }
 
 async function handleChatSubmit(e) {
@@ -2097,31 +2148,51 @@ async function handleChatSubmit(e) {
     return;
   }
 
-  // Check Image Mode or /image command
-  if (imageComposerMode || prompt.toLowerCase().startsWith('/image')) {
-    const imgPrompt = prompt.replace(/^\/image\s*/i, '').trim();
+  // Check Image Mode, /image command, or natural AUTO image intent
+  const lowerPrompt = prompt.toLowerCase();
+  const isExplicitImageCmd = imageComposerMode || lowerPrompt.startsWith('/image');
+  const isAutoImageIntent = !isExplicitImageCmd && shouldAutoGenerateImage(prompt, attachmentsToSend, currentChatModel);
+
+  if (isExplicitImageCmd || isAutoImageIntent) {
+    const imgPrompt = isExplicitImageCmd
+      ? prompt.replace(/^\/image\s*/i, '').trim()
+      : extractAutoImagePrompt(prompt);
     if (!imgPrompt) {
       showToast('Provide a prompt after /image');
       return;
     }
     if (imageComposerMode) toggleImageComposerMode();
-    await generateChatImage(imgPrompt);
+    await generateChatImage(imgPrompt, {
+      userDisplay: prompt,
+      autoDetected: isAutoImageIntent,
+    });
     return;
   }
 
   await submitChatPrompt(prompt, attachmentsToSend);
 }
 
-async function generateChatImage(prompt) {
+async function generateChatImage(prompt, options = {}) {
   const convo = getActiveConversation();
   const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const displayPrompt = options.userDisplay || prompt;
+  const isAutoDetected = Boolean(options.autoDetected);
   if (!convo.messages.length) convo.title = `IMG: ${prompt.slice(0, 26)}`;
 
-  convo.messages.push({ role: 'user', content: `/image ${prompt}`, time: nowStr });
+  convo.messages.push({ role: 'user', content: displayPrompt, time: nowStr });
   const pendingIdx = convo.messages.length;
-  convo.messages.push({ role: 'assistant', content: 'Synthesizing visual matrix...', time: nowStr, streaming: true });
+  convo.messages.push({
+    role: 'assistant',
+    content: '',
+    model: isAutoDetected ? 'JEV -> AUTO IMAGE' : 'VISUAL SYNTHESIS',
+    time: nowStr,
+    streaming: true,
+    statusLabel: isAutoDetected ? 'Auto-detected image · Creating visual...' : 'Synthesizing visual matrix...',
+  });
   renderChatUI();
+  isChatStreaming = true;
   toggleChatControls(true);
+  chatAbortController = new AbortController();
 
   try {
     const headers = { 'Content-Type': 'application/json' };
@@ -2143,30 +2214,39 @@ async function generateChatImage(prompt) {
         engine: imgEngine,
         webSearch: webSearchMode,
         groqModel: currentChatModel,
-      })
+      }),
+      signal: chatAbortController.signal,
     });
     const json = await res.json();
     if (!res.ok || !json.images?.length) throw new Error(json.error || 'Image synthesis failed');
 
+    const engineLabel = json.engine === 'gemini-image'
+      ? 'GEMINI IMAGE'
+      : json.engine === 'svg-diagram'
+        ? 'SVG'
+        : 'FLUX.1';
     convo.messages[pendingIdx] = {
       role: 'assistant',
       isImage: true,
       imageUrl: json.images[0],
-      prompt: json.webGrounded ? `${prompt} (Web Grounded · ${json.engine || 'FLUX'})` : prompt,
+      headerTag: isAutoDetected ? 'W-74 // AUTO IMAGE' : 'W-74 // VISUAL SYNTHESIS',
+      modelBadge: isAutoDetected ? `JEV -> ${engineLabel} [IMAGE]` : engineLabel,
+      prompt: json.webGrounded ? `${prompt} (Web Grounded · ${engineLabel})` : prompt,
       time: nowStr
     };
     saveConversations();
+    scheduleThreadSync(convo);
     renderChatUI();
     showToast('Visual synthesized');
   } catch (err) {
-    convo.messages[pendingIdx] = {
-      role: 'assistant',
-      content: `**[IMAGE ERROR]**: ${err?.message || 'Unable to generate image'}`,
-      time: nowStr
-    };
+    convo.messages[pendingIdx] = err?.name === 'AbortError'
+      ? { role: 'assistant', content: '[Generation stopped by user]', time: nowStr }
+      : { role: 'assistant', content: `**[IMAGE ERROR]**: ${err?.message || 'Unable to generate image'}`, time: nowStr };
     saveConversations();
     renderChatUI();
   } finally {
+    isChatStreaming = false;
+    chatAbortController = null;
     toggleChatControls(false);
   }
 }
@@ -3407,6 +3487,56 @@ function resetPlaygroundFresh() {
   showToast('Ready for a brand new app');
 }
 
+async function streamPlaygroundAttempt(headers, payload, onChunk) {
+  const controller = new AbortController();
+  let idleTimer = setTimeout(() => controller.abort(new Error('Stream timeout')), 32000);
+  const resetIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(new Error('Stream stalled')), 28000);
+  };
+  let accumulated = '';
+  let routedBy = '';
+  try {
+    const res = await fetch(PLAYGROUND_API, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    routedBy = res.headers.get('x-jev-model') || '';
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const e = new Error(err.error || `Build failed (${res.status})`);
+      e.status = res.status;
+      e.routedBy = routedBy;
+      throw e;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      resetIdle();
+      const { done, value } = await reader.read();
+      if (done) {
+        const tail = decoder.decode();
+        if (tail) {
+          accumulated += tail;
+          onChunk(accumulated);
+        }
+        break;
+      }
+      accumulated += decoder.decode(value, { stream: true });
+      onChunk(accumulated);
+    }
+    const hadStreamError = /\[stream error:/i.test(accumulated);
+    const cleanedHtml = stripHtmlFences(accumulated);
+    const isClosedDocument = /<\/html>\s*$/i.test(cleanedHtml);
+    const looksLikeHtml = cleanedHtml.toLowerCase().includes('<html') || cleanedHtml.toLowerCase().includes('<!doctype');
+    return { accumulated, routedBy, cleanedHtml, ok: Boolean(cleanedHtml && looksLikeHtml && isClosedDocument && !hadStreamError) };
+  } finally {
+    clearTimeout(idleTimer);
+  }
+}
+
 async function handlePlaygroundGenerate(explicitPrompt = null) {
   if (isPlaygroundGenerating) return;
   const inp = document.getElementById('prompt-input');
@@ -3419,12 +3549,13 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
   isPlaygroundGenerating = true;
   const btn = document.getElementById('generate-btn');
   const overlay = document.getElementById('pg-build-overlay');
+  const statusEl = document.getElementById('pg-build-status-text');
   if (btn) { btn.disabled = true; btn.textContent = 'BUILDING APP...'; }
+  if (statusEl) statusEl.textContent = 'BUILDING STANDALONE HTML5...';
   overlay?.classList.remove('hidden');
 
   if (window.innerWidth < 1024) setMobilePlaygroundTab('preview');
 
-  let accumulated = '';
   const isRefine = Boolean(currentHtml && currentHtml.trim());
 
   try {
@@ -3437,58 +3568,48 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
       headers['x-byok-provider'] = byokProvider;
     }
 
-    const res = await fetch(PLAYGROUND_API, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ prompt, existingHtml: isRefine ? currentHtml : null })
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Build failed (${res.status})`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        const tail = decoder.decode();
-        if (tail) {
-          accumulated += tail;
-          updateCodeDisplayOnly(accumulated);
-        }
-        break;
+    const excludeModels = [];
+    let finalBuild = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        if (statusEl) statusEl.textContent = `SWITCHING TO BACKUP BUILDER (${attempt + 1}/3)...`;
+        if (btn) btn.textContent = 'RETRYING BACKUP...';
       }
-      accumulated += decoder.decode(value, { stream: true });
-      updateCodeDisplayOnly(accumulated);
+      try {
+        const res = await streamPlaygroundAttempt(
+          headers,
+          { prompt, existingHtml: isRefine ? currentHtml : null, ...(excludeModels.length ? { excludeModels } : {}) },
+          (acc) => updateCodeDisplayOnly(acc)
+        );
+        if (res.ok) {
+          finalBuild = res;
+          break;
+        }
+        if (res.routedBy && !excludeModels.includes(res.routedBy)) excludeModels.push(res.routedBy);
+      } catch (attemptErr) {
+        if (attemptErr?.status && [400, 401, 403, 413, 429].includes(attemptErr.status)) throw attemptErr;
+        if (attemptErr?.routedBy && !excludeModels.includes(attemptErr.routedBy)) excludeModels.push(attemptErr.routedBy);
+        if (attempt === 2) throw attemptErr;
+      }
     }
 
-    const routedBy = res.headers.get('x-jev-model') || '';
-    const hadStreamError = /\[stream error:/i.test(accumulated);
-    const cleanedHtml = stripHtmlFences(accumulated);
-    const isClosedDocument = /<\/html>\s*$/i.test(cleanedHtml);
-    const looksLikeHtml = cleanedHtml.toLowerCase().includes('<html') || cleanedHtml.toLowerCase().includes('<!doctype');
-    if (cleanedHtml && looksLikeHtml && isClosedDocument && !hadStreamError) {
-      currentHtml = cleanedHtml;
+    if (finalBuild?.ok) {
+      currentHtml = finalBuild.cleanedHtml;
       renderIframe(currentHtml);
       playgroundVersion++;
       playgroundHistory.unshift({ version: playgroundVersion, prompt, html: currentHtml, mode: playgroundGenerationMode });
       playgroundHistory = playgroundHistory.slice(0, 30);
       renderRevisionsList();
       scheduleWorkSync();
-      showToast(routedBy ? `App v${playgroundVersion} built (${routedBy})` : `App v${playgroundVersion} built cleanly`);
-    } else if (accumulated.trim()) {
-      showToast(
-        hadStreamError || !isClosedDocument
-          ? 'Model stream was cut off mid-build; previous preview preserved'
-          : 'Build returned incomplete HTML; previous preview preserved'
-      );
+      showToast(finalBuild.routedBy ? `App v${playgroundVersion} built (${finalBuild.routedBy})` : `App v${playgroundVersion} built cleanly`);
+    } else {
+      showToast('Build stream interrupted across backup engines — please retry or shorten prompt');
     }
   } catch (err) {
     showToast(err?.message || 'App build failed');
   } finally {
     isPlaygroundGenerating = false;
+    if (statusEl) statusEl.textContent = 'BUILDING STANDALONE HTML5...';
     overlay?.classList.add('hidden');
     if (btn) { btn.disabled = false; btn.innerHTML = `${UI_SVG.bolt}<span>BUILD APP</span>`; }
   }
@@ -5486,8 +5607,10 @@ async function autoFixPlaygroundError() {
       body: JSON.stringify({ prompt: 'Fix runtime error', existingHtml: currentHtml, fixError: lastPreviewErrorMsg }),
     });
     if (!res.ok) throw new Error('Auto-fix failed');
-    const html = stripHtmlFences(await res.text());
-    if (html && /<html|<!doctype/i.test(html)) {
+    const rawFix = await res.text();
+    const hadErr = /\[stream error:/i.test(rawFix);
+    const html = stripHtmlFences(rawFix);
+    if (!hadErr && html && /<html|<!doctype/i.test(html) && /<\/html>\s*$/i.test(html)) {
       currentHtml = html;
       renderIframe(currentHtml);
       playgroundVersion++;
@@ -5495,6 +5618,8 @@ async function autoFixPlaygroundError() {
       renderRevisionsList();
       scheduleWorkSync();
       showToast('Error patched automatically');
+    } else {
+      throw new Error('Auto-fix stream ended incomplete; previous preview kept');
     }
   } catch (err) {
     showToast(err?.message || 'Could not auto-fix error');
@@ -5550,7 +5675,7 @@ async function runArenaComparison() {
   };
 
   try {
-    const pA = runModel('gemini-flash-lite-latest', 'arena-frame-a', 'a');
+    const pA = runModel('gemini-3-flash-preview', 'arena-frame-a', 'a');
     await new Promise((r) => setTimeout(r, 1450));
     const pB = runModel('openai/gpt-oss-120b', 'arena-frame-b', 'b');
     const [a, b] = await Promise.all([pA, pB]);
