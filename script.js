@@ -6155,3 +6155,38 @@ document.addEventListener('keydown', (e) => {
     }
   }
 });
+
+// ---- 3D Tactile Brutalist Micro-Tilt Physics (Respects Reduced Motion & Touch) ----
+(() => {
+  if (typeof window === 'undefined') return;
+  const canHover = window.matchMedia && window.matchMedia('(hover: hover)').matches;
+  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!canHover || reduced) return;
+
+  let activeCard = null;
+  const TILT_SELECTOR = '.station, .showcase-card, .feedback-card, .prompt-chip, .bp-card, .member-card';
+
+  document.addEventListener('pointermove', (e) => {
+    const card = e.target?.closest?.(TILT_SELECTOR);
+    if (activeCard && activeCard !== card) {
+      activeCard.style.transform = '';
+      activeCard = null;
+    }
+    if (!card) return;
+    activeCard = card;
+    const rect = card.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    const rx = (-ny * 6).toFixed(2);
+    const ry = (nx * 6).toFixed(2);
+    card.style.transform = `perspective(950px) rotateX(${rx}deg) rotateY(${ry}deg) translate3d(-2px, -4px, 12px)`;
+  }, { passive: true });
+
+  document.addEventListener('pointerout', (e) => {
+    if (activeCard && !activeCard.contains(e.relatedTarget)) {
+      activeCard.style.transform = '';
+      activeCard = null;
+    }
+  });
+})();

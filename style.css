@@ -165,6 +165,7 @@ html {
   -webkit-text-size-adjust: 100%;
   max-width: 100%;
   overflow-x: clip;
+  scrollbar-gutter: stable;
   background: var(--concrete);
 }
 
@@ -2790,6 +2791,66 @@ html.dark[data-christmas="on"] .xmas-flake--c {
 :focus-visible {
   outline: 3px solid var(--amber, #ffb800) !important;
   outline-offset: 2px !important;
+}
+
+/* Interactive 3D Hover Effects (Resting layout kept 100% original) */
+.foundry-grid,
+.showcase-grid,
+.feedback-wall,
+.prompt-suggestions {
+  perspective: 1100px;
+}
+.station,
+.showcase-card,
+.feedback-card,
+.prompt-chip,
+.bp-card,
+.member-card {
+  transform-style: preserve-3d;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.station:hover,
+.showcase-card:hover,
+.feedback-card:hover,
+.prompt-chip:hover,
+.bp-card:hover,
+.member-card:hover {
+  z-index: 4;
+  transform: translate3d(-2px, -4px, 12px);
+  box-shadow: 7px 9px 0 var(--shadow-col);
+}
+.station:active,
+.prompt-chip:active,
+.bp-card:active {
+  transform: translate3d(2px, 2px, 0) !important;
+  box-shadow: 2px 2px 0 var(--shadow-col) !important;
+}
+.home-composer,
+.chat-welcome,
+.feedback-form,
+.pg-card,
+.pg-drawer,
+.msg-bubble-assistant,
+.msg-bubble-user {
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.home-composer:hover,
+.chat-welcome:hover,
+.feedback-form:hover,
+.pg-card:hover,
+.pg-drawer:hover,
+.msg-bubble-assistant:hover,
+.msg-bubble-user:hover {
+  transform: translate3d(-1px, -2px, 0);
+  box-shadow: 6px 7px 0 var(--shadow-col);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .station, .showcase-card, .feedback-card, .prompt-chip, .bp-card, .member-card,
+  .home-composer, .chat-welcome, .feedback-form, .pg-card, .pg-drawer, .msg-bubble-assistant, .msg-bubble-user {
+    transition: none !important;
+    transform: none !important;
+  }
 }
 
 /* Fun Easter Egg Visuals */
