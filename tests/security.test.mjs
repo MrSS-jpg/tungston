@@ -249,3 +249,26 @@ test('image handler: uses Cloudflare AI flux-1-schnell binding when available', 
     setRuntimeEnv({ DB: null, AI: null }, null);
   }
 });
+
+test('image handler: rejects invalid x-tavily-key header format', async () => {
+  const { default: imageHandler } = await import('../api/image.mjs');
+  const mockDb = createMockD1();
+  setRuntimeEnv({ DB: mockDb });
+  try {
+    const res = await imageHandler(
+      new Request('https://tungston.pages.dev/api/image', {
+        method: 'POST',
+        headers: {
+          origin: 'https://tungston.pages.dev',
+          'cf-connecting-ip': '10.9.0.6',
+          'x-tavily-key': 'bad_key',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ prompt: 'latest rocket launch' }),
+      })
+    );
+    assert.equal(res.status, 400);
+  } finally {
+    setRuntimeEnv({ DB: null }, null);
+  }
+});

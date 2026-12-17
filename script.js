@@ -621,7 +621,7 @@ function updateAuthUI() {
     }
   } else {
     if (dotEl) dotEl.className = 'auth-dot guest';
-    if (textEl) textEl.textContent = 'GUEST';
+    if (textEl) textEl.textContent = 'Sign in';
     if (loggedInView) loggedInView.style.display = 'none';
     if (loggedOutView) loggedOutView.style.display = 'block';
     document.getElementById('auth-sessions-box')?.classList.add('hidden');
@@ -687,7 +687,7 @@ function setAuthModalTab(tab) {
     if (emailGrp) emailGrp.style.display = 'flex';
     if (passGrp) passGrp.style.display = 'flex';
     if (confirmGrp) confirmGrp.style.display = 'none';
-    if (submitLabel) submitLabel.textContent = 'SIGN IN TO FOUNDRY';
+    if (submitLabel) submitLabel.textContent = 'Sign in to Tungston';
   } else if (tab === 'signup') {
     if (emailGrp) emailGrp.style.display = 'flex';
     if (passGrp) passGrp.style.display = 'flex';
@@ -1166,16 +1166,18 @@ function toggleImageComposerMode() {
   const plusBtn = document.getElementById('btn-plus-tools');
   const meta = document.getElementById('composer-status-meta');
   const inp = document.getElementById('chat-input');
+  const imgEng = document.getElementById('image-engine-select');
   if (btn) btn.classList.toggle('active', imageComposerMode);
   if (plusBtn) plusBtn.classList.toggle('active', imageComposerMode);
+  if (imgEng) imgEng.classList.toggle('hidden', !imageComposerMode);
   if (meta) {
     meta.textContent = imageComposerMode
-      ? 'SCHEMATIC IMAGE MODE ON · DESCRIBE IMAGE TO FORGE'
-      : 'SIMPLE WORKSPACE · +TOOLS FOR URL / PDF / PROJECTS';
+      ? 'IMAGE MODE ON · PICK ENGINE ABOVE & DESCRIBE YOUR IMAGE'
+      : 'USE + TOOLS FOR FILES, URLS & CONNECTED APPS';
   }
   if (inp) {
     inp.placeholder = imageComposerMode
-      ? 'Describe visual diagram to forge...'
+      ? 'Describe the image you want to create...'
       : 'Message Tungston AI...';
     inp.focus();
   }
@@ -1967,16 +1969,64 @@ function sendPromptSuggestion(text) {
   }
 }
 
+let homeBoxMode = 'ai';
+
+function setHomeBoxMode(mode) {
+  homeBoxMode = mode === 'app' ? 'app' : mode === 'img' ? 'img' : 'ai';
+  document.getElementById('home-mode-ai')?.classList.toggle('active', homeBoxMode === 'ai');
+  document.getElementById('home-mode-app')?.classList.toggle('active', homeBoxMode === 'app');
+  document.getElementById('home-mode-img')?.classList.toggle('active', homeBoxMode === 'img');
+  const inp = document.getElementById('home-chat-input');
+  const btn = document.getElementById('home-composer-submit');
+  if (inp) {
+    inp.placeholder = homeBoxMode === 'app'
+      ? "Describe an app to build (e.g. 'A clean Pomodoro timer')..."
+      : homeBoxMode === 'img'
+        ? "Describe an image to create (e.g. '2026 cyber city at sunset')..."
+        : 'Ask Tungston AI anything...';
+  }
+  if (btn) btn.textContent = homeBoxMode === 'app' ? 'Build App ↵' : homeBoxMode === 'img' ? 'Create Image ↵' : 'Ask AI ↵';
+}
+
 function handleHomeChatSubmit(e) {
   if (e) e.preventDefault();
   const homeInp = document.getElementById('home-chat-input');
   const text = (homeInp?.value || '').trim();
   if (!text) {
-    switchView('ai');
+    switchView(homeBoxMode === 'app' ? 'playground' : 'ai');
+    if (homeBoxMode === 'img' && !imageComposerMode) toggleImageComposerMode();
     return;
   }
   homeInp.value = '';
+  if (homeBoxMode === 'app') {
+    applyViewChange('playground');
+    const pgInp = document.getElementById('prompt-input');
+    if (pgInp) {
+      pgInp.value = text;
+      if (typeof updatePromptUIState === 'function') updatePromptUIState();
+    }
+    if (typeof handlePlaygroundGenerate === 'function') handlePlaygroundGenerate(text);
+    return;
+  }
+  if (homeBoxMode === 'img') {
+    launchHomePreset(`/image ${text}`);
+    return;
+  }
   launchHomePreset(text);
+}
+
+function handleChatModelSelectChange(sel) {
+  if (!sel) return;
+  if (sel.value === '__more__') {
+    const grp = document.getElementById('chat-more-models');
+    if (grp) grp.hidden = false;
+    const opt = sel.querySelector('option[value="__more__"]');
+    if (opt) opt.hidden = true;
+    sel.value = currentChatModel || 'jev-auto';
+    showToast('All models unlocked in dropdown');
+    return;
+  }
+  setChatModel(sel.value);
 }
 
 function triggerHomeFileUpload() {
@@ -2076,12 +2126,24 @@ async function generateChatImage(prompt) {
   try {
     const headers = { 'Content-Type': 'application/json' };
     const byokKey = localStorage.getItem(BYOK_KEY);
-    if (byokKey) headers['x-byok-key'] = byokKey;
+    const byokProv = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
+    const byokTav = localStorage.getItem(BYOK_TAVILY_KEY);
+    if (byokKey) {
+      headers['x-byok-key'] = byokKey;
+      headers['x-byok-provider'] = byokProv;
+    }
+    if (byokTav) headers['x-tavily-key'] = byokTav;
 
+    const imgEngine = document.getElementById('image-engine-select')?.value || 'auto';
     const res = await fetch(IMAGE_API_ENDPOINT, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ prompt })
+      body: JSON.stringify({
+        prompt,
+        engine: imgEngine,
+        webSearch: webSearchMode,
+        groqModel: currentChatModel,
+      })
     });
     const json = await res.json();
     if (!res.ok || !json.images?.length) throw new Error(json.error || 'Image synthesis failed');
@@ -2090,7 +2152,7 @@ async function generateChatImage(prompt) {
       role: 'assistant',
       isImage: true,
       imageUrl: json.images[0],
-      prompt,
+      prompt: json.webGrounded ? `${prompt} (Web Grounded · ${json.engine || 'FLUX'})` : prompt,
       time: nowStr
     };
     saveConversations();
@@ -3326,6 +3388,25 @@ function renderIframe(html) {
   updateCodeDisplayOnly(hasAppHtml ? html : '<!-- Blank canvas: describe an app to generate standalone HTML5 -->');
 }
 
+function loadBlueprint(idx) {
+  const b = Array.isArray(BLUEPRINTS) ? BLUEPRINTS[Number(idx) || 0] : null;
+  if (!b) return;
+  const inp = document.getElementById('prompt-input');
+  if (inp) inp.value = b.prompt;
+  currentHtml = '';
+  updatePromptUIState();
+  handlePlaygroundGenerate(b.prompt);
+}
+
+function resetPlaygroundFresh() {
+  currentHtml = '';
+  const inpEl = document.getElementById('prompt-input');
+  if (inpEl) inpEl.value = '';
+  renderIframe('');
+  updatePromptUIState();
+  showToast('Ready for a brand new app');
+}
+
 async function handlePlaygroundGenerate(explicitPrompt = null) {
   if (isPlaygroundGenerating) return;
   const inp = document.getElementById('prompt-input');
@@ -3344,7 +3425,7 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
   if (window.innerWidth < 1024) setMobilePlaygroundTab('preview');
 
   let accumulated = '';
-  const isRefine = playgroundGenerationMode === 'refine' && Boolean(currentHtml && currentHtml.trim());
+  const isRefine = Boolean(currentHtml && currentHtml.trim());
 
   try {
     const headers = { 'Content-Type': 'application/json' };

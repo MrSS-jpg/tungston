@@ -2425,6 +2425,58 @@ return __HANDLER__;
 const imageHandler = (() => {
 
 const CF_FLUX_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+const GROQ_PROMPT_MODELS = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'];
+
+function shouldSearchForImage(prompt, webSearchFlag) {
+  if (webSearchFlag === 'off' || webSearchFlag === false) return false;
+  if (webSearchFlag === 'on' || webSearchFlag === true || /^\/search\b/i.test(prompt)) return true;
+  return /\b(202[0-9]|2030|latest|current|recent|new\s+[a-z0-9]+|real[\s-]*life|actual|look\s+like|appearance|design\s+of|logo\s+of|jersey|flag\s+of|skyline|stadium|iphone|tesla|spacex|starship|cybertruck)\b/i.test(prompt);
+}
+
+async function refineImagePromptWithGroq(userPrompt, webFacts, groqKeys, preferredModel = '') {
+  if (!groqKeys.length) return userPrompt;
+  const models = GROQ_PROMPT_MODELS.includes(preferredModel)
+    ? [preferredModel, ...GROQ_PROMPT_MODELS.filter((m) => m !== preferredModel)]
+    : GROQ_PROMPT_MODELS;
+
+  const sysMsg =
+    'You are an expert visual prompt engineer for FLUX.1 image generation. ' +
+    'Convert the user request and any live web reference facts into ONE vivid, accurate visual prompt (max 420 chars). ' +
+    'Describe concrete physical shapes, colors, materials, lighting, and composition. Output ONLY the prompt text, zero quotes or explanation.';
+  const usrMsg = webFacts
+    ? `User request: ${userPrompt}\n\nLive web reference facts:\n${webFacts}\n\nWrite the visual image prompt:`
+    : `User request: ${userPrompt}\n\nWrite the visual image prompt:`;
+
+  for (const model of models.slice(0, 2)) {
+    for (const key of groqKeys.slice(0, 3)) {
+      try {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+          body: JSON.stringify({
+            model,
+            temperature: 0.4,
+            max_tokens: 180,
+            messages: [
+              { role: 'system', content: sysMsg },
+              { role: 'user', content: usrMsg },
+            ],
+          }),
+          signal: AbortSignal.timeout(7000),
+        });
+        if (res.ok) {
+          const json = await res.json().catch(() => ({}));
+          const raw = String(json?.choices?.[0]?.message?.content || '')
+            .replace(/<think>[\s\S]*?<\/think>/gi, '')
+            .trim()
+            .replace(/^["']|["']$/g, '');
+          if (raw && raw.length >= 12) return raw.slice(0, 480);
+        }
+      } catch {}
+    }
+  }
+  return userPrompt;
+}
 
 function bytesToBase64(bytes) {
   let bin = '';
@@ -2518,6 +2570,12 @@ async function __HANDLER__(req) {
       return Response.json({ error: 'Invalid BYOK key format for visual synthesis.' }, { status: 400, headers: cors });
     }
 
+    const rawTavily = req.headers.get('x-tavily-key');
+    const byokTavilyKey = sanitizeHeaderToken(rawTavily);
+    if ((rawTavily && !byokTavilyKey) || (byokTavilyKey && !isValidByokKeyFormat(byokTavilyKey, 'tavily'))) {
+      return Response.json({ error: 'Invalid Tavily API key format.' }, { status: 400, headers: cors });
+    }
+
     // Generous testing allowance for image generation
     const limit = await checkDurableRateLimit(
       byokKey ? `byok:img:${ip}` : `img:${ip}`,
@@ -2538,41 +2596,89 @@ async function __HANDLER__(req) {
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
       return Response.json({ error: 'A text prompt is required.' }, { status: 400, headers: cors });
     }
-    const cleanPrompt = prompt.trim().slice(0, 800);
+    const cleanPrompt = prompt.trim().replace(/^\/search\s+/i, '').slice(0, 800);
+    const requestedEngine = ['auto', 'cloudflare', 'gemini', 'svg'].includes(String(body?.engine || '').toLowerCase())
+      ? String(body.engine).toLowerCase()
+      : 'auto';
+    const preferredGroqModel = typeof body?.groqModel === 'string' ? body.groqModel.trim() : '';
+
+    const groqPromptKeys = isByokGroq ? [byokKey] : getGroqKeys();
+    let finalPrompt = cleanPrompt;
+    let webGrounded = false;
+    let groqRefined = false;
+
+    if (requestedEngine !== 'svg' && shouldSearchForImage(prompt, body?.webSearch)) {
+      try {
+        const searchRes = await searchWithTavilyPool(cleanPrompt, {
+          maxResults: 3,
+          searchDepth: 'basic',
+          includeAnswer: true,
+          byokTavilyKey,
+          timeoutMs: 5500,
+        });
+        const snippets = [
+          searchRes.answer ? `Summary: ${searchRes.answer}` : '',
+          ...(searchRes.results || []).slice(0, 3).map((r) => `- ${r.title}: ${r.content.slice(0, 220)}`),
+        ].filter(Boolean).join('\n').slice(0, 1200);
+
+        if (snippets) {
+          webGrounded = true;
+          const rewritten = await refineImagePromptWithGroq(cleanPrompt, snippets, groqPromptKeys, preferredGroqModel);
+          if (rewritten && rewritten !== cleanPrompt) {
+            finalPrompt = rewritten;
+            groqRefined = true;
+          }
+        }
+      } catch {}
+    }
 
     // Strictly isolate BYOK keys: never fall back to server keys when caller supplies BYOK
-    if (!isByokGemini && !isByokGroq) {
-      const cfImg = await generateCloudflareFluxImage(cleanPrompt);
+    if (!isByokGemini && !isByokGroq && (requestedEngine === 'auto' || requestedEngine === 'cloudflare')) {
+      const cfImg = await generateCloudflareFluxImage(finalPrompt);
       if (cfImg) {
-        return Response.json({ images: [cfImg], engine: 'cloudflare-flux' }, { headers: cors });
+        return Response.json(
+          { images: [cfImg], engine: 'cloudflare-flux', webGrounded, refinedPrompt: groqRefined ? finalPrompt : undefined },
+          { headers: cors }
+        );
       }
     }
 
-    const geminiAllowed = isByokGemini || (!isByokGroq && (await checkProviderDailyBudget('gemini')).allowed);
-    const geminiKeys = isByokGemini ? [byokKey] : geminiAllowed ? getGeminiKeys() : [];
-    for (const geminiKey of geminiKeys.slice(0, 3)) {
-      try {
-        const res = await fetch(
-          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: `Generate image: ${cleanPrompt}` }] }],
-              generationConfig: { responseModalities: ['IMAGE'] },
-            }),
-            signal: AbortSignal.timeout(12000),
+    if (requestedEngine === 'auto' || requestedEngine === 'gemini' || isByokGemini) {
+      const geminiAllowed = isByokGemini || (!isByokGroq && (await checkProviderDailyBudget('gemini')).allowed);
+      const geminiKeys = isByokGemini ? [byokKey] : geminiAllowed ? getGeminiKeys() : [];
+      for (const geminiKey of geminiKeys.slice(0, 3)) {
+        try {
+          const res = await fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: `Generate image: ${finalPrompt}` }] }],
+                generationConfig: { responseModalities: ['IMAGE'] },
+              }),
+              signal: AbortSignal.timeout(12000),
+            }
+          );
+          if (res.ok) {
+            const json = await res.json();
+            const parts = json?.candidates?.[0]?.content?.parts || [];
+            const imgs = parts
+              .filter((p) => p?.inlineData?.data && /^image\/(png|jpeg|webp|gif)$/i.test(p.inlineData.mimeType || 'image/png'))
+              .map((p) => `data:${p.inlineData.mimeType || 'image/png'};base64,${p.inlineData.data}`);
+            if (imgs.length) {
+              return Response.json(
+                { images: imgs, engine: 'gemini-image', webGrounded, refinedPrompt: groqRefined ? finalPrompt : undefined },
+                { headers: cors }
+              );
+            }
           }
-        );
-        if (res.ok) {
-          const json = await res.json();
-          const parts = json?.candidates?.[0]?.content?.parts || [];
-          const imgs = parts
-            .filter((p) => p?.inlineData?.data && /^image\/(png|jpeg|webp|gif)$/i.test(p.inlineData.mimeType || 'image/png'))
-            .map((p) => `data:${p.inlineData.mimeType || 'image/png'};base64,${p.inlineData.data}`);
-          if (imgs.length) return Response.json({ images: imgs }, { headers: cors });
-        }
-      } catch {}
+        } catch {}
+      }
+    }
+
+    if (requestedEngine === 'cloudflare' || requestedEngine === 'gemini') {
+      return Response.json({ error: `Requested image engine (${requestedEngine}) unavailable right now.` }, { status: 503, headers: cors });
     }
 
     const groqAllowed = isByokGroq || (!isByokGemini && (await checkProviderDailyBudget('groq')).allowed);
