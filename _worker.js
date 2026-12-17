@@ -2424,6 +2424,61 @@ return __HANDLER__;
 
 const imageHandler = (() => {
 
+const CF_FLUX_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + chunk, bytes.length)));
+  }
+  return btoa(bin);
+}
+
+async function generateCloudflareFluxImage(prompt) {
+  const ai = getCloudflareAi();
+  if (ai) {
+    try {
+      const out = await ai.run(CF_FLUX_MODEL, { prompt, steps: 4 });
+      if (typeof out?.image === 'string' && out.image) {
+        return `data:image/jpeg;base64,${out.image}`;
+      }
+      if (out instanceof ReadableStream || out instanceof Uint8Array || out instanceof ArrayBuffer) {
+        const buf = out instanceof ReadableStream ? await new Response(out).arrayBuffer() : out;
+        const b64 = bytesToBase64(new Uint8Array(buf));
+        if (b64) return `data:image/png;base64,${b64}`;
+      }
+    } catch {}
+  }
+
+  const cfToken = readEnv('CLOUDFLARE_AI_TOKEN').trim();
+  const cfAccId = readEnv('CLOUDFLARE_ACCOUNT_ID').trim();
+  if (!cfToken || !cfAccId) return null;
+
+  try {
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${cfAccId}/ai/run/${CF_FLUX_MODEL}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prompt, steps: 4 }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return null;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.startsWith('image/')) {
+      const b64 = bytesToBase64(new Uint8Array(await res.arrayBuffer()));
+      return b64 ? `data:${ct.split(';')[0]};base64,${b64}` : null;
+    }
+    const json = await res.json().catch(() => ({}));
+    const imgB64 = json?.result?.image || json?.image;
+    return typeof imgB64 === 'string' && imgB64 ? `data:image/jpeg;base64,${imgB64}` : null;
+  } catch {
+    return null;
+  }
+}
+
 
 const DANGEROUS_SVG_TAGS_RE = /<\s*(script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|animatecolor|set|handler|listener|use|image|feimage|a|audio|video|meta|link)\b[\s\S]*?(?:<\s*\/\s*\1\b[^>]*>|\/\s*>|$)/gi;
 const DANGEROUS_SVG_SELF_RE = /<\/?\s*(?:script|foreignobject|iframe|object|embed|style|animate|animatetransform|animatemotion|animatecolor|set|handler|listener|use|image|feimage|a|audio|video|meta|link)\b[^>]*>/gi;
@@ -2463,7 +2518,12 @@ async function __HANDLER__(req) {
       return Response.json({ error: 'Invalid BYOK key format for visual synthesis.' }, { status: 400, headers: cors });
     }
 
-    const limit = await checkDurableRateLimit(byokKey ? `byok:img:${ip}` : `img:${ip}`, byokKey ? 'authenticated' : 'guest');
+    // Generous testing allowance for image generation
+    const limit = await checkDurableRateLimit(
+      byokKey ? `byok:img:${ip}` : `img:${ip}`,
+      'authenticated',
+      { limitMax: 1000, windowMs: 3_600_000, minIntervalMs: 400 }
+    );
     if (!limit.allowed) {
       return Response.json({ error: `Image cooldown active. Retry in ${limit.reset}s.` }, { status: 429, headers: cors });
     }
@@ -2481,6 +2541,13 @@ async function __HANDLER__(req) {
     const cleanPrompt = prompt.trim().slice(0, 800);
 
     // Strictly isolate BYOK keys: never fall back to server keys when caller supplies BYOK
+    if (!isByokGemini && !isByokGroq) {
+      const cfImg = await generateCloudflareFluxImage(cleanPrompt);
+      if (cfImg) {
+        return Response.json({ images: [cfImg], engine: 'cloudflare-flux' }, { headers: cors });
+      }
+    }
+
     const geminiAllowed = isByokGemini || (!isByokGroq && (await checkProviderDailyBudget('gemini')).allowed);
     const geminiKeys = isByokGemini ? [byokKey] : geminiAllowed ? getGeminiKeys() : [];
     for (const geminiKey of geminiKeys.slice(0, 3)) {

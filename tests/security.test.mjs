@@ -218,3 +218,34 @@ test('auth handler: password reset returns 503 when RESEND_API_KEY unset and val
     setRuntimeEnv({ DB: null, RESEND_API_KEY: '' }, null);
   }
 });
+
+test('image handler: uses Cloudflare AI flux-1-schnell binding when available', async () => {
+  const { default: imageHandler } = await import('../api/image.mjs');
+  const mockDb = createMockD1();
+  let usedModel = '';
+  setRuntimeEnv({
+    DB: mockDb,
+    AI: {
+      async run(model) {
+        usedModel = model;
+        return { image: 'ZmFrZV9mbHV4X2ltYWdl' };
+      },
+    },
+  });
+  try {
+    const res = await imageHandler(
+      new Request('https://tungston.pages.dev/api/image', {
+        method: 'POST',
+        headers: { origin: 'https://tungston.pages.dev', 'cf-connecting-ip': '10.9.0.5', 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'futuristic tungsten lamp' }),
+      })
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(usedModel, '@cf/black-forest-labs/flux-1-schnell');
+    assert.equal(data.engine, 'cloudflare-flux');
+    assert.equal(data.images[0], 'data:image/jpeg;base64,ZmFrZV9mbHV4X2ltYWdl');
+  } finally {
+    setRuntimeEnv({ DB: null, AI: null }, null);
+  }
+});
