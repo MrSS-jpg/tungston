@@ -502,8 +502,8 @@ button { font-family: inherit; }
   grid-template-columns: 1fr;
   border-bottom: var(--border-w) solid var(--line);
 }
-@media (min-width: 960px) {
-  .foundry-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 768px) {
+  .foundry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .station {
@@ -511,7 +511,7 @@ button { font-family: inherit; }
   flex-direction: column;
   justify-content: space-between;
   gap: 18px;
-  padding: 26px 22px;
+  padding: 28px 26px;
   cursor: pointer;
   transition: transform 0.12s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.12s ease;
 }
@@ -524,14 +524,15 @@ button { font-family: inherit; }
 .station--play {
   background: var(--card-bg);
   color: var(--ink);
-  border-bottom: var(--border-w) solid var(--line);
+  border-bottom: none;
 }
 .station--forgery {
   background: var(--surface2);
   color: var(--ink);
 }
-@media (min-width: 960px) {
-  .station--ai, .station--play { border-bottom: none; border-right: var(--border-w) solid var(--line); }
+@media (min-width: 768px) {
+  .station--ai { border-bottom: none; border-right: var(--border-w) solid var(--line); }
+  .station--play { border-bottom: none; border-right: none; }
 }
 .station--ai:hover { background: #1B1D21; box-shadow: inset 0 0 0 2px var(--filament); }
 .station--play:hover { background: var(--surface); box-shadow: inset 0 0 0 2px var(--line); }
