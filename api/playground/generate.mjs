@@ -138,6 +138,8 @@ export default async function handler(req) {
             strictModel: true,
             temperature: 0.4,
             max_tokens: isGeminiModel(cand.model) ? 16384 : 8192,
+            firstByteMs: isGeminiModel(cand.model) ? 10_000 : 18_000,
+            maxKeys: 2,
           });
           routedModel = cand.model;
           break;

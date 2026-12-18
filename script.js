@@ -43,10 +43,19 @@ setInterval(tickClock, 1000);
 const ALLOWED_TONES = ['gold', 'cobalt', 'vermilion', 'phosphor', 'violet', 'mono'];
 let lastPublishedApp = null;
 
+function syncPopoverAria() {
+  document.querySelectorAll('.popover-wrap').forEach((wrap) => {
+    const btn = wrap.querySelector('button[aria-expanded]');
+    const pop = wrap.querySelector('.brutalist-popover');
+    if (btn && pop) btn.setAttribute('aria-expanded', pop.classList.contains('open') ? 'true' : 'false');
+  });
+}
+
 function closeMenuPopovers(exceptId = null) {
   document.querySelectorAll('.brutalist-popover.open').forEach((menu) => {
     if (!exceptId || menu.id !== exceptId) menu.classList.remove('open');
   });
+  syncPopoverAria();
 }
 
 function toggleMenuPopover(id) {
@@ -55,7 +64,32 @@ function toggleMenuPopover(id) {
   const wasOpen = menu.classList.contains('open');
   closeMenuPopovers(wasOpen ? null : id);
   menu.classList.toggle('open', !wasOpen);
+  syncPopoverAria();
   playMechanicalClick(wasOpen ? 540 : 720);
+}
+
+async function copyTextSafely(text) {
+  const str = String(text ?? '');
+  if (!str) return false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(str);
+      return true;
+    } catch (_) {}
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
+  } catch (_) {
+    return false;
+  }
 }
 
 function toggleToneMenu() {
@@ -1120,12 +1154,46 @@ function getActiveConversation() {
   return conversations.find((c) => c.id === activeConversationId) || conversations[0];
 }
 
+let storageWarnedOnce = false;
 function saveConversations() {
   try {
     localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(conversations.slice(0, 30)));
-  } catch (_) {}
+  } catch (_) {
+    if (!storageWarnedOnce) {
+      storageWarnedOnce = true;
+      showToast('Browser storage nearly full — delete old image chats or sign in for cloud sync');
+    }
+  }
   updateSidebarBadge();
   renderThreadsList(document.getElementById('chat-search')?.value || '');
+}
+
+const ADVANCED_CHAT_MODELS = [
+  ['qwen/qwen3.8-27b', 'Qwen 27B'],
+  ['gemini-3-flash-preview', 'Gemini 3 Flash'],
+  ['gemini-flash-lite-latest', 'Gemini Flash Lite'],
+  ['gemini-flash-latest', 'Gemini Flash'],
+  ['nvidia/nemotron-3.5-lightning:free', 'Nemotron Lightning'],
+  ['nvidia/nemotron-3.5-super-vl:free', 'Nemotron Super VL'],
+  ['kilo-auto/free', 'Kilo Auto Free'],
+  ['@cf/zai-org/glm-4.7-flash', 'GLM 4.7 Flash'],
+  ['openrouter/free', 'OpenRouter Auto'],
+];
+
+function unlockMoreModelsInSelect() {
+  const sel = document.getElementById('chat-model-select');
+  if (!sel || document.getElementById('chat-more-models')) return;
+  const grp = document.createElement('optgroup');
+  grp.id = 'chat-more-models';
+  grp.label = 'Advanced Models';
+  ADVANCED_CHAT_MODELS.forEach(([val, label]) => {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = label;
+    grp.appendChild(o);
+  });
+  sel.appendChild(grp);
+  sel.querySelector('option[value="__more__"]')?.remove();
 }
 
 function setChatModel(modelId) {
@@ -1133,7 +1201,10 @@ function setChatModel(modelId) {
   playMechanicalClick(720);
   try { localStorage.setItem(MODEL_KEY, modelId); } catch (_) {}
   const sel = document.getElementById('chat-model-select');
-  if (sel && sel.value !== modelId) sel.value = modelId;
+  if (sel) {
+    if (ADVANCED_CHAT_MODELS.some(([id]) => id === modelId)) unlockMoreModelsInSelect();
+    if (sel.value !== modelId) sel.value = modelId;
+  }
 }
 
 function cycleWebSearchMode() {
@@ -1430,12 +1501,17 @@ async function handleComposerFileAttach(inputEl) {
         const form = new FormData();
         form.append('files', uploadFile);
         const res = await fetch(UPLOAD_API_ENDPOINT, { method: 'POST', body: form });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'Upload failed');
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || `Upload rejected (${res.status})`);
         if (json.attachments?.length) {
           stagedAttachments.push(...json.attachments);
           renderStagedAttachments();
-          showToast(`Attached image: ${file.name} (Vision ready)`);
+          const isVisionModel = currentChatModel === 'jev-auto' || /gemini|super-vl|openrouter\/free/i.test(currentChatModel || '');
+          showToast(
+            isVisionModel
+              ? `Attached image: ${file.name} (Vision ready)`
+              : `Attached ${file.name} — switch model to Auto or Gemini to inspect pixels`
+          );
         }
       } catch (err) {
         showToast(err?.message || 'File upload failed');
@@ -1779,10 +1855,11 @@ function decorateCodeBlocks(container) {
     }
     const copyBtn = wrap.querySelector('.code-copy-btn');
     copyBtn.addEventListener('click', () => {
-      navigator.clipboard.writeText(rawCode).then(() => {
+      copyTextSafely(rawCode).then((ok) => {
+        if (!ok) return showToast('Copy blocked here — select text manually');
         copyBtn.textContent = 'COPIED';
-        copyBtn.style.background = '#FFB800';
-        copyBtn.style.color = '#0B0C0D';
+        copyBtn.style.background = 'var(--filament)';
+        copyBtn.style.color = 'var(--filament-ink)';
         setTimeout(() => {
           copyBtn.textContent = 'COPY CODE';
           copyBtn.style.background = '';
@@ -2020,10 +2097,7 @@ function handleHomeChatSubmit(e) {
 function handleChatModelSelectChange(sel) {
   if (!sel) return;
   if (sel.value === '__more__') {
-    const grp = document.getElementById('chat-more-models');
-    if (grp) grp.hidden = false;
-    const opt = sel.querySelector('option[value="__more__"]');
-    if (opt) opt.hidden = true;
+    unlockMoreModelsInSelect();
     sel.value = currentChatModel || 'jev-auto';
     showToast('All models unlocked in dropdown');
     return;
@@ -2114,7 +2188,8 @@ async function handleChatSubmit(e) {
   const lowerCmd = prompt.toLowerCase();
   if (['/coffee', '/tungsten', '/74', '/flip', '/roll', '/matrix', '/party', '/disco', '/retro', '/confetti'].includes(lowerCmd)) {
     const convo = getActiveConversation();
-    convo.messages.push({ role: 'user', content: prompt, time: formatTime() });
+    const nowEgg = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    convo.messages.push({ role: 'user', content: prompt, time: nowEgg });
     let reply = '';
     if (lowerCmd === '/coffee') {
       reply = '```\n   ( (\n    ) )\n  ........\n  |      |]\n  \\      /\n   `----\'\n```\n**Fresh espresso brewed at 3,422°C.** Back to shipping!';
@@ -2141,7 +2216,7 @@ async function handleChatSubmit(e) {
       triggerConfettiEgg(30);
       reply = '**ELEMENT 74 // WOLFRAM (W)**\n- **Melting Point:** 3,422°C (highest of all pure metals)\n- **Density:** 19.25 g/cm³\n- **Built For:** Running heavy-duty AI & instant apps without melting.';
     }
-    convo.messages.push({ role: 'assistant', content: reply, model: 'W-74 EASTER EGG', time: formatTime() });
+    convo.messages.push({ role: 'assistant', content: reply, model: 'W-74 EASTER EGG', time: nowEgg });
     saveConversations();
     renderChatUI();
     if (typeof playMechanicalClick === 'function') playMechanicalClick(780);
@@ -2471,10 +2546,13 @@ async function submitChatPrompt(prompt, attachments = []) {
     }
     convo.messages[assistantIdx].streaming = false;
     delete convo.messages[assistantIdx].statusLabel;
+    const cleanErr = /failed to fetch|networkerror|load failed/i.test(err?.message || '')
+      ? 'Connection dropped before finishing — hit Regenerate or try again.'
+      : (err?.message || 'Unable to reach AI right now — please try again.');
     convo.messages[assistantIdx].content =
       err.name === 'AbortError'
         ? (cleanBodyText || '') + '\n\n*[Generation halted]*'
-        : `**[TRANSMISSION ERROR]**: ${err?.message || String(err)}`;
+        : `**Couldn't finish reply**: ${cleanErr}`;
     saveConversations();
     renderChatUI();
     updateContextGauge();
@@ -2781,6 +2859,17 @@ function saveByokKeys() {
   const tavKey = (document.getElementById('byok-tavily-input')?.value || '').trim();
 
   if (key) {
+    const rule = {
+      groq: /^gsk_[A-Za-z0-9_-]{16,}$/,
+      gemini: /^(?:AIza|AQ\.)[A-Za-z0-9_-]{18,}$/,
+      openrouter: /^sk-or-[A-Za-z0-9_-]{16,}$/,
+      kilo: /^kilo_[A-Za-z0-9_-]{16,}$/,
+      cerebras: /^csk-[A-Za-z0-9_-]{16,}$/,
+    }[prov];
+    if (rule && !rule.test(key)) {
+      showToast(`Key doesn't match ${prov.toUpperCase()} format — check provider dropdown`);
+      return;
+    }
     localStorage.setItem(BYOK_KEY, key);
     localStorage.setItem(BYOK_PROVIDER_KEY, prov);
   } else {
@@ -2788,8 +2877,15 @@ function saveByokKeys() {
     localStorage.removeItem(BYOK_PROVIDER_KEY);
   }
 
-  if (tavKey) localStorage.setItem(BYOK_TAVILY_KEY, tavKey);
-  else localStorage.removeItem(BYOK_TAVILY_KEY);
+  if (tavKey) {
+    if (!/^tvly-[A-Za-z0-9_-]{12,}$/.test(tavKey)) {
+      showToast('Tavily key should start with tvly-');
+      return;
+    }
+    localStorage.setItem(BYOK_TAVILY_KEY, tavKey);
+  } else {
+    localStorage.removeItem(BYOK_TAVILY_KEY);
+  }
 
   updateByokStatusBadge();
   closeSettingsModal();
@@ -3104,7 +3200,15 @@ function openImageLightbox(url) {
   const img = document.getElementById('lightbox-img');
   const dl = document.getElementById('lightbox-download');
   if (img) img.src = url;
-  if (dl) dl.href = url;
+  if (dl) {
+    dl.href = url;
+    const ext = url.startsWith('data:image/png') ? 'png'
+      : url.startsWith('data:image/jpeg') ? 'jpg'
+        : url.startsWith('data:image/webp') ? 'webp'
+          : url.startsWith('data:image/gif') ? 'gif' : 'svg';
+    dl.download = `tungston-render.${ext}`;
+    dl.textContent = `DOWNLOAD .${ext.toUpperCase()}`;
+  }
   modal?.classList.add('open');
 }
 
@@ -3192,7 +3296,7 @@ function initBlueprints() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'bp-card';
-    btn.innerHTML = `<div class="font-bold text-xs"><span class="bg-[#0B0C0D] text-[#FFB800] px-1 mr-1">${escapeHtml(b.icon)}</span> ${escapeHtml(b.title)}</div><div class="text-[11px] opacity-70 mt-1">${escapeHtml(b.desc)}</div>`;
+    btn.innerHTML = `<div class="font-bold text-xs"><span class="px-1 mr-1" style="background:var(--ink);color:var(--filament-on-dark);">${escapeHtml(b.icon)}</span> ${escapeHtml(b.title)}</div><div class="text-[11px] opacity-70 mt-1">${escapeHtml(b.desc)}</div>`;
     btn.onclick = () => {
       const inp = document.getElementById('prompt-input');
       if (inp) inp.value = b.prompt;
@@ -3356,7 +3460,7 @@ const PREVIEW_DB_PREFIX = 'tungston:preview_db:';
 let lastPreviewErrorMsg = '';
 let lastPreviewNavToastAt = 0;
 
-const TUNGSTON_PREVIEW_SHIM = `<script>(function(){var p=new Map(),s=0;var SELF_RE=/^https?:\\/\\/(?:tungston\\.pages\\.dev|[a-z0-9-]+\\.tungston\\.pages\\.dev|tungston\\.saisaran-llt723\\.workers\\.dev|tungston-hazel\\.vercel\\.app|localhost(?::\\d+)?|127\\.0\\.0\\.1(?::\\d+)?)(?:\\/|$|\\?|#)/i;function notifyNav(h){try{window.parent.postMessage({__tungston_preview_nav:String(h||'/').slice(0,120)},'*');}catch(_){}}document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;var raw=(a.getAttribute('href')||'').trim();if(!raw)return;if(raw.charAt(0)==='#'){e.preventDefault();if(raw==='#'||raw==='#top'){window.scrollTo({top:0,behavior:'smooth'});return;}var id=raw.slice(1);var tgt=document.getElementById(id)||document.getElementsByName(id)[0];if(tgt)tgt.scrollIntoView({behavior:'smooth'});return;}if(/^(?:mailto:|tel:|sms:|blob:|data:)/i.test(raw)||a.hasAttribute('download'))return;if(/^https?:\\/\\//i.test(raw)&&!SELF_RE.test(raw)){a.target='_blank';a.rel='noopener noreferrer';return;}e.preventDefault();if(raw==='/'||raw==='./'||raw==='index.html'||raw==='/index.html')window.scrollTo({top:0,behavior:'smooth'});notifyNav(raw);});document.addEventListener('submit',function(e){if(e.defaultPrevented)return;var f=e.target;if(!f||f.tagName!=='FORM')return;var act=(f.getAttribute('action')||'').trim();if(!act||act.charAt(0)==='/'||!/^https?:\\/\\//i.test(act)||SELF_RE.test(act)){e.preventDefault();notifyNav('form submit');}});window.addEventListener('error',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:(e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':'')},'*');}catch(_){}});window.addEventListener('unhandledrejection',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:'Promise rejected: '+(e.reason?.message||String(e.reason||'error'))},'*');}catch(_){}});window.addEventListener('message',function(e){var m=e&&e.data;if(!m||m.__tungston_db_res!==true)return;var entry=p.get(m.reqId);if(!entry)return;p.delete(m.reqId);clearTimeout(entry.t);if(m.ok)entry.res(m.result);else entry.rej(new Error(m.error||'Tungston DB error'));});function callHost(action,col,data,opts){return new Promise(function(resolve,reject){if(typeof col!=='string'||!col.trim()){reject(new Error('Collection name must be a non-empty string.'));return;}var cleanCol=col.trim();var payloadData=undefined;if(action==='save'){if(data===undefined){reject(new Error('Tungston.save requires data to save.'));return;}try{payloadData=data===null?null:JSON.parse(JSON.stringify(data));}catch(err){reject(new Error('Data must be JSON-serializable.'));return;}}if(!window.parent||window.parent===window){reject(new Error('Tungston host unavailable.'));return;}var reqId='tdb_'+(++s)+'_'+Math.random().toString(36).slice(2,7);var t=setTimeout(function(){if(p.has(reqId)){p.delete(reqId);reject(new Error('Tungston DB request timed out.'));}},15000);p.set(reqId,{res:resolve,rej:reject,t:t});window.parent.postMessage({__tungston_db:true,reqId:reqId,action:action,collection:cleanCol,data:payloadData,options:opts||null},'*');});}window.Tungston={save:function(collection,data){return callHost('save',collection,data);},load:function(collection,options){return callHost('load',collection,undefined,options);}};})();<\/script>`;
+const TUNGSTON_PREVIEW_SHIM = `<script>window.tailwind=window.tailwind||{};(function(){var p=new Map(),s=0;var SELF_RE=/^https?:\\/\\/(?:tungston\\.pages\\.dev|[a-z0-9-]+\\.tungston\\.pages\\.dev|tungston\\.saisaran-llt723\\.workers\\.dev|tungston-hazel\\.vercel\\.app|localhost(?::\\d+)?|127\\.0\\.0\\.1(?::\\d+)?)(?:\\/|$|\\?|#)/i;function notifyNav(h){try{window.parent.postMessage({__tungston_preview_nav:String(h||'/').slice(0,120)},'*');}catch(_){}}document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;var raw=(a.getAttribute('href')||'').trim();if(!raw)return;if(raw.charAt(0)==='#'){e.preventDefault();if(raw==='#'||raw==='#top'){window.scrollTo({top:0,behavior:'smooth'});return;}var id=raw.slice(1);var tgt=document.getElementById(id)||document.getElementsByName(id)[0];if(tgt)tgt.scrollIntoView({behavior:'smooth'});return;}if(/^(?:mailto:|tel:|sms:|blob:|data:)/i.test(raw)||a.hasAttribute('download'))return;if(/^https?:\\/\\//i.test(raw)&&!SELF_RE.test(raw)){a.target='_blank';a.rel='noopener noreferrer';return;}e.preventDefault();if(raw==='/'||raw==='./'||raw==='index.html'||raw==='/index.html')window.scrollTo({top:0,behavior:'smooth'});notifyNav(raw);});document.addEventListener('submit',function(e){if(e.defaultPrevented)return;var f=e.target;if(!f||f.tagName!=='FORM')return;var act=(f.getAttribute('action')||'').trim();if(!act||act.charAt(0)==='/'||!/^https?:\\/\\//i.test(act)||SELF_RE.test(act)){e.preventDefault();notifyNav('form submit');}});window.addEventListener('error',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:(e.message||'Script error')+(e.lineno?' (line '+e.lineno+')':'')},'*');}catch(_){}});window.addEventListener('unhandledrejection',function(e){try{window.parent.postMessage({__tungston_preview_err:true,message:'Promise rejected: '+(e.reason?.message||String(e.reason||'error'))},'*');}catch(_){}});window.addEventListener('message',function(e){var m=e&&e.data;if(!m||m.__tungston_db_res!==true)return;var entry=p.get(m.reqId);if(!entry)return;p.delete(m.reqId);clearTimeout(entry.t);if(m.ok)entry.res(m.result);else entry.rej(new Error(m.error||'Tungston DB error'));});function callHost(action,col,data,opts){return new Promise(function(resolve,reject){if(typeof col!=='string'||!col.trim()){reject(new Error('Collection name must be a non-empty string.'));return;}var cleanCol=col.trim();var payloadData=undefined;if(action==='save'){if(data===undefined){reject(new Error('Tungston.save requires data to save.'));return;}try{payloadData=data===null?null:JSON.parse(JSON.stringify(data));}catch(err){reject(new Error('Data must be JSON-serializable.'));return;}}if(!window.parent||window.parent===window){reject(new Error('Tungston host unavailable.'));return;}var reqId='tdb_'+(++s)+'_'+Math.random().toString(36).slice(2,7);var t=setTimeout(function(){if(p.has(reqId)){p.delete(reqId);reject(new Error('Tungston DB request timed out.'));}},15000);p.set(reqId,{res:resolve,rej:reject,t:t});window.parent.postMessage({__tungston_db:true,reqId:reqId,action:action,collection:cleanCol,data:payloadData,options:opts||null},'*');});}window.Tungston={save:function(collection,data){return callHost('save',collection,data);},load:function(collection,options){return callHost('load',collection,undefined,options);}};})();<\/script>`;
 
 function injectPreviewTungstonShim(htmlCode) {
   const html = String(htmlCode || '')
@@ -3452,7 +3556,63 @@ window.addEventListener('message', (ev) => {
   }
 });
 
+const PG_DRAFT_STORAGE_KEY = 'tungston:pg_draft_v1';
 let lastRenderedIframeHtml = null;
+
+function savePlaygroundDraft() {
+  try {
+    if (!currentHtml || !currentHtml.trim()) {
+      localStorage.removeItem(PG_DRAFT_STORAGE_KEY);
+      return;
+    }
+    if (currentHtml.length > 350000) return;
+    localStorage.setItem(
+      PG_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        html: currentHtml,
+        version: playgroundVersion,
+        prompt: document.getElementById('prompt-input')?.value || '',
+      })
+    );
+  } catch (_) {}
+}
+
+function restorePlaygroundDraft() {
+  if (currentHtml && currentHtml.trim()) return;
+  try {
+    const raw = localStorage.getItem(PG_DRAFT_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed?.html && typeof parsed.html === 'string' && parsed.html.trim().length > 20) {
+      currentHtml = parsed.html;
+      playgroundVersion = Number(parsed.version) || 1;
+      const inp = document.getElementById('prompt-input');
+      if (inp && !inp.value && parsed.prompt) {
+        inp.value = parsed.prompt;
+        updatePromptUIState();
+      }
+    }
+  } catch (_) {}
+}
+
+function updatePlaygroundCanvasStateUI() {
+  const hasAppHtml = Boolean(currentHtml && currentHtml.trim());
+  const chip = document.getElementById('pg-canvas-state');
+  if (chip) chip.classList.toggle('hidden', !hasAppHtml);
+  const inp = document.getElementById('prompt-input');
+  if (inp) {
+    inp.placeholder = hasAppHtml
+      ? 'Describe an update to this app (or click Start Fresh Canvas above)...'
+      : "Describe what you want to build (e.g. 'A clean tip calculator' or 'A study timer')...";
+  }
+}
+
+function clearPlaygroundCanvasOnly() {
+  currentHtml = '';
+  renderIframe('');
+  savePlaygroundDraft();
+  showToast('Blank canvas ready — your prompt was kept');
+}
 
 function renderIframe(html) {
   dismissPlaygroundError();
@@ -3465,6 +3625,7 @@ function renderIframe(html) {
     fresh.srcdoc = hasAppHtml ? injectPreviewTungstonShim(effectiveHtml) : effectiveHtml;
     iframe.replaceWith(fresh);
   }
+  updatePlaygroundCanvasStateUI();
   updateCodeDisplayOnly(hasAppHtml ? html : '<!-- Blank canvas: describe an app to generate standalone HTML5 -->');
 }
 
@@ -3484,15 +3645,16 @@ function resetPlaygroundFresh() {
   if (inpEl) inpEl.value = '';
   renderIframe('');
   updatePromptUIState();
+  savePlaygroundDraft();
   showToast('Ready for a brand new app');
 }
 
 async function streamPlaygroundAttempt(headers, payload, onChunk) {
   const controller = new AbortController();
-  let idleTimer = setTimeout(() => controller.abort(new Error('Stream timeout')), 32000);
+  let idleTimer = setTimeout(() => controller.abort(new Error('Builder took too long to respond')), 38000);
   const resetIdle = () => {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => controller.abort(new Error('Stream stalled')), 28000);
+    idleTimer = setTimeout(() => controller.abort(new Error('Builder stream stalled mid-output')), 28000);
   };
   let accumulated = '';
   let routedBy = '';
@@ -3585,10 +3747,12 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
           finalBuild = res;
           break;
         }
-        if (res.routedBy && !excludeModels.includes(res.routedBy)) excludeModels.push(res.routedBy);
+        const badModel = res.routedBy || (!excludeModels.length ? 'gemini-3-flash-preview' : '');
+        if (badModel && !excludeModels.includes(badModel)) excludeModels.push(badModel);
       } catch (attemptErr) {
         if (attemptErr?.status && [400, 401, 403, 413, 429].includes(attemptErr.status)) throw attemptErr;
-        if (attemptErr?.routedBy && !excludeModels.includes(attemptErr.routedBy)) excludeModels.push(attemptErr.routedBy);
+        const badModel = attemptErr?.routedBy || (!excludeModels.length ? 'gemini-3-flash-preview' : '');
+        if (badModel && !excludeModels.includes(badModel)) excludeModels.push(badModel);
         if (attempt === 2) throw attemptErr;
       }
     }
@@ -3600,10 +3764,11 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
       playgroundHistory.unshift({ version: playgroundVersion, prompt, html: currentHtml, mode: playgroundGenerationMode });
       playgroundHistory = playgroundHistory.slice(0, 30);
       renderRevisionsList();
+      savePlaygroundDraft();
       scheduleWorkSync();
       showToast(finalBuild.routedBy ? `App v${playgroundVersion} built (${finalBuild.routedBy})` : `App v${playgroundVersion} built cleanly`);
     } else {
-      showToast('Build stream interrupted across backup engines — please retry or shorten prompt');
+      showToast('Builder engines are busy right now — please retry in a moment');
     }
   } catch (err) {
     showToast(err?.message || 'App build failed');
@@ -3661,7 +3826,7 @@ function copyPlaygroundHtml() {
     showToast('Build an app first to copy its HTML');
     return;
   }
-  navigator.clipboard.writeText(currentHtml).then(() => showToast('HTML copied to clipboard'));
+  copyTextSafely(currentHtml).then((ok) => showToast(ok ? 'HTML copied to clipboard' : 'Copy blocked here'));
 }
 
 function exportPlaygroundHtml() {
@@ -3677,21 +3842,11 @@ function exportPlaygroundHtml() {
 // 11. EVENT LISTENERS & BOOTSTRAP
 // ============================================================
 window.addEventListener('click', (e) => {
-  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal', 'url-extract-modal', 'connector-pull-modal', 'arena-modal', 'cmd-palette-modal', 'admin-modal'].forEach((id) => {
+  ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal', 'url-extract-modal', 'connector-pull-modal', 'arena-modal', 'cmd-palette-modal', 'admin-modal', 'forgery-code-modal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el && e.target === el) el.classList.remove('open');
   });
   if (!document.getElementById('drop-modal')?.classList.contains('open')) stopDropCountdown();
-});
-
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    if (document.body.classList.contains('canvas-focus-mode')) toggleFocusMode();
-    ['auth-modal', 'projects-modal', 'settings-modal', 'image-lightbox-modal', 'publish-modal', 'drop-modal', 'url-extract-modal', 'connector-pull-modal'].forEach((id) => {
-      document.getElementById(id)?.classList.remove('open');
-    });
-    stopDropCountdown();
-  }
 });
 
 window.addEventListener('resize', () => {
@@ -3731,6 +3886,7 @@ window.addEventListener('DOMContentLoaded', () => {
   updateByokStatusBadge();
   updateContextGauge();
   renderChatUI();
+  restorePlaygroundDraft();
   renderIframe(currentHtml);
   initInitialRoute();
   handleConnectorCallbackHash();
@@ -3837,7 +3993,7 @@ async function sharePlaygroundHtml() {
     return;
   }
 
-  const prevLabel = btn ? btn.textContent : 'SHARE LINK';
+  const prevHtml = btn ? btn.innerHTML : '<span>Share Link</span>';
   if (btn) {
     btn.disabled = true;
     btn.textContent = 'SHARING...';
@@ -3846,7 +4002,8 @@ async function sharePlaygroundHtml() {
   try {
     const promptInput = document.getElementById('prompt-input');
     const promptVal = promptInput && promptInput.value ? promptInput.value.trim() : '';
-    const title = promptVal.slice(0, 60) || 'Tungston App';
+    const titleFromHtml = (html.match(/<title>([^<]{1,60})<\/title>/i)?.[1] || '').trim();
+    const title = promptVal.slice(0, 60) || titleFromHtml || 'Tungston App';
     const headers = { 'Content-Type': 'application/json' };
     if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
 
@@ -3865,9 +4022,7 @@ async function sharePlaygroundHtml() {
       try { localStorage.setItem(`tungston:app_admin:${data.id}`, data.adminKey); } catch (_) {}
     }
 
-    try {
-      await navigator.clipboard.writeText(data.url);
-    } catch (_) {}
+    await copyTextSafely(data.url);
 
     openPublishModal(data);
 
@@ -3876,13 +4031,13 @@ async function sharePlaygroundHtml() {
     }
     if (btn) btn.textContent = 'COPIED!';
     setTimeout(() => {
-      if (btn) btn.textContent = prevLabel;
+      if (btn) btn.innerHTML = prevHtml;
     }, 2500);
   } catch (err) {
     if (typeof showToast === 'function') {
       showToast(err?.message || 'Failed to create share link.');
     }
-    if (btn) btn.textContent = prevLabel;
+    if (btn) btn.innerHTML = prevHtml;
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -4141,10 +4296,11 @@ async function buildWithGeminiAndDrop() {
   try {
     const pgInp = document.getElementById('prompt-input');
     if (pgInp) { pgInp.value = prompt; updatePromptUIState(); }
+    currentHtml = '';
     setPlaygroundMode('fresh', true);
     await handlePlaygroundGenerate(prompt);
     if (!currentHtml || currentHtml.length < 20) {
-      throw new Error('Gemini did not return complete HTML');
+      throw new Error('Could not build a complete frontend — please try again');
     }
     if (btn) btn.textContent = 'DROPPING...';
     await deployHtmlToBlankSlot(currentHtml, prompt.slice(0, 60));
@@ -4299,6 +4455,7 @@ async function uploadVoiceForTranscription(blob, mimeType, targetId, btnId) {
       method: 'POST',
       headers,
       body: form,
+      signal: AbortSignal.timeout(25000),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -4322,7 +4479,7 @@ async function uploadVoiceForTranscription(blob, mimeType, targetId, btnId) {
     }
     showToast('Voice transcribed cleanly');
   } catch (err) {
-    showToast(err?.message || 'Speech-to-text error');
+    showToast(err?.name === 'TimeoutError' ? 'Voice upload timed out — check connection and retry' : (err?.message || 'Speech-to-text error'));
   } finally {
     setVoiceBtnState(btnId, 'idle');
   }
@@ -4519,7 +4676,13 @@ function renderMalityMessages() {
     welcome.className = 'mality-welcome';
 
     const p = document.createElement('div');
-    const viewName = currentView === 'ai' ? 'Tungston AI' : currentView === 'playground' ? 'Playground' : 'Home';
+    const viewName = currentView === 'ai'
+      ? 'Tungston AI'
+      : currentView === 'playground'
+        ? 'Playground'
+        : currentView === 'forgery'
+          ? 'Forgery Visual Editor'
+          : 'Home';
     p.textContent = `Hi! I'm Mality (on ${viewName}). Ask me where anything is or how to build and deploy.`;
     welcome.appendChild(p);
 
@@ -4635,9 +4798,9 @@ async function sendMalityPrompt(rawText) {
   const text = String(rawText || '').trim().slice(0, 600);
   if (!text || malityBusy) return;
 
-  // Secret Mality easter eggs (instant local reply + live visual effects)
+  // Secret Mality easter eggs (explicit commands/phrases only — never hijack real questions)
   const lowMality = text.toLowerCase();
-  if (/\b(tell me a secret|who made you|3422|tungsten secret|party|disco|matrix|barrel roll|confetti)\b/i.test(lowMality)) {
+  if (/^\/?(?:party|disco|matrix|barrel roll|confetti|3422)\b|\b(tell me a secret|who made you|tungsten secret)\b/i.test(lowMality)) {
     malityMessages.push({ role: 'user', content: text });
     let secretReply = 'Try typing `/matrix`, `/party`, `/retro`, `/roll`, `/flip`, `/confetti`, or `/coffee` in AI Chat — or click the top-left W-74 badge 5 times!';
     if (/party|disco/i.test(lowMality)) {
@@ -4687,6 +4850,7 @@ async function sendMalityPrompt(rawText) {
         slotSummary,
         messages: malityMessages.slice(0, -1).slice(-10),
       }),
+      signal: AbortSignal.timeout(25000),
     });
 
     if (!res.ok || !res.body) {
@@ -4866,7 +5030,8 @@ async function shareActiveConversation() {
     return showToast('Start a conversation before sharing');
   }
   const btn = document.getElementById('ai-share-btn');
-  if (btn) { btn.disabled = true; btn.textContent = 'SHARING...'; }
+  const prevHtml = btn ? btn.innerHTML : '<span>Share Chat Snapshot</span><span>/SHARE</span>';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span>SHARING...</span><span>...</span>'; }
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (currentAuthSession?.access_token) headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
@@ -4877,12 +5042,12 @@ async function shareActiveConversation() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.url) throw new Error(data.error || 'Could not create share link');
-    try { await navigator.clipboard.writeText(data.url); } catch (_) {}
+    await copyTextSafely(data.url);
     showToast(`Copied chat link: ${data.url}`);
   } catch (err) {
     showToast(err?.message || 'Share failed');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'SHARE CHAT'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = prevHtml; }
   }
 }
 
@@ -5601,6 +5766,12 @@ async function autoFixPlaygroundError() {
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (currentAuthSession?.access_token) headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
+    const byokKey = localStorage.getItem(BYOK_KEY);
+    const byokProvider = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
+    if (byokKey) {
+      headers['x-byok-key'] = byokKey;
+      headers['x-byok-provider'] = byokProvider;
+    }
     const res = await fetch(PLAYGROUND_API, {
       method: 'POST',
       headers,
@@ -5656,6 +5827,12 @@ async function runArenaComparison() {
 
   const headers = { 'Content-Type': 'application/json' };
   if (currentAuthSession?.access_token) headers.Authorization = `Bearer ${currentAuthSession.access_token}`;
+  const byokKey = localStorage.getItem(BYOK_KEY);
+  const byokProvider = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
+  if (byokKey) {
+    headers['x-byok-key'] = byokKey;
+    headers['x-byok-provider'] = byokProvider;
+  }
 
   const runModel = async (model, frameId, key) => {
     const res = await fetch(PLAYGROUND_API, {
@@ -5664,8 +5841,10 @@ async function runArenaComparison() {
       body: JSON.stringify({ prompt, model }),
     });
     if (!res.ok) return null;
-    const html = stripHtmlFences(await res.text());
-    if (html && /<html|<!doctype/i.test(html)) {
+    const rawArena = await res.text();
+    if (/\[stream error:/i.test(rawArena)) return null;
+    const html = stripHtmlFences(rawArena);
+    if (html && /<html|<!doctype/i.test(html) && /<\/html>\s*$/i.test(html)) {
       arenaResults[key] = html;
       const frame = document.getElementById(frameId);
       if (frame) frame.srcdoc = injectPreviewTungstonShim(html);
@@ -6266,6 +6445,7 @@ document.addEventListener('keydown', (e) => {
     }
   }
   if (e.key === 'Escape') {
+    if (document.body.classList.contains('canvas-focus-mode')) toggleFocusMode();
     const openPops = document.querySelectorAll('.brutalist-popover.open');
     if (openPops.length) {
       closeMenuPopovers();
@@ -6288,7 +6468,7 @@ document.addEventListener('keydown', (e) => {
   if (reduced) return;
 
   let activeCard = null;
-  const TILT_SELECTOR = '.station, .showcase-card, .feedback-card, .prompt-chip, .bp-card, .member-card';
+  const TILT_SELECTOR = '.station, .showcase-card, .feedback-card, .prompt-chip, .bp-card';
 
   document.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') return;
@@ -6303,9 +6483,14 @@ document.addEventListener('keydown', (e) => {
     if (!rect.width || !rect.height) return;
     const nx = (e.clientX - rect.left) / rect.width - 0.5;
     const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    const rx = (-ny * 6).toFixed(2);
-    const ry = (nx * 6).toFixed(2);
-    card.style.transform = `perspective(950px) rotateX(${rx}deg) rotateY(${ry}deg) translate3d(-2px, -4px, 12px)`;
+    const rx = (-ny * 3.6).toFixed(2);
+    const ry = (nx * 3.6).toFixed(2);
+    const liftZ = card.classList.contains('station') ? 'translate3d(0, -2px, 10px)' : 'translate3d(-2px, -3px, 10px)';
+    card.style.transform = `perspective(950px) rotateX(${rx}deg) rotateY(${ry}deg) ${liftZ}`;
+  }, { passive: true });
+
+  document.addEventListener('pointerdown', () => {
+    if (activeCard) activeCard.style.transform = '';
   }, { passive: true });
 
   document.addEventListener('pointerout', (e) => {

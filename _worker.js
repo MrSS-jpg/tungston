@@ -762,6 +762,9 @@ async function checkDurableRateLimit(clientId, tier = 'guest', customOpts = null
 
   try {
     await ensureRateLimitsTable(db);
+    if (Math.random() < 0.02) {
+      db.prepare('DELETE FROM rate_limits WHERE updated_at < ?').bind(now - 86_400_000).run().catch(() => {});
+    }
     const row = await db
       .prepare(
         `INSERT INTO rate_limits (bucket, window_start, count, updated_at)
@@ -1201,6 +1204,10 @@ async function formulateSearchQuery(userPrompt, history = [], byokGroqKey) {
 
   const keys = byokGroqKey ? [byokGroqKey] : getOrderedKeys(getGroqKeys(), groqCooldowns, 'groq');
   if (!keys.length) return cleanDirect;
+  if (!byokGroqKey) {
+    const budget = await checkProviderDailyBudget('groq');
+    if (!budget.allowed) return cleanDirect;
+  }
 
   const recentUserCtx = history
     .filter((m) => m.role === 'user')
@@ -1494,7 +1501,8 @@ function pipeSseTextStream(rawBody, onEvent, idleMs = 22_000) {
 
 async function streamGeminiCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
-  const candidateKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
+  const orderedKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
+  const candidateKeys = options.maxKeys > 0 ? orderedKeys.slice(0, options.maxKeys) : orderedKeys;
   if (!candidateKeys.length) {
     throw new Error('Gemini API keys are not configured.');
   }
@@ -1510,6 +1518,7 @@ async function streamGeminiCompletion(messages, system, options = {}) {
     ? [chosen]
     : [chosen, ...ACTIVE_GEMINI_MODELS.filter((x) => x !== chosen)];
   const contents = toGeminiContents(messages);
+  const firstByteMs = Number(options.firstByteMs) > 0 ? Number(options.firstByteMs) : 18_000;
 
   let activeRes = null;
   let lastErr = '';
@@ -1528,7 +1537,7 @@ async function streamGeminiCompletion(messages, system, options = {}) {
         if (system) payload.systemInstruction = { parts: [{ text: system }] };
 
         const firstByteController = new AbortController();
-        const firstByteTimer = setTimeout(() => firstByteController.abort(), 18_000);
+        const firstByteTimer = setTimeout(() => firstByteController.abort(), firstByteMs);
         let res;
         try {
           res = await fetch(url, {
@@ -1634,6 +1643,7 @@ async function streamCloudflareAiCompletion(messages, system, options = {}) {
           method: 'POST',
           headers: { Authorization: `Bearer ${cfToken}`, 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(18_000),
         });
         if (res.ok && res.body) {
           rawStream = res.body;
@@ -1767,7 +1777,8 @@ async function streamCompletion(messages, system, options = {}) {
   }
 
   const cfg = resolveOpenAiProviderConfig(options, hasImages);
-  if (!cfg.candidateKeys.length) {
+  const candidateKeys = options.maxKeys > 0 ? cfg.candidateKeys.slice(0, options.maxKeys) : cfg.candidateKeys;
+  if (!candidateKeys.length) {
     throw new Error(cfg.emptyErr);
   }
   if (!byokKey) {
@@ -1779,18 +1790,19 @@ async function streamCompletion(messages, system, options = {}) {
 
   const wire = system ? [{ role: 'system', content: system }, ...messages] : messages;
   const payloadMessages = toOpenAIMessages(wire, cfg.supportsVision);
+  const firstByteMs = Number(options.firstByteMs) > 0 ? Number(options.firstByteMs) : 22_000;
 
   let activeRes = null;
   let lastErr = '';
 
   for (const modelToTry of cfg.candidateModels) {
     const wireModel = cfg.mapWireModel ? cfg.mapWireModel(modelToTry) : modelToTry;
-    for (const keyToTry of cfg.candidateKeys) {
+    for (const keyToTry of candidateKeys) {
       try {
         // Abort only while waiting for response headers (first byte). A fixed
         // AbortSignal.timeout would otherwise kill long streaming bodies mid-answer.
         const firstByteController = new AbortController();
-        const firstByteTimer = setTimeout(() => firstByteController.abort(), 22000);
+        const firstByteTimer = setTimeout(() => firstByteController.abort(), firstByteMs);
         let res;
         try {
           res = await fetch(cfg.baseUrl, {
@@ -2454,6 +2466,8 @@ async function __HANDLER__(req) {
             strictModel: true,
             temperature: 0.4,
             max_tokens: isGeminiModel(cand.model) ? 16384 : 8192,
+            firstByteMs: isGeminiModel(cand.model) ? 10_000 : 18_000,
+            maxKeys: 2,
           });
           routedModel = cand.model;
           break;
@@ -2693,10 +2707,13 @@ async function __HANDLER__(req) {
 
         if (snippets) {
           webGrounded = true;
-          const rewritten = await refineImagePromptWithGroq(cleanPrompt, snippets, groqPromptKeys, preferredGroqModel);
-          if (rewritten && rewritten !== cleanPrompt) {
-            finalPrompt = rewritten;
-            groqRefined = true;
+          const canRefine = isByokGroq || (await checkProviderDailyBudget('groq')).allowed;
+          if (canRefine) {
+            const rewritten = await refineImagePromptWithGroq(cleanPrompt, snippets, groqPromptKeys, preferredGroqModel);
+            if (rewritten && rewritten !== cleanPrompt) {
+              finalPrompt = rewritten;
+              groqRefined = true;
+            }
           }
         }
       } catch {}
@@ -2789,7 +2806,15 @@ async function __HANDLER__(req) {
             const bytes = new TextEncoder().encode(raw);
             let bin = '';
             for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-            return Response.json({ images: [`data:image/svg+xml;base64,${btoa(bin)}`] }, { headers: cors });
+            return Response.json(
+              {
+                images: [`data:image/svg+xml;base64,${btoa(bin)}`],
+                engine: 'svg-diagram',
+                webGrounded,
+                refinedPrompt: groqRefined ? finalPrompt : undefined,
+              },
+              { headers: cors }
+            );
           }
         }
       } catch {}
@@ -3246,7 +3271,7 @@ async function __HANDLER__(req) {
         }
         userId = existing.id;
         await db
-          .prepare('UPDATE users SET google_sub = ?, display_name = ?, auth_provider = COALESCE(auth_provider, ?) WHERE id = ?')
+          .prepare('UPDATE users SET google_sub = ?, display_name = ?, auth_provider = ?, email_verified = 1 WHERE id = ?')
           .bind(googleSub, displayName, 'google', userId)
           .run();
         // Account pre-hijacking defense: if this email already had a password account,
@@ -3393,7 +3418,7 @@ async function __HANDLER__(req) {
     const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
     if (!user?.id || user.provider !== 'd1') return Response.json({ error: 'Sign in required.' }, { status: 401, headers: cors });
     if (!readEnv('RESEND_API_KEY').trim()) {
-      return Response.json({ error: 'Email verification is not configured on this server (RESEND_API_KEY).' }, { status: 503, headers: cors });
+      return Response.json({ error: 'Verification email delivery is temporarily unavailable. Try Google Sign-In for instant verified access.' }, { status: 503, headers: cors });
     }
     const db = getD1();
     if (!db) return Response.json({ error: 'Auth database unavailable.' }, { status: 503, headers: cors });
@@ -3482,7 +3507,7 @@ async function __HANDLER__(req) {
     if (action === 'reset') {
       if (!readEnv('RESEND_API_KEY').trim()) {
         return Response.json(
-          { error: 'Password reset emails require RESEND_API_KEY in Cloudflare Pages secrets.' },
+          { error: 'Password reset emails are temporarily unavailable. Try signing in with Google or retry later.' },
           { status: 503, headers: cors }
         );
       }
@@ -4785,7 +4810,7 @@ async function __HANDLER__(request) {
 
     if (request.method === 'POST') {
       const ip = getClientIp(request);
-      const rl = checkAppDataRateLimit(`showcase_act:${ip}`, 15, 60_000);
+      const rl = await checkAppDataRateLimit(`showcase_act:${ip}`, 15, 60_000);
       if (!rl.allowed) {
         return Response.json({ error: `Gallery update cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
       }
@@ -4802,7 +4827,7 @@ async function __HANDLER__(request) {
       }
       const nextVal = body?.showcase === false ? 0 : 1;
       if (nextVal === 1) {
-        const pubQuota = checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
+        const pubQuota = await checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
         if (!pubQuota.allowed) {
           return Response.json({ error: `Home Gallery posting limit reached (${pubQuota.reset}s).` }, { status: 429, headers: cors });
         }
@@ -5814,7 +5839,7 @@ async function __HANDLER__(request) {
 
   const db = getD1();
   if (!db) {
-    return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
+    return Response.json({ error: 'Live hosting storage is temporarily unavailable.' }, { status: 503, headers: cors });
   }
 
   const url = new URL(request.url);
@@ -5926,7 +5951,7 @@ async function __HANDLER__(request) {
       const candidate = await db.prepare('SELECT * FROM drop_slots WHERE slot_id = ?').bind(requestedSlotId).first();
       if (!candidate) return Response.json({ error: 'Requested slot not found.' }, { status: 404, headers: cors });
       if (candidate.status === 'active' && candidate.claimed_by !== callerKey && !isLocalSim) {
-        return Response.json({ error: 'That Vercel slot is currently used by another member.' }, { status: 409, headers: cors });
+        return Response.json({ error: 'That live slot is currently used by another member.' }, { status: 409, headers: cors });
       }
       // One active slot per member: an explicit slotId must not let a single
       // account claim the entire 20-slot pool.
@@ -5960,7 +5985,7 @@ async function __HANDLER__(request) {
 
     if (!targetSlot) {
       return Response.json(
-        { error: 'All 20 spare Vercel sites are currently active. Wait for a 3-hour slot to auto-wipe back to blank.' },
+        { error: 'All 20 live temporary hosting slots are currently busy. Wait for a 3-hour slot to reset.' },
         { status: 429, headers: cors }
       );
     }
@@ -6439,14 +6464,29 @@ async function __HANDLER__(req) {
     }
 
     const systemPrompt = buildMalitySystemPrompt(currentView, Boolean(user), slotSummary);
-    const stream = await streamCompletion(sanitized, systemPrompt, {
-      modelOverride: MALITY_MODEL,
-      strictModel: true,
-      reasoningEffort: 'low',
-      userTier: 'authenticated',
-      temperature: 0.4,
-      max_tokens: 700,
-    });
+    const malityModels = [MALITY_MODEL, 'qwen/qwen3.8-27b', 'gemini-3-flash-preview'];
+    let stream = null;
+    let chosenMalityModel = MALITY_MODEL;
+    let lastMalityErr = null;
+    for (const candidate of malityModels) {
+      try {
+        stream = await streamCompletion(sanitized, systemPrompt, {
+          modelOverride: candidate,
+          strictModel: true,
+          reasoningEffort: 'low',
+          userTier: 'authenticated',
+          temperature: 0.4,
+          max_tokens: 700,
+          firstByteMs: 12_000,
+          maxKeys: 2,
+        });
+        chosenMalityModel = candidate;
+        break;
+      } catch (e) {
+        lastMalityErr = e;
+      }
+    }
+    if (!stream) throw lastMalityErr || new Error('Mality could not respond right now.');
 
     return new Response(stream, {
       status: 200,
@@ -6455,7 +6495,7 @@ async function __HANDLER__(req) {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-Accel-Buffering': 'no',
-        'X-Tungston-Model': MALITY_MODEL,
+        'X-Tungston-Model': chosenMalityModel,
       },
     });
   } catch (err) {
@@ -8060,7 +8100,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' blob: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.tailwindcss.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdn.tailwindcss.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co https://challenges.cloudflare.com; frame-src 'self' blob: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests",
 };
 
 function withSecurityHeaders(res, noStore = false) {

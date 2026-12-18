@@ -330,3 +330,83 @@ test('selectPlaygroundJevPlan: prioritizes non-stalling builders and respects ex
     setRuntimeEnv({ GEMINI_API_KEY: '', GROQ_API_KEY: '' });
   }
 });
+
+test('showcase toggle: awaits rate limiter cleanly and toggles showcase flag with valid admin key', async () => {
+  const { default: publishHandler } = await import('../api/publish.mjs');
+  const mockDb = createMockD1();
+  // Seed minimal published app + meta
+  const rows = new Map();
+  const basePrepare = mockDb.prepare.bind(mockDb);
+  mockDb.prepare = (sql) => {
+    if (sql.includes('INSERT INTO published_app_meta')) {
+      return {
+        bind: (id, key) => ({
+          run: async () => { rows.set(id, { admin_key: key, is_showcase: 0 }); return { success: true }; },
+        }),
+      };
+    }
+    if (sql.includes('SELECT admin_key FROM published_app_meta')) {
+      return {
+        bind: (id) => ({
+          first: async () => (rows.has(id) ? { admin_key: rows.get(id).admin_key } : null),
+        }),
+      };
+    }
+    if (sql.includes('UPDATE published_apps SET is_showcase')) {
+      return {
+        bind: (val, id) => ({
+          run: async () => { if (rows.has(id)) rows.get(id).is_showcase = val; return { success: true }; },
+        }),
+      };
+    }
+    return basePrepare(sql);
+  };
+  rows.set('demoapp1', { admin_key: 'secret-admin-key-1234', is_showcase: 0 });
+  setRuntimeEnv({ DB: mockDb });
+  try {
+    const res = await publishHandler(
+      new Request('https://tungston.pages.dev/api/showcase', {
+        method: 'POST',
+        headers: { origin: 'https://tungston.pages.dev', 'cf-connecting-ip': '10.9.0.8', 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'demoapp1', adminKey: 'secret-admin-key-1234', showcase: true }),
+      })
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.showcase, true);
+  } finally {
+    setRuntimeEnv({ DB: null }, null);
+  }
+});
+
+test('image handler: SVG fallback sets explicit engine svg-diagram label', async () => {
+  const { default: imageHandler } = await import('../api/image.mjs');
+  const mockDb = createMockD1();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('api.groq.com')) {
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '<svg viewBox="0 0 800 600" xmlns="http://www.w3.org/2000/svg"><rect width="800" height="600" fill="#0B0C0D"/></svg>' } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  setRuntimeEnv({ DB: mockDb, GROQ_API_KEY: 'gsk_FakeGroqKey1234567890abcdef' });
+  try {
+    const res = await imageHandler(
+      new Request('https://tungston.pages.dev/api/image', {
+        method: 'POST',
+        headers: { origin: 'https://tungston.pages.dev', 'cf-connecting-ip': '10.9.0.9', 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'brutalist circuit diagram', engine: 'svg' }),
+      })
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.engine, 'svg-diagram');
+    assert.ok(data.images[0].startsWith('data:image/svg+xml;base64,'));
+  } finally {
+    globalThis.fetch = origFetch;
+    setRuntimeEnv({ DB: null, GROQ_API_KEY: '' }, null);
+  }
+});

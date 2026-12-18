@@ -1080,7 +1080,7 @@ export default async function handler(request) {
 
     if (request.method === 'POST') {
       const ip = getClientIp(request);
-      const rl = checkAppDataRateLimit(`showcase_act:${ip}`, 15, 60_000);
+      const rl = await checkAppDataRateLimit(`showcase_act:${ip}`, 15, 60_000);
       if (!rl.allowed) {
         return Response.json({ error: `Gallery update cooldown (${rl.reset}s).` }, { status: 429, headers: cors });
       }
@@ -1097,7 +1097,7 @@ export default async function handler(request) {
       }
       const nextVal = body?.showcase === false ? 0 : 1;
       if (nextVal === 1) {
-        const pubQuota = checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
+        const pubQuota = await checkAppDataRateLimit(`showcase_add:${ip}`, 5, 3_600_000);
         if (!pubQuota.allowed) {
           return Response.json({ error: `Home Gallery posting limit reached (${pubQuota.reset}s).` }, { status: 429, headers: cors });
         }

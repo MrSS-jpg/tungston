@@ -291,13 +291,17 @@ const FORGERY_STARTER_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
+const FORGERY_DRAFT_KEY = 'tungston:forgery_draft_v1';
+
 const forgeryState = {
   initialized: false,
   mode: 'design', // 'design' | 'preview'
   viewport: 'desktop', // 'desktop' | 'mobile'
   theme: 'brutalism',
   baseCss: FORGERY_BASE_CSS,
+  useBaseCss: true,
   preservedScripts: [],
+  compiledTailwindCss: '',
   docTitle: 'Forged Site — Tungston Forgery',
   headExtras: '',
   lastDesignSnapshot: '',
@@ -305,10 +309,64 @@ const forgeryState = {
   selectedNode: null,
   undoStack: [],
   redoStack: [],
+  lastCoalesceKey: null,
+  lastCoalesceAt: 0,
   dragBlockId: null,
   dropTargetNode: null,
   dropPosition: 'after', // 'before' | 'after'
 };
+
+function hasTailwindCdnScript() {
+  return forgeryState.preservedScripts.some((s) => /tailwindcss/i.test(s));
+}
+
+function saveForgeryDraft() {
+  try {
+    const html = buildCompleteForgeryHtml(true);
+    if (!html || html.length > 350000) return;
+    localStorage.setItem(FORGERY_DRAFT_KEY, html);
+  } catch (_) {}
+}
+
+let twCompileFrame = null;
+let twCompileSeq = 0;
+
+function compileTailwindForDesignIframe(bodyHtml) {
+  if (!hasTailwindCdnScript()) return;
+  const seq = ++twCompileSeq;
+  if (twCompileFrame) { try { twCompileFrame.remove(); } catch (_) {} }
+  const twScript = forgeryState.preservedScripts.find((s) => /cdn\.tailwindcss\.com|tailwindcss/i.test(s)) || '<script src="https://cdn.tailwindcss.com"><\/script>';
+  const cfgScripts = forgeryState.preservedScripts.filter((s) => /tailwind\.config/i.test(s)).join('\n');
+  const f = document.createElement('iframe');
+  f.setAttribute('sandbox', 'allow-scripts');
+  f.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;border:0;';
+  const onMsg = (ev) => {
+    if (ev.source !== f.contentWindow || !ev.data || ev.data.__fgTwSeq !== seq) return;
+    window.removeEventListener('message', onMsg);
+    try { f.remove(); } catch (_) {}
+    twCompileFrame = null;
+    const cssText = String(ev.data.css || '').replace(/<\/style/gi, '<\\/style');
+    if (!cssText) return;
+    forgeryState.compiledTailwindCss = cssText;
+    const doc = getForgeryDoc();
+    if (doc?.head && forgeryState.mode === 'design') {
+      let el = doc.getElementById('tungston-forgery-tw-preview');
+      if (!el) {
+        el = doc.createElement('style');
+        el.id = 'tungston-forgery-tw-preview';
+        el.setAttribute('data-fg-ui', '1');
+        doc.head.appendChild(el);
+      }
+      el.textContent = cssText;
+    }
+  };
+  window.addEventListener('message', onMsg);
+  setTimeout(() => { window.removeEventListener('message', onMsg); try { f.remove(); } catch (_) {} }, 7000);
+  const collector = `<script>(function(){function send(){try{var out=[];document.querySelectorAll('head style').forEach(function(s){if(s.textContent)out.push(s.textContent);});window.parent.postMessage({__fgTwSeq:${seq},css:out.join('\\n')},'*');}catch(_){}}window.addEventListener('load',function(){setTimeout(send,180);setTimeout(send,650);});})();<\/script>`;
+  f.srcdoc = `<!DOCTYPE html><html><head>${twScript}${cfgScripts}${forgeryState.headExtras}</head><body>${bodyHtml}${collector}</body></html>`;
+  document.body.appendChild(f);
+  twCompileFrame = f;
+}
 
 function sanitizeForgeryHref(raw) {
   const s = String(raw || '').trim();
@@ -342,7 +400,9 @@ function initForgeryStudio(forceHtml = null) {
   if (typeof forceHtml === 'string' && forceHtml.trim()) {
     loadHtmlIntoForgery(forceHtml, 'Loaded HTML');
   } else if (forgeryState.mode === 'design' && !getForgeryBodyHtml()) {
-    loadHtmlIntoForgery(FORGERY_STARTER_HTML, null);
+    let draftHtml = null;
+    try { draftHtml = localStorage.getItem(FORGERY_DRAFT_KEY); } catch (_) {}
+    loadHtmlIntoForgery(draftHtml && draftHtml.trim().length > 30 ? draftHtml : FORGERY_STARTER_HTML, null, false);
   }
 }
 
@@ -370,7 +430,9 @@ function getForgeryBodyHtml() {
 
 function buildThemeStyleTagHtml(themeId) {
   const t = FORGERY_THEMES[themeId];
-  const baseTag = forgeryState.baseCss ? `<style id="tungston-forgery-base">\n${forgeryState.baseCss}\n</style>` : '';
+  const baseTag = forgeryState.baseCss && (forgeryState.useBaseCss || themeId !== 'original')
+    ? `<style id="tungston-forgery-base">\n${forgeryState.baseCss}\n</style>`
+    : '';
   const themeTag = t && t.css ? `\n<style id="tungston-forgery-theme" data-fg-theme="${themeId}">\n${t.css}\n</style>` : '';
   return `${baseTag}${themeTag}`;
 }
@@ -487,10 +549,12 @@ function loadHtmlIntoForgery(rawHtml, toastLabel = null, pushUndo = true, overri
   forgeryState.docTitle = info.title;
   forgeryState.headExtras = info.headExtras;
   forgeryState.preservedScripts = info.preservedScripts;
+  forgeryState.compiledTailwindCss = '';
   // For imported third-party HTML files that didn't use Forgery's classes, keep their original styling intact by default
   forgeryState.theme = overrideTheme && FORGERY_THEMES[overrideTheme]
     ? overrideTheme
     : info.detectedTheme !== 'original' ? info.detectedTheme : info.hasBase ? 'brutalism' : 'original';
+  forgeryState.useBaseCss = Boolean(info.hasBase || forgeryState.theme !== 'original');
   forgeryState.baseCss = FORGERY_BASE_CSS;
   forgeryState.selectedNode = null;
 
@@ -499,6 +563,7 @@ function loadHtmlIntoForgery(rawHtml, toastLabel = null, pushUndo = true, overri
   updateForgeryModeButtons();
   mountDesignIframe(info.bodyHtml, info.bodyStyle);
   updateForgeryThemeCards();
+  saveForgeryDraft();
   if (toastLabel && typeof showToast === 'function') showToast(`${toastLabel} ready in FORGERY`);
 }
 
@@ -508,13 +573,17 @@ function mountDesignIframe(bodyHtml, bodyStyle = '', onReady = null) {
   const fresh = old.cloneNode(false);
   fresh.setAttribute('sandbox', 'allow-same-origin');
   const styleAttr = bodyStyle ? ` style="${bodyStyle.replace(/"/g, '&quot;')}"` : '';
+  const twFallback = hasTailwindCdnScript()
+    ? `\n  <link data-fg-ui="1" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" />` +
+      (forgeryState.compiledTailwindCss ? `\n  <style id="tungston-forgery-tw-preview" data-fg-ui="1">${forgeryState.compiledTailwindCss}</style>` : '')
+    : '';
   const designHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${forgeryState.docTitle.replace(/</g, '&lt;')}</title>
-  ${forgeryState.headExtras}
+  ${forgeryState.headExtras}${twFallback}
   ${buildThemeStyleTagHtml(forgeryState.theme)}
   <style data-fg-ui="1">
     [data-fg-hover] { outline: 2px dashed #3b82f6 !important; outline-offset: -2px !important; }
@@ -534,13 +603,16 @@ ${bodyHtml}
     wireForgeryCanvasInteractions();
     renderForgeryLayers();
     syncForgeryInspector();
+    if (hasTailwindCdnScript() && !forgeryState.compiledTailwindCss) {
+      compileTailwindForDesignIframe(bodyHtml);
+    }
     if (typeof onReady === 'function') onReady();
   };
   fresh.srcdoc = designHtml;
   old.replaceWith(fresh);
 }
 
-const FORGERY_PREVIEW_NAV_GUARD = `<script data-fg-ui="1">(function(){var SELF_RE=/^https?:\\/\\/(?:tungston\\.pages\\.dev|[a-z0-9-]+\\.tungston\\.pages\\.dev|tungston\\.saisaran-llt723\\.workers\\.dev|tungston-hazel\\.vercel\\.app|localhost(?::\\d+)?|127\\.0\\.0\\.1(?::\\d+)?)(?:\\/|$|\\?|#)/i;function notify(h){try{window.parent.postMessage({__tungston_preview_nav:String(h||'/').slice(0,120)},'*');}catch(_){}}document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;var raw=(a.getAttribute('href')||'').trim();if(!raw)return;if(raw.charAt(0)==='#'){e.preventDefault();if(raw==='#'||raw==='#top'){window.scrollTo({top:0,behavior:'smooth'});return;}var id=raw.slice(1);var tgt=document.getElementById(id)||document.getElementsByName(id)[0];if(tgt)tgt.scrollIntoView({behavior:'smooth'});return;}if(/^(?:mailto:|tel:|sms:|blob:|data:)/i.test(raw)||a.hasAttribute('download'))return;if(/^https?:\\/\\//i.test(raw)&&!SELF_RE.test(raw)){a.target='_blank';a.rel='noopener noreferrer';return;}e.preventDefault();if(raw==='/'||raw==='./'||raw==='index.html'||raw==='/index.html')window.scrollTo({top:0,behavior:'smooth'});notify(raw);});document.addEventListener('submit',function(e){if(e.defaultPrevented)return;var f=e.target;if(!f||f.tagName!=='FORM')return;var act=(f.getAttribute('action')||'').trim();if(!act||act.charAt(0)==='/'||!/^https?:\\/\\//i.test(act)||SELF_RE.test(act)){e.preventDefault();notify('form submit');}});})();<\/script>`;
+const FORGERY_PREVIEW_NAV_GUARD = `<script data-fg-ui="1">window.tailwind=window.tailwind||{};(function(){var SELF_RE=/^https?:\\/\\/(?:tungston\\.pages\\.dev|[a-z0-9-]+\\.tungston\\.pages\\.dev|tungston\\.saisaran-llt723\\.workers\\.dev|tungston-hazel\\.vercel\\.app|localhost(?::\\d+)?|127\\.0\\.0\\.1(?::\\d+)?)(?:\\/|$|\\?|#)/i;function notify(h){try{window.parent.postMessage({__tungston_preview_nav:String(h||'/').slice(0,120)},'*');}catch(_){}}document.addEventListener('click',function(e){if(e.defaultPrevented)return;var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;var raw=(a.getAttribute('href')||'').trim();if(!raw)return;if(raw.charAt(0)==='#'){e.preventDefault();if(raw==='#'||raw==='#top'){window.scrollTo({top:0,behavior:'smooth'});return;}var id=raw.slice(1);var tgt=document.getElementById(id)||document.getElementsByName(id)[0];if(tgt)tgt.scrollIntoView({behavior:'smooth'});return;}if(/^(?:mailto:|tel:|sms:|blob:|data:)/i.test(raw)||a.hasAttribute('download'))return;if(/^https?:\\/\\//i.test(raw)&&!SELF_RE.test(raw)){a.target='_blank';a.rel='noopener noreferrer';return;}e.preventDefault();if(raw==='/'||raw==='./'||raw==='index.html'||raw==='/index.html')window.scrollTo({top:0,behavior:'smooth'});notify(raw);});document.addEventListener('submit',function(e){if(e.defaultPrevented)return;var f=e.target;if(!f||f.tagName!=='FORM')return;var act=(f.getAttribute('action')||'').trim();if(!act||act.charAt(0)==='/'||!/^https?:\\/\\//i.test(act)||SELF_RE.test(act)){e.preventDefault();notify('form submit');}});})();<\/script>`;
 
 function injectForgeryPreviewGuard(htmlCode) {
   const clean = String(htmlCode || '').replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '');
@@ -705,6 +777,7 @@ function insertForgeryBlock(blockId, refNode = null, pos = 'after') {
   if (!block || !doc?.body) return;
 
   pushForgeryHistory();
+  forgeryState.useBaseCss = true;
   const tpl = doc.createElement('template');
   tpl.innerHTML = block.html.trim();
   const inserted = tpl.content.firstElementChild;
@@ -721,93 +794,108 @@ function insertForgeryBlock(blockId, refNode = null, pos = 'after') {
   selectForgeryElement(inserted);
   inserted.scrollIntoView({ behavior: 'smooth', block: 'center' });
   if (window.innerWidth < 1024) setMobileForgeryTab('canvas');
+  saveForgeryDraft();
   if (typeof showToast === 'function') showToast(`Added ${block.name}`);
 }
 
-function pushForgeryHistory() {
-  const html = getForgeryBodyHtml();
-  if (!html) return;
-  const snap = JSON.stringify({
+function captureForgerySnapshot() {
+  const doc = getForgeryDoc();
+  const html = forgeryState.mode === 'preview' ? forgeryState.lastDesignSnapshot : getForgeryBodyHtml();
+  if (!html) return null;
+  const bodyStyle = forgeryState.mode === 'preview' ? forgeryState.lastDesignBodyStyle : (doc?.body?.getAttribute('style') || '');
+  const pageCss = doc?.getElementById('tungston-forgery-page-css')?.textContent || '';
+  return JSON.stringify({
     html,
-    bodyStyle: getForgeryDoc()?.body?.getAttribute('style') || '',
+    bodyStyle,
     theme: forgeryState.theme,
+    useBaseCss: forgeryState.useBaseCss,
     title: forgeryState.docTitle,
+    headExtras: forgeryState.headExtras,
+    preservedScripts: forgeryState.preservedScripts,
+    pageCss,
   });
+}
+
+function restoreForgerySnapshot(snapJson) {
+  const snap = JSON.parse(snapJson);
+  forgeryState.theme = snap.theme;
+  forgeryState.useBaseCss = snap.useBaseCss !== undefined ? Boolean(snap.useBaseCss) : true;
+  forgeryState.docTitle = snap.title;
+  if (snap.headExtras !== undefined) forgeryState.headExtras = snap.headExtras;
+  if (Array.isArray(snap.preservedScripts)) forgeryState.preservedScripts = snap.preservedScripts;
+  forgeryState.selectedNode = null;
+  forgeryState.mode = 'design';
+  updateForgeryModeButtons();
+  mountDesignIframe(snap.html, snap.bodyStyle, () => {
+    const doc = getForgeryDoc();
+    if (doc && snap.pageCss) {
+      let s = doc.getElementById('tungston-forgery-page-css');
+      if (!s) {
+        s = doc.createElement('style');
+        s.id = 'tungston-forgery-page-css';
+        doc.head?.appendChild(s);
+      }
+      s.textContent = snap.pageCss;
+    }
+    saveForgeryDraft();
+  });
+  updateForgeryThemeCards();
+}
+
+function pushForgeryHistory(coalesceKey = null) {
+  const now = Date.now();
+  if (coalesceKey && forgeryState.lastCoalesceKey === coalesceKey && now - forgeryState.lastCoalesceAt < 1200) {
+    forgeryState.lastCoalesceAt = now;
+    return;
+  }
+  const snap = captureForgerySnapshot();
+  if (!snap) return;
   if (forgeryState.undoStack[forgeryState.undoStack.length - 1] === snap) return;
   forgeryState.undoStack.push(snap);
   if (forgeryState.undoStack.length > 25) forgeryState.undoStack.shift();
   forgeryState.redoStack = [];
+  forgeryState.lastCoalesceKey = coalesceKey;
+  forgeryState.lastCoalesceAt = coalesceKey ? now : 0;
 }
 
 function undoForgery() {
   if (!forgeryState.undoStack.length) return showToast('Nothing to undo');
-  const curHtml = forgeryState.mode === 'preview' ? forgeryState.lastDesignSnapshot : getForgeryBodyHtml();
-  const curStyle = forgeryState.mode === 'preview' ? forgeryState.lastDesignBodyStyle : (getForgeryDoc()?.body?.getAttribute('style') || '');
-  const curSnap = JSON.stringify({
-    html: curHtml || '',
-    bodyStyle: curStyle || '',
-    theme: forgeryState.theme,
-    title: forgeryState.docTitle,
-  });
-  forgeryState.redoStack.push(curSnap);
-  const prev = JSON.parse(forgeryState.undoStack.pop());
-  forgeryState.theme = prev.theme;
-  forgeryState.docTitle = prev.title;
-  forgeryState.selectedNode = null;
-  forgeryState.mode = 'design';
-  updateForgeryModeButtons();
-  mountDesignIframe(prev.html, prev.bodyStyle);
-  updateForgeryThemeCards();
+  const curSnap = captureForgerySnapshot();
+  if (curSnap) forgeryState.redoStack.push(curSnap);
+  forgeryState.lastCoalesceKey = null;
+  restoreForgerySnapshot(forgeryState.undoStack.pop());
 }
 
 function redoForgery() {
   if (!forgeryState.redoStack.length) return showToast('Nothing to redo');
-  const next = JSON.parse(forgeryState.redoStack.pop());
-  const curHtml = forgeryState.mode === 'preview' ? forgeryState.lastDesignSnapshot : getForgeryBodyHtml();
-  const curStyle = forgeryState.mode === 'preview' ? forgeryState.lastDesignBodyStyle : (getForgeryDoc()?.body?.getAttribute('style') || '');
-  if (curHtml) {
-    forgeryState.undoStack.push(
-      JSON.stringify({
-        html: curHtml,
-        bodyStyle: curStyle || '',
-        theme: forgeryState.theme,
-        title: forgeryState.docTitle,
-      })
-    );
+  const curSnap = captureForgerySnapshot();
+  if (curSnap) {
+    forgeryState.undoStack.push(curSnap);
     if (forgeryState.undoStack.length > 25) forgeryState.undoStack.shift();
   }
-  forgeryState.theme = next.theme;
-  forgeryState.docTitle = next.title;
-  forgeryState.selectedNode = null;
-  forgeryState.mode = 'design';
-  updateForgeryModeButtons();
-  mountDesignIframe(next.html, next.bodyStyle);
-  updateForgeryThemeCards();
+  forgeryState.lastCoalesceKey = null;
+  restoreForgerySnapshot(forgeryState.redoStack.pop());
 }
 
 function applyForgeryTheme(themeId) {
   if (!FORGERY_THEMES[themeId]) return;
   if (forgeryState.mode !== 'design') {
-    if (forgeryState.lastDesignSnapshot) {
-      forgeryState.undoStack.push(
-        JSON.stringify({
-          html: forgeryState.lastDesignSnapshot,
-          bodyStyle: forgeryState.lastDesignBodyStyle || '',
-          theme: forgeryState.theme,
-          title: forgeryState.docTitle,
-        })
-      );
+    const curSnap = captureForgerySnapshot();
+    if (curSnap) {
+      forgeryState.undoStack.push(curSnap);
       if (forgeryState.undoStack.length > 25) forgeryState.undoStack.shift();
       forgeryState.redoStack = [];
     }
     forgeryState.theme = themeId;
-    setForgeryMode('design');
+    if (themeId !== 'original') forgeryState.useBaseCss = true;
+    setForgeryMode('design', saveForgeryDraft);
     updateForgeryThemeCards();
     if (typeof showToast === 'function') showToast(`Theme: ${FORGERY_THEMES[themeId].name}`);
     return;
   }
   pushForgeryHistory();
   forgeryState.theme = themeId;
+  if (themeId !== 'original') forgeryState.useBaseCss = true;
   const doc = getForgeryDoc();
   if (doc?.head) {
     doc.getElementById('tungston-forgery-theme')?.remove();
@@ -821,6 +909,7 @@ function applyForgeryTheme(themeId) {
     }
   }
   updateForgeryThemeCards();
+  saveForgeryDraft();
   if (typeof showToast === 'function') showToast(`Theme: ${FORGERY_THEMES[themeId].name}`);
 }
 
@@ -906,20 +995,35 @@ function syncForgeryInspector() {
     const alignInp = document.getElementById('fg-prop-align');
 
     const hexColor = rgbToHex(cs.color) || '#111827';
-    const hexBg = rgbToHex(cs.backgroundColor) || '#ffffff';
+    const rawBgHex = rgbToHex(cs.backgroundColor);
+    const hexBg = rawBgHex || '#ffffff';
     if (colorInp) colorInp.value = hexColor;
-    if (bgInp) bgInp.value = hexBg;
+    if (bgInp) {
+      bgInp.value = hexBg;
+      bgInp.title = rawBgHex ? `Background: ${rawBgHex}` : 'Background: Transparent (pick a color to fill)';
+    }
     const qColor = document.getElementById('fg-q-color');
     const qBg = document.getElementById('fg-q-bg');
     if (qColor) qColor.value = hexColor;
     if (qBg) qBg.value = hexBg;
     if (borderColInp) borderColInp.value = rgbToHex(cs.borderTopColor) || '#0b0c0d';
-    if (padInp) padInp.value = String(parseInt(cs.paddingTop, 10) || 0);
-    if (radInp) radInp.value = String(parseInt(cs.borderTopLeftRadius, 10) || 0);
+    const padNum = parseInt(cs.paddingTop, 10) || 0;
+    const radNum = parseInt(cs.borderTopLeftRadius, 10) || 0;
+    if (padInp) padInp.value = String(padNum);
+    if (radInp) radInp.value = String(radNum);
     if (fsInp) fsInp.value = String(parseInt(cs.fontSize, 10) || 16);
     if (fwInp) fwInp.value = cs.fontWeight || '400';
     if (bwInp) bwInp.value = String(parseInt(cs.borderTopWidth, 10) || 0);
     if (alignInp) alignInp.value = cs.textAlign || 'left';
+
+    document.querySelectorAll('.fg-preset-btn').forEach((btn) => {
+      const oc = btn.getAttribute('onclick') || '';
+      const pm = oc.match(/setForgeryPresetStyle\('([^']+)'\s*,\s*(\d+)\)/);
+      if (!pm) return;
+      const active = (pm[1] === 'pad' && Math.abs(padNum - Number(pm[2])) <= 2) ||
+        (pm[1] === 'radius' && Math.abs(radNum - Number(pm[2])) <= 2);
+      btn.classList.toggle('active', active);
+    });
   }
 }
 
@@ -928,7 +1032,8 @@ function updateSelectedForgeryProp(prop, value) {
   const doc = getForgeryDoc();
   if (!el || !doc?.body.contains(el)) return;
 
-  pushForgeryHistory();
+  const coalesceProps = new Set(['text', 'color', 'bg', 'borderColor', 'padding', 'radius', 'fontSize', 'borderWidth', 'href', 'src', 'class']);
+  pushForgeryHistory(coalesceProps.has(prop) ? `${prop}:${el.tagName}` : null);
   if (prop === 'text') el.textContent = value;
   else if (prop === 'href') el.setAttribute('href', sanitizeForgeryHref(value));
   else if (prop === 'src') el.setAttribute('src', sanitizeForgeryImgSrc(value));
@@ -978,12 +1083,13 @@ function updateSelectedForgeryProp(prop, value) {
     else if (value === 'grid-3') { el.style.display = 'grid'; el.style.gridTemplateColumns = 'repeat(auto-fit, minmax(200px, 1fr))'; el.style.gap = '16px'; }
   }
   renderForgeryLayers();
+  saveForgeryDraft();
 }
 
 function updateForgeryPageMeta(field, val) {
   const doc = getForgeryDoc();
   if (!doc) return;
-  pushForgeryHistory();
+  pushForgeryHistory(`page:${field}`);
   if (field === 'title') {
     forgeryState.docTitle = String(val || 'Forged Site').slice(0, 100);
     doc.title = forgeryState.docTitle;
@@ -998,6 +1104,7 @@ function updateForgeryPageMeta(field, val) {
     };
     doc.body.style.fontFamily = fonts[val] || fonts.sans;
   }
+  saveForgeryDraft();
 }
 
 function forgeryNodeAction(act) {
@@ -1025,6 +1132,7 @@ function forgeryNodeAction(act) {
     selectForgeryElement(parent && parent !== doc.body ? parent : null);
   }
   renderForgeryLayers();
+  saveForgeryDraft();
 }
 
 function renderForgeryLayers() {

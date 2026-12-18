@@ -432,7 +432,7 @@ export default async function handler(request) {
 
   const db = getD1();
   if (!db) {
-    return Response.json({ error: 'Cloudflare D1 database (DB) is not bound.' }, { status: 503, headers: cors });
+    return Response.json({ error: 'Live hosting storage is temporarily unavailable.' }, { status: 503, headers: cors });
   }
 
   const url = new URL(request.url);
@@ -544,7 +544,7 @@ export default async function handler(request) {
       const candidate = await db.prepare('SELECT * FROM drop_slots WHERE slot_id = ?').bind(requestedSlotId).first();
       if (!candidate) return Response.json({ error: 'Requested slot not found.' }, { status: 404, headers: cors });
       if (candidate.status === 'active' && candidate.claimed_by !== callerKey && !isLocalSim) {
-        return Response.json({ error: 'That Vercel slot is currently used by another member.' }, { status: 409, headers: cors });
+        return Response.json({ error: 'That live slot is currently used by another member.' }, { status: 409, headers: cors });
       }
       // One active slot per member: an explicit slotId must not let a single
       // account claim the entire 20-slot pool.
@@ -578,7 +578,7 @@ export default async function handler(request) {
 
     if (!targetSlot) {
       return Response.json(
-        { error: 'All 20 spare Vercel sites are currently active. Wait for a 3-hour slot to auto-wipe back to blank.' },
+        { error: 'All 20 live temporary hosting slots are currently busy. Wait for a 3-hour slot to reset.' },
         { status: 429, headers: cors }
       );
     }

@@ -342,7 +342,7 @@ export default async function handler(req) {
         }
         userId = existing.id;
         await db
-          .prepare('UPDATE users SET google_sub = ?, display_name = ?, auth_provider = COALESCE(auth_provider, ?) WHERE id = ?')
+          .prepare('UPDATE users SET google_sub = ?, display_name = ?, auth_provider = ?, email_verified = 1 WHERE id = ?')
           .bind(googleSub, displayName, 'google', userId)
           .run();
         // Account pre-hijacking defense: if this email already had a password account,
@@ -489,7 +489,7 @@ export default async function handler(req) {
     const user = await verifySupabaseUser(req.headers.get('Authorization'), req);
     if (!user?.id || user.provider !== 'd1') return Response.json({ error: 'Sign in required.' }, { status: 401, headers: cors });
     if (!readEnv('RESEND_API_KEY').trim()) {
-      return Response.json({ error: 'Email verification is not configured on this server (RESEND_API_KEY).' }, { status: 503, headers: cors });
+      return Response.json({ error: 'Verification email delivery is temporarily unavailable. Try Google Sign-In for instant verified access.' }, { status: 503, headers: cors });
     }
     const db = getD1();
     if (!db) return Response.json({ error: 'Auth database unavailable.' }, { status: 503, headers: cors });
@@ -578,7 +578,7 @@ export default async function handler(req) {
     if (action === 'reset') {
       if (!readEnv('RESEND_API_KEY').trim()) {
         return Response.json(
-          { error: 'Password reset emails require RESEND_API_KEY in Cloudflare Pages secrets.' },
+          { error: 'Password reset emails are temporarily unavailable. Try signing in with Google or retry later.' },
           { status: 503, headers: cors }
         );
       }

@@ -213,10 +213,13 @@ export default async function handler(req) {
 
         if (snippets) {
           webGrounded = true;
-          const rewritten = await refineImagePromptWithGroq(cleanPrompt, snippets, groqPromptKeys, preferredGroqModel);
-          if (rewritten && rewritten !== cleanPrompt) {
-            finalPrompt = rewritten;
-            groqRefined = true;
+          const canRefine = isByokGroq || (await checkProviderDailyBudget('groq')).allowed;
+          if (canRefine) {
+            const rewritten = await refineImagePromptWithGroq(cleanPrompt, snippets, groqPromptKeys, preferredGroqModel);
+            if (rewritten && rewritten !== cleanPrompt) {
+              finalPrompt = rewritten;
+              groqRefined = true;
+            }
           }
         }
       } catch {}
@@ -309,7 +312,15 @@ export default async function handler(req) {
             const bytes = new TextEncoder().encode(raw);
             let bin = '';
             for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-            return Response.json({ images: [`data:image/svg+xml;base64,${btoa(bin)}`] }, { headers: cors });
+            return Response.json(
+              {
+                images: [`data:image/svg+xml;base64,${btoa(bin)}`],
+                engine: 'svg-diagram',
+                webGrounded,
+                refinedPrompt: groqRefined ? finalPrompt : undefined,
+              },
+              { headers: cors }
+            );
           }
         }
       } catch {}

@@ -110,14 +110,29 @@ export default async function handler(req) {
     }
 
     const systemPrompt = buildMalitySystemPrompt(currentView, Boolean(user), slotSummary);
-    const stream = await streamCompletion(sanitized, systemPrompt, {
-      modelOverride: MALITY_MODEL,
-      strictModel: true,
-      reasoningEffort: 'low',
-      userTier: 'authenticated',
-      temperature: 0.4,
-      max_tokens: 700,
-    });
+    const malityModels = [MALITY_MODEL, 'qwen/qwen3.8-27b', 'gemini-3-flash-preview'];
+    let stream = null;
+    let chosenMalityModel = MALITY_MODEL;
+    let lastMalityErr = null;
+    for (const candidate of malityModels) {
+      try {
+        stream = await streamCompletion(sanitized, systemPrompt, {
+          modelOverride: candidate,
+          strictModel: true,
+          reasoningEffort: 'low',
+          userTier: 'authenticated',
+          temperature: 0.4,
+          max_tokens: 700,
+          firstByteMs: 12_000,
+          maxKeys: 2,
+        });
+        chosenMalityModel = candidate;
+        break;
+      } catch (e) {
+        lastMalityErr = e;
+      }
+    }
+    if (!stream) throw lastMalityErr || new Error('Mality could not respond right now.');
 
     return new Response(stream, {
       status: 200,
@@ -126,7 +141,7 @@ export default async function handler(req) {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-Accel-Buffering': 'no',
-        'X-Tungston-Model': MALITY_MODEL,
+        'X-Tungston-Model': chosenMalityModel,
       },
     });
   } catch (err) {

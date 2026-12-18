@@ -761,6 +761,9 @@ export async function checkDurableRateLimit(clientId, tier = 'guest', customOpts
 
   try {
     await ensureRateLimitsTable(db);
+    if (Math.random() < 0.02) {
+      db.prepare('DELETE FROM rate_limits WHERE updated_at < ?').bind(now - 86_400_000).run().catch(() => {});
+    }
     const row = await db
       .prepare(
         `INSERT INTO rate_limits (bucket, window_start, count, updated_at)
@@ -1200,6 +1203,10 @@ export async function formulateSearchQuery(userPrompt, history = [], byokGroqKey
 
   const keys = byokGroqKey ? [byokGroqKey] : getOrderedKeys(getGroqKeys(), groqCooldowns, 'groq');
   if (!keys.length) return cleanDirect;
+  if (!byokGroqKey) {
+    const budget = await checkProviderDailyBudget('groq');
+    if (!budget.allowed) return cleanDirect;
+  }
 
   const recentUserCtx = history
     .filter((m) => m.role === 'user')
@@ -1493,7 +1500,8 @@ function pipeSseTextStream(rawBody, onEvent, idleMs = 22_000) {
 
 async function streamGeminiCompletion(messages, system, options = {}) {
   const byokKey = options.byokApiKey?.trim();
-  const candidateKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
+  const orderedKeys = byokKey ? [byokKey] : getOrderedKeys(getGeminiKeys(), geminiCooldowns, 'gemini');
+  const candidateKeys = options.maxKeys > 0 ? orderedKeys.slice(0, options.maxKeys) : orderedKeys;
   if (!candidateKeys.length) {
     throw new Error('Gemini API keys are not configured.');
   }
@@ -1509,6 +1517,7 @@ async function streamGeminiCompletion(messages, system, options = {}) {
     ? [chosen]
     : [chosen, ...ACTIVE_GEMINI_MODELS.filter((x) => x !== chosen)];
   const contents = toGeminiContents(messages);
+  const firstByteMs = Number(options.firstByteMs) > 0 ? Number(options.firstByteMs) : 18_000;
 
   let activeRes = null;
   let lastErr = '';
@@ -1527,7 +1536,7 @@ async function streamGeminiCompletion(messages, system, options = {}) {
         if (system) payload.systemInstruction = { parts: [{ text: system }] };
 
         const firstByteController = new AbortController();
-        const firstByteTimer = setTimeout(() => firstByteController.abort(), 18_000);
+        const firstByteTimer = setTimeout(() => firstByteController.abort(), firstByteMs);
         let res;
         try {
           res = await fetch(url, {
@@ -1633,6 +1642,7 @@ async function streamCloudflareAiCompletion(messages, system, options = {}) {
           method: 'POST',
           headers: { Authorization: `Bearer ${cfToken}`, 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(18_000),
         });
         if (res.ok && res.body) {
           rawStream = res.body;
@@ -1766,7 +1776,8 @@ export async function streamCompletion(messages, system, options = {}) {
   }
 
   const cfg = resolveOpenAiProviderConfig(options, hasImages);
-  if (!cfg.candidateKeys.length) {
+  const candidateKeys = options.maxKeys > 0 ? cfg.candidateKeys.slice(0, options.maxKeys) : cfg.candidateKeys;
+  if (!candidateKeys.length) {
     throw new Error(cfg.emptyErr);
   }
   if (!byokKey) {
@@ -1778,18 +1789,19 @@ export async function streamCompletion(messages, system, options = {}) {
 
   const wire = system ? [{ role: 'system', content: system }, ...messages] : messages;
   const payloadMessages = toOpenAIMessages(wire, cfg.supportsVision);
+  const firstByteMs = Number(options.firstByteMs) > 0 ? Number(options.firstByteMs) : 22_000;
 
   let activeRes = null;
   let lastErr = '';
 
   for (const modelToTry of cfg.candidateModels) {
     const wireModel = cfg.mapWireModel ? cfg.mapWireModel(modelToTry) : modelToTry;
-    for (const keyToTry of cfg.candidateKeys) {
+    for (const keyToTry of candidateKeys) {
       try {
         // Abort only while waiting for response headers (first byte). A fixed
         // AbortSignal.timeout would otherwise kill long streaming bodies mid-answer.
         const firstByteController = new AbortController();
-        const firstByteTimer = setTimeout(() => firstByteController.abort(), 22000);
+        const firstByteTimer = setTimeout(() => firstByteController.abort(), firstByteMs);
         let res;
         try {
           res = await fetch(cfg.baseUrl, {
