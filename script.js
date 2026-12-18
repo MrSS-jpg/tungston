@@ -225,17 +225,24 @@ function dismissRateLimitBanner() {
 // ============================================================
 let currentView = 'dashboard';
 let isTransitioning = false;
+let shutterSwapTimer = null;
+let shutterDoneTimer = null;
 
 function switchView(viewId, skipShutter = false) {
-  if (currentView === viewId || isTransitioning) return;
   if (!['dashboard', 'ai', 'playground', 'forgery'].includes(viewId)) viewId = 'dashboard';
+  const shutter = document.getElementById('matrix-shutter');
 
   if (skipShutter) {
-    applyViewChange(viewId);
+    if (shutterSwapTimer) { clearTimeout(shutterSwapTimer); shutterSwapTimer = null; }
+    if (shutterDoneTimer) { clearTimeout(shutterDoneTimer); shutterDoneTimer = null; }
+    isTransitioning = false;
+    if (shutter) shutter.classList.remove('shutter-active');
+    if (currentView !== viewId) applyViewChange(viewId);
     return;
   }
 
-  const shutter = document.getElementById('matrix-shutter');
+  if (currentView === viewId || isTransitioning) return;
+
   const shutterText = document.getElementById('shutter-text');
   const labels = {
     dashboard: 'MOUNTING HOME...',
@@ -254,10 +261,12 @@ function switchView(viewId, skipShutter = false) {
   playMechanicalClick(520);
   shutter.classList.add('shutter-active');
 
-  setTimeout(() => {
+  shutterSwapTimer = setTimeout(() => {
+    shutterSwapTimer = null;
     applyViewChange(viewId);
     playMechanicalClick(780);
-    setTimeout(() => {
+    shutterDoneTimer = setTimeout(() => {
+      shutterDoneTimer = null;
       shutter.classList.remove('shutter-active');
       isTransitioning = false;
     }, 110);
@@ -3595,8 +3604,10 @@ function restorePlaygroundDraft() {
   } catch (_) {}
 }
 
-function updatePlaygroundCanvasStateUI() {
-  const hasAppHtml = Boolean(currentHtml && currentHtml.trim());
+function updatePlaygroundCanvasStateUI(hasAppOverride) {
+  const hasAppHtml = typeof hasAppOverride === 'boolean'
+    ? hasAppOverride
+    : Boolean(currentHtml && currentHtml.trim());
   const chip = document.getElementById('pg-canvas-state');
   if (chip) chip.classList.toggle('hidden', !hasAppHtml);
   const inp = document.getElementById('prompt-input');
@@ -3625,7 +3636,7 @@ function renderIframe(html) {
     fresh.srcdoc = hasAppHtml ? injectPreviewTungstonShim(effectiveHtml) : effectiveHtml;
     iframe.replaceWith(fresh);
   }
-  updatePlaygroundCanvasStateUI();
+  updatePlaygroundCanvasStateUI(hasAppHtml);
   updateCodeDisplayOnly(hasAppHtml ? html : '<!-- Blank canvas: describe an app to generate standalone HTML5 -->');
 }
 
