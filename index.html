@@ -92,7 +92,6 @@
       <div class="popover-wrap" id="tone-popover-wrap">
         <button type="button" id="theme-toggle-btn" class="auth-btn" onclick="toggleToneMenu()" title="Change colors, dark mode, or holiday theme" aria-expanded="false" aria-label="Appearance and colors">
           <span class="tone-dot" aria-hidden="true"></span>
-          <svg class="ui-ico sm:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
           <span class="hidden sm:inline">Theme</span>
           <span id="xmas-top-pill" class="xmas-top-pill">XMAS</span>
         </button>
@@ -163,29 +162,13 @@
           <button type="button" class="starter-pill" onclick="runHomeStarter(2)">Write a polite email</button>
         </div>
 
-        <div class="home-quick-actions">
-          <button type="button" class="quick-pill" onclick="launchHomePreset('/search What are the top tech news stories today?')">
-            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            <span>Search the web</span>
-          </button>
-          <button type="button" class="quick-pill" onclick="triggerHomeFileUpload()">
-            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-            <span>Upload PDF or photo</span>
-          </button>
-          <button type="button" class="quick-pill" onclick="openSettingsModal('connectors')" title="Connect Gmail, Calendar, Drive, GitHub, or Notion">
-            <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-            <span>Connect your apps</span>
-          </button>
-        </div>
-
-        <!-- Dismissible First-Time Orientation Strip -->
-        <div id="onboarding-strip" class="onboarding-strip" role="region" aria-label="How Tungston works">
-          <div class="onboarding-strip__steps">
-            <button type="button" class="onboard-step" onclick="switchView('ai')"><strong>1. Ask</strong> · Chat, web search &amp; PDFs</button>
-            <button type="button" class="onboard-step" onclick="switchView('playground')"><strong>2. Build</strong> · Describe any app &amp; get a link</button>
-            <button type="button" class="onboard-step" onclick="switchView('forgery')"><strong>3. Edit</strong> · Click any element to redesign</button>
-          </div>
-          <button type="button" class="onboard-dismiss" onclick="dismissOnboardingStrip()" aria-label="Dismiss quick guide">Got it</button>
+        <div class="home-quick-links" aria-label="Quick shortcuts">
+          <span class="home-starters__label">Or:</span>
+          <button type="button" class="text-link-pill" onclick="triggerHomeFileUpload()">Upload file</button>
+          <span aria-hidden="true">·</span>
+          <button type="button" class="text-link-pill" onclick="openSettingsModal('connectors')">Connect apps</button>
+          <span aria-hidden="true">·</span>
+          <button type="button" class="text-link-pill" onclick="switchView('forgery')">Visual Editor</button>
         </div>
       </section>
 
@@ -470,14 +453,14 @@
 
               <div class="composer-bottom-row">
                 <div class="composer-tools">
-                  <button type="button" id="btn-attach-direct" class="tool-toggle" onclick="document.getElementById('chat-file-input').click()" title="Upload a PDF, document, or photo">
+                  <button type="button" id="btn-attach-direct" class="tool-toggle" onclick="document.getElementById('chat-file-input').click()" title="Upload a PDF, document, or photo" aria-label="Attach file or photo">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                    <span class="tool-toggle__label">Attach</span>
+                    <span class="tool-toggle__label hidden sm:inline">Attach</span>
                   </button>
                   <div class="popover-wrap" id="plus-tools-wrap">
-                    <button type="button" id="btn-plus-tools" class="tool-toggle" onclick="toggleMenuPopover('composer-plus-menu')" title="More tools: webpages, apps, folders &amp; image mode" aria-expanded="false">
+                    <button type="button" id="btn-plus-tools" class="tool-toggle" onclick="toggleMenuPopover('composer-plus-menu')" title="More tools: webpages, apps, folders &amp; image mode" aria-label="More chat tools" aria-expanded="false">
                       <span class="font-black text-sm leading-none">+</span>
-                      <span class="tool-toggle__label">More</span>
+                      <span class="tool-toggle__label hidden sm:inline">More</span>
                     </button>
                     <div id="composer-plus-menu" class="brutalist-popover brutalist-popover--up" role="menu">
                       <button type="button" id="btn-attach-file" class="pop-item" onclick="closeMenuPopovers(); document.getElementById('chat-file-input').click()"><span>Upload File / PDF / Photo</span><span>File</span></button>
@@ -494,7 +477,7 @@
                   </button>
                   <button type="button" id="ai-mic-btn" class="tool-toggle tool-mic" onclick="toggleVoicePrompt('chat-input', 'ai-mic-btn')" title="Speak instead of typing" aria-label="Voice input for Tungston AI">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-                    <span class="tool-toggle__label">Voice</span>
+                    <span class="tool-toggle__label hidden sm:inline">Voice</span>
                   </button>
                 </div>
 
@@ -574,7 +557,7 @@
         <!-- Left Builder Pane -->
         <div id="left-pane" class="pg-left-pane">
           <div class="pg-left-inner">
-            <div class="pg-steps" aria-label="App building steps">
+            <div class="pg-steps hidden lg:flex" aria-label="App building steps">
               <span class="pg-step active">1. Describe</span>
               <span aria-hidden="true">→</span>
               <span class="pg-step">2. Preview</span>
@@ -694,7 +677,7 @@
             <button type="button" id="fg-import-btn" class="subbar-btn subbar-btn--accent" onclick="toggleMenuPopover('fg-import-menu')" aria-expanded="false" title="Open an HTML file or pick a starter template">
               <span>Open / Templates ▾</span>
             </button>
-            <div id="fg-import-menu" class="brutalist-popover" role="menu">
+            <div id="fg-import-menu" class="brutalist-popover brutalist-popover--left" role="menu">
               <button type="button" class="pop-item" onclick="closeMenuPopovers(); document.getElementById('fg-html-file-input').click()"><span>Upload .HTML File</span><span>File</span></button>
               <button type="button" class="pop-item" onclick="closeMenuPopovers(); importPlaygroundToForgery()"><span>Use App From Builder</span><span>Import</span></button>
               <div class="pop-divider"></div>
@@ -782,15 +765,15 @@
             <div id="fg-q-sel" class="hidden items-center justify-between gap-1.5 w-full flex-wrap">
               <div class="flex items-center gap-1 flex-wrap">
                 <span id="fg-q-tag" class="fg-tag-pill">&lt;EL&gt;</span>
-                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('up')" title="Move section up" aria-label="Move element up">↑</button>
-                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('down')" title="Move section down" aria-label="Move element down">↓</button>
-                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('duplicate')" title="Make a copy">Copy</button>
+                <button type="button" class="subbar-btn px-1.5 hidden lg:inline-flex" onclick="forgeryNodeAction('up')" title="Move section up" aria-label="Move element up">↑</button>
+                <button type="button" class="subbar-btn px-1.5 hidden lg:inline-flex" onclick="forgeryNodeAction('down')" title="Move section down" aria-label="Move element down">↓</button>
+                <button type="button" class="subbar-btn px-1.5 hidden lg:inline-flex" onclick="forgeryNodeAction('duplicate')" title="Make a copy">Copy</button>
                 <button type="button" class="subbar-btn px-1.5 text-[#FF3B30]" onclick="forgeryNodeAction('delete')" title="Remove item">Delete</button>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">
-                <label class="inline-flex items-center gap-1 text-[10px]">Text <input id="fg-q-color" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('color', this.value)" /></label>
-                <label class="inline-flex items-center gap-1 text-[10px]">Fill <input id="fg-q-bg" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('bg', this.value)" /></label>
-                <button type="button" class="subbar-btn subbar-btn--accent" onclick="if(window.innerWidth<1024) setMobileForgeryTab('style'); document.getElementById('fg-prop-text')?.focus();">More Styles</button>
+                <label class="hidden lg:inline-flex items-center gap-1 text-[10px]">Text <input id="fg-q-color" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('color', this.value)" /></label>
+                <label class="hidden lg:inline-flex items-center gap-1 text-[10px]">Fill <input id="fg-q-bg" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('bg', this.value)" /></label>
+                <button type="button" class="subbar-btn subbar-btn--accent" onclick="if(window.innerWidth<1024) setMobileForgeryTab('style');">More Styles</button>
               </div>
             </div>
           </div>
@@ -1104,7 +1087,6 @@
         <button id="google-signin-btn" type="button" onclick="signInWithGoogle()" class="btn-google-oauth">
           <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.05 3.01l3.31 2.57c1.93-1.78 3.04-4.4 3.04-7.5 0-.72-.06-1.42-.19-2.08H12z"/>
-            <path fill="#4285F4" d="M21.8 12.18c0-.72-.06-1.42-.19-2.08H12v3.9h5.5c-.24 1.25-.96 2.3-2.05 3.01l3.31 2.57c1.93-1.78 3.04-4.4 3.04-7.5z" opacity="0"/>
             <path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.42l-3.31-2.57c-.92.62-2.1.99-3.31.99-2.54 0-4.7-1.72-5.47-4.03H3.1v2.64C4.75 19.88 8.11 22 12 22z"/>
             <path fill="#FBBC05" d="M6.53 13.97A5.96 5.96 0 0 1 6.2 12c0-.68.12-1.35.33-1.97V7.39H3.1A9.98 9.98 0 0 0 2 12c0 1.61.39 3.14 1.1 4.61l3.43-2.64z"/>
             <path fill="#4285F4" d="M12 6c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.95 3 14.7 2 12 2 8.11 2 4.75 4.12 3.1 7.39l3.43 2.64C7.3 7.72 9.46 6 12 6z"/>

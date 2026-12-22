@@ -73,7 +73,7 @@ export default async function handler(req) {
     let totalBytes = 0;
     for (const file of files.slice(0, 5)) {
       const safeName = sanitizeFileName(file.name);
-      const rawType = (file.type || '').toLowerCase();
+      const rawType = (file.type || '').toLowerCase() === 'image/jpg' ? 'image/jpeg' : (file.type || '').toLowerCase();
       const isAllowedRaster = ALLOWED_RASTER_IMAGE_MIMES.has(rawType);
       const isAllowedText = (rawType.startsWith('text/') && rawType !== 'text/html') || ALLOWED_TEXT_EXT_RE.test(safeName);
 

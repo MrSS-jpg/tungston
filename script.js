@@ -30,16 +30,6 @@ function playMechanicalClick(pitch = 680) {
   } catch (_) {}
 }
 
-function tickClock() {
-  const el = document.getElementById('clock');
-  if (!el) return;
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  el.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-}
-tickClock();
-setInterval(tickClock, 1000);
-
 const ALLOWED_TONES = ['gold', 'cobalt', 'vermilion', 'phosphor', 'violet', 'mono'];
 let lastPublishedApp = null;
 
@@ -51,9 +41,26 @@ function syncPopoverAria() {
   });
 }
 
+function clampPopoverToViewport(menu) {
+  if (!menu) return;
+  menu.style.left = '';
+  menu.style.right = '';
+  menu.style.transform = '';
+  const r = menu.getBoundingClientRect();
+  const vw = window.innerWidth;
+  if (r.right > vw - 8) {
+    menu.style.transform = `translateX(${Math.round(vw - 8 - r.right)}px)`;
+  } else if (r.left < 8) {
+    menu.style.transform = `translateX(${Math.round(8 - r.left)}px)`;
+  }
+}
+
 function closeMenuPopovers(exceptId = null) {
   document.querySelectorAll('.brutalist-popover.open').forEach((menu) => {
-    if (!exceptId || menu.id !== exceptId) menu.classList.remove('open');
+    if (!exceptId || menu.id !== exceptId) {
+      menu.classList.remove('open');
+      menu.style.transform = '';
+    }
   });
   syncPopoverAria();
 }
@@ -64,9 +71,14 @@ function toggleMenuPopover(id) {
   const wasOpen = menu.classList.contains('open');
   closeMenuPopovers(wasOpen ? null : id);
   menu.classList.toggle('open', !wasOpen);
+  if (!wasOpen) requestAnimationFrame(() => clampPopoverToViewport(menu));
   syncPopoverAria();
   playMechanicalClick(wasOpen ? 540 : 720);
 }
+
+window.addEventListener('scroll', () => {
+  if (document.querySelector('.brutalist-popover.open')) closeMenuPopovers();
+}, { passive: true });
 
 async function copyTextSafely(text) {
   const str = String(text ?? '');
@@ -308,7 +320,7 @@ function applyViewChange(viewId, pushHistory = true) {
     if (window.innerWidth >= 1024) setDeskTab(playgroundDeskTab);
     else setMobilePlaygroundTab(playgroundMobileTab);
   } else if (viewId === 'forgery') {
-    if (typeof initForgeryStudio === 'function') initForgeryStudio();
+    if (!window.__fgSkipAutoInit && typeof initForgeryStudio === 'function') initForgeryStudio();
   }
 }
 
@@ -660,7 +672,7 @@ function updateAuthUI() {
     if (unverifiedBanner) unverifiedBanner.style.display = isVerified ? 'none' : 'flex';
     if (unverifiedEmail) unverifiedEmail.textContent = currentAuthUser.email;
     if (welcomeStatus) {
-      welcomeStatus.textContent = `Member authenticated (${currentAuthUser.email}). Groq + Google Gemini + Tavily live web search active.`;
+      welcomeStatus.textContent = `Signed in as ${currentAuthUser.email}. Your chats sync automatically — web search, files, and image creation are ready.`;
     }
   } else {
     if (dotEl) dotEl.className = 'auth-dot guest';
@@ -672,7 +684,7 @@ function updateAuthUI() {
     if (sesList) sesList.textContent = '';
     if (unverifiedBanner) unverifiedBanner.style.display = 'none';
     if (welcomeStatus) {
-      welcomeStatus.textContent = 'Free Guest Pass active. Groq + Google Gemini + Tavily live web search ready — no signup needed.';
+      welcomeStatus.textContent = 'Ask anything in plain English. I can search the live web, read PDFs or photos, and create images automatically when you ask.';
     }
   }
 }
@@ -1252,13 +1264,13 @@ function toggleImageComposerMode() {
   if (imgEng) imgEng.classList.toggle('hidden', !imageComposerMode);
   if (meta) {
     meta.textContent = imageComposerMode
-      ? 'IMAGE MODE ON · PICK ENGINE ABOVE & DESCRIBE YOUR IMAGE'
-      : 'USE + TOOLS FOR FILES, URLS & CONNECTED APPS';
+      ? 'Image mode ON — describe what you want to create'
+      : 'Tip: Say "draw a..." for images, or click Attach for PDFs & photos';
   }
   if (inp) {
     inp.placeholder = imageComposerMode
       ? 'Describe the image you want to create...'
-      : 'Message Tungston AI...';
+      : "Ask anything, or say 'draw a...' to make an image...";
     inp.focus();
   }
 }
@@ -1270,7 +1282,7 @@ function toggleChatSidebar() {
   const backdrop = document.getElementById('sidebar-backdrop');
   if (!sidebar) return;
 
-  if (window.innerWidth < 768) {
+  if (window.innerWidth <= 767) {
     sidebar.classList.toggle('open');
     if (backdrop) backdrop.classList.toggle('active', sidebar.classList.contains('open'));
   } else {
@@ -1279,7 +1291,7 @@ function toggleChatSidebar() {
 }
 
 function closeMobileSidebar() {
-  if (window.innerWidth < 768) {
+  if (window.innerWidth <= 767) {
     document.getElementById('chat-sidebar')?.classList.remove('open');
     document.getElementById('sidebar-backdrop')?.classList.remove('active');
   }
@@ -1374,6 +1386,9 @@ function newChat() {
 }
 
 function deleteConversation(id) {
+  if (id === activeConversationId && isChatStreaming && chatAbortController) {
+    try { chatAbortController.abort(); } catch (_) {}
+  }
   if (conversations.length <= 1) {
     conversations[0].messages = [];
     conversations[0].title = 'Initial Session';
@@ -1393,21 +1408,24 @@ function handleClearAllClick() {
   if (!btn) return;
   if (btn.dataset.armed !== 'true') {
     btn.dataset.armed = 'true';
-    btn.innerHTML = '<span>[!] TAP AGAIN</span>';
+    btn.innerHTML = '<span>Tap again to delete</span>';
     clearTimeout(clearConfirmTimer);
     clearConfirmTimer = setTimeout(() => {
       btn.dataset.armed = 'false';
-      btn.innerHTML = `${UI_SVG.trash}<span>CLEAR ALL</span>`;
+      btn.innerHTML = `${UI_SVG.trash}<span>Delete All</span>`;
     }, 3000);
     return;
   }
   clearTimeout(clearConfirmTimer);
   btn.dataset.armed = 'false';
-  btn.innerHTML = `${UI_SVG.trash}<span>CLEAR ALL</span>`;
+  btn.innerHTML = `${UI_SVG.trash}<span>Delete All</span>`;
   purgeAllChats();
 }
 
 function purgeAllChats() {
+  if (isChatStreaming && chatAbortController) {
+    try { chatAbortController.abort(); } catch (_) {}
+  }
   conversations = [createEmptySession('Initial Session')];
   activeConversationId = conversations[0].id;
   saveConversations();
@@ -1997,7 +2015,7 @@ function renderChatUI() {
 function copyAssistantMessage(idx) {
   const msg = getActiveConversation().messages[idx];
   if (!msg?.content) return;
-  navigator.clipboard.writeText(msg.content).then(() => showToast('Response copied to clipboard'));
+  copyTextSafely(msg.content).then((ok) => showToast(ok ? 'Response copied to clipboard' : 'Copy blocked here'));
 }
 
 function buildAppFromMessage(idx) {
@@ -2022,11 +2040,22 @@ function regenerateLastMessage() {
   if (convo.messages[convo.messages.length - 1].role === 'assistant') {
     convo.messages.pop();
   }
-  const lastUser = [...convo.messages].reverse().find((m) => m.role === 'user');
-  if (!lastUser) return;
-  // Pop lastUser too so handleChatSubmit re-pushes and streams cleanly
-  convo.messages.pop();
-  submitChatPrompt(lastUser.content, lastUser.attachments || []);
+  let userIdx = -1;
+  for (let i = convo.messages.length - 1; i >= 0; i--) {
+    if (convo.messages[i].role === 'user') { userIdx = i; break; }
+  }
+  if (userIdx === -1) return;
+  const [lastUser] = convo.messages.splice(userIdx, 1);
+  const attach = lastUser.attachments || [];
+  const lower = String(lastUser.content || '').toLowerCase();
+  if (lower.startsWith('/image')) {
+    const ip = lastUser.content.replace(/^\/image\s*/i, '').trim();
+    if (ip) { generateChatImage(ip, { userDisplay: lastUser.content, autoDetected: false }); return; }
+  } else if (shouldAutoGenerateImage(lastUser.content, attach, currentChatModel)) {
+    generateChatImage(extractAutoImagePrompt(lastUser.content), { userDisplay: lastUser.content, autoDetected: true });
+    return;
+  }
+  submitChatPrompt(lastUser.content, attach);
 }
 
 function scrollChatBottom(force = false) {
@@ -2255,11 +2284,7 @@ async function handleChatSubmit(e) {
   textarea.value = '';
   textarea.style.height = 'auto';
 
-  const attachmentsToSend = [...stagedAttachments];
-  stagedAttachments = [];
-  renderStagedAttachments();
-
-  // Secret Easter Egg slash commands (local, zero API cost, works on mobile & desktop)
+  // Secret Easter Egg slash commands (local, zero API cost — preserve staged attachments!)
   const lowerCmd = prompt.toLowerCase();
   if (['/coffee', '/tungsten', '/74', '/flip', '/roll', '/matrix', '/party', '/disco', '/retro', '/confetti'].includes(lowerCmd)) {
     const convo = getActiveConversation();
@@ -2297,6 +2322,10 @@ async function handleChatSubmit(e) {
     if (typeof playMechanicalClick === 'function') playMechanicalClick(780);
     return;
   }
+
+  const attachmentsToSend = [...stagedAttachments];
+  stagedAttachments = [];
+  renderStagedAttachments();
 
   // Check Image Mode, /image command, or natural AUTO image intent
   const lowerPrompt = prompt.toLowerCase();
@@ -2346,10 +2375,11 @@ async function generateChatImage(prompt, options = {}) {
 
   try {
     const headers = { 'Content-Type': 'application/json' };
+    if (currentAuthSession?.access_token) headers['Authorization'] = `Bearer ${currentAuthSession.access_token}`;
     const byokKey = localStorage.getItem(BYOK_KEY);
     const byokProv = (localStorage.getItem(BYOK_PROVIDER_KEY) || 'groq').toLowerCase();
     const byokTav = localStorage.getItem(BYOK_TAVILY_KEY);
-    if (byokKey) {
+    if (byokKey && (byokProv === 'gemini' || byokProv === 'groq')) {
       headers['x-byok-key'] = byokKey;
       headers['x-byok-provider'] = byokProv;
     }
@@ -2697,7 +2727,7 @@ function updateActiveProjectBadge() {
   const lbl = document.getElementById('active-project-label');
   const btn = document.getElementById('btn-project-context');
   const active = projects.find((p) => p.id === activeProjectId);
-  if (lbl) lbl.textContent = active ? active.name.toUpperCase().slice(0, 10) : 'PROJECT';
+  if (lbl) lbl.textContent = active ? active.name.toUpperCase().slice(0, 10) : 'Notes';
   if (btn) btn.classList.toggle('active', Boolean(active));
 }
 
@@ -2986,13 +3016,13 @@ function updateByokStatusBadge() {
   const hasTav = Boolean(localStorage.getItem(BYOK_TAVILY_KEY));
 
   if (badge) {
-    badge.textContent = hasLlm ? 'BYOK ON' : 'SETTINGS';
+    badge.textContent = hasLlm ? 'KEY ON' : 'OPEN';
     badge.style.color = hasLlm ? 'var(--filament)' : '';
   }
   if (meta) {
     meta.textContent = hasLlm
-      ? `BYOK ACTIVE${hasTav ? ' + PERSONAL TAVILY' : ''}`
-      : 'LIVE WEB SEARCH + FILE UPLOAD READY';
+      ? `Using your personal API key${hasTav ? ' + web search key' : ''}`
+      : 'Tip: Say "draw a..." for images, or click Attach for PDFs & photos';
   }
 }
 
@@ -3001,17 +3031,17 @@ function handleClearAllFromSettings() {
   if (!btn) return;
   if (btn.dataset.armed !== 'true') {
     btn.dataset.armed = 'true';
-    btn.textContent = '[!] CLICK AGAIN TO PERMANENTLY PURGE ALL CHATS';
+    btn.textContent = 'Click again to delete all chats';
     clearTimeout(settingsClearTimer);
     settingsClearTimer = setTimeout(() => {
       btn.dataset.armed = 'false';
-      btn.textContent = 'PURGE ALL CONVERSATION SESSIONS';
+      btn.textContent = 'Delete All Saved Chats';
     }, 3000);
     return;
   }
   clearTimeout(settingsClearTimer);
   btn.dataset.armed = 'false';
-  btn.textContent = 'PURGE ALL CONVERSATION SESSIONS';
+  btn.textContent = 'Delete All Saved Chats';
   purgeAllChats();
   closeSettingsModal();
 }
@@ -3257,8 +3287,10 @@ function downloadFile(filename, content, mime) {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function openImageLightboxByIndex(idx) {
@@ -3851,9 +3883,9 @@ async function handlePlaygroundGenerate(explicitPrompt = null) {
     showToast(err?.message || 'App build failed');
   } finally {
     isPlaygroundGenerating = false;
-    if (statusEl) statusEl.textContent = 'BUILDING STANDALONE HTML5...';
+    if (statusEl) statusEl.textContent = 'Building your app...';
     overlay?.classList.add('hidden');
-    if (btn) { btn.disabled = false; btn.innerHTML = `${UI_SVG.bolt}<span>BUILD APP</span>`; }
+    if (btn) { btn.disabled = false; btn.innerHTML = `${UI_SVG.bolt}<span>Build App</span>`; }
   }
 }
 
@@ -3895,6 +3927,7 @@ function restoreRevisionSnapshot(idx) {
   if (!r) return;
   currentHtml = r.html;
   renderIframe(currentHtml);
+  savePlaygroundDraft();
   showToast(`Restored v${r.version}`);
 }
 
@@ -3926,11 +3959,20 @@ window.addEventListener('click', (e) => {
   if (!document.getElementById('drop-modal')?.classList.contains('open')) stopDropCountdown();
 });
 
+let lastResizeIsDesktop = typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
 window.addEventListener('resize', () => {
-  if (window.innerWidth >= 1024) {
-    setDeskTab(playgroundDeskTab);
-  } else {
-    setMobilePlaygroundTab(playgroundMobileTab);
+  const isDesk = window.innerWidth >= 1024;
+  if (window.innerWidth > 767) {
+    document.getElementById('chat-sidebar')?.classList.remove('open');
+    document.getElementById('sidebar-backdrop')?.classList.remove('active');
+  }
+  if (isDesk !== lastResizeIsDesktop) {
+    lastResizeIsDesktop = isDesk;
+    if (isDesk) setDeskTab(playgroundDeskTab);
+    else setMobilePlaygroundTab(playgroundMobileTab);
+  }
+  if (document.querySelector('.brutalist-popover.open')) {
+    document.querySelectorAll('.brutalist-popover.open').forEach(clampPopoverToViewport);
   }
 });
 
@@ -3991,7 +4033,7 @@ function openPublishModal(data) {
   if (showcaseBtn) {
     const isListed = Boolean(lastPublishedApp?.showcase);
     showcaseBtn.disabled = !lastPublishedApp?.id || !lastPublishedApp?.adminKey;
-    showcaseBtn.textContent = isListed ? 'LISTED IN HOME GALLERY ✓' : 'FEATURE ON HOME GALLERY';
+    showcaseBtn.textContent = isListed ? 'Listed in Gallery ✓' : 'Show in Home Gallery';
     showcaseBtn.classList.toggle('subbar-btn--accent', isListed);
   }
 
@@ -4031,14 +4073,14 @@ async function togglePublishedShowcase() {
     if (!res.ok || !data.ok) throw new Error(data.error || 'Could not update Home Gallery.');
     lastPublishedApp.showcase = Boolean(data.showcase);
     if (btn) {
-      btn.textContent = lastPublishedApp.showcase ? 'LISTED IN HOME GALLERY ✓' : 'FEATURE ON HOME GALLERY';
+      btn.textContent = lastPublishedApp.showcase ? 'Listed in Gallery ✓' : 'Show in Home Gallery';
       btn.classList.toggle('subbar-btn--accent', lastPublishedApp.showcase);
     }
     if (typeof loadShowcaseApps === 'function') loadShowcaseApps(false);
     showToast(lastPublishedApp.showcase ? 'Added to Home Gallery!' : 'Removed from Home Gallery.');
   } catch (err) {
     if (btn) {
-      btn.textContent = lastPublishedApp.showcase ? 'LISTED IN HOME GALLERY ✓' : 'FEATURE ON HOME GALLERY';
+      btn.textContent = lastPublishedApp.showcase ? 'Listed in Gallery ✓' : 'Show in Home Gallery';
     }
     showToast(err?.message || 'Could not update gallery');
   } finally {
@@ -4053,7 +4095,7 @@ function closePublishModal() {
 function copyPublishField(inputId, toastMsg) {
   const inp = document.getElementById(inputId);
   if (!inp?.value) return;
-  navigator.clipboard.writeText(inp.value).then(() => showToast(toastMsg || 'Copied to clipboard')).catch(() => {});
+  copyTextSafely(inp.value).then((ok) => { if (ok) showToast(toastMsg || 'Copied to clipboard'); });
 }
 
 async function sharePlaygroundHtml() {
@@ -4070,10 +4112,11 @@ async function sharePlaygroundHtml() {
     return;
   }
 
-  const prevHtml = btn ? btn.innerHTML : '<span>Share Link</span>';
+  if (btn && !btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+  const prevHtml = btn?.dataset.origHtml || '<span>Save &amp; Share</span>';
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'SHARING...';
+    btn.textContent = 'Sharing...';
   }
 
   try {
@@ -4159,7 +4202,12 @@ function startDropCountdown() {
     if (expiredAny) {
       fetchDropSlots();
     } else {
-      renderDropSlots();
+      const nowMs = Date.now();
+      dropPoolCache.forEach((s) => {
+        if (s.status !== 'active' || !s.expires_at) return;
+        const badge = document.querySelector(`[data-drop-countdown="${CSS.escape(String(s.slot_id))}"]`);
+        if (badge) badge.textContent = `LIVE · ${formatRemainingHms(Math.max(0, s.expires_at - nowMs))} LEFT`;
+      });
     }
   }, 1000);
 }
@@ -4205,7 +4253,7 @@ function renderDropSlots() {
       return `<div class="bp-card flex flex-col gap-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="px-1.5 py-0.5 text-[10px] font-black ${badgeCls}">${statusText}</span>
+            <span class="px-1.5 py-0.5 text-[10px] font-black ${badgeCls}"${isActive ? ` data-drop-countdown="${escapeHtml(slot.slot_id)}"` : ''}>${statusText}</span>
             <span class="text-xs font-bold truncate">${escapeHtml(slot.label)}</span>
           </div>
           <div class="flex items-center gap-1.5">
@@ -4491,7 +4539,7 @@ function setVoiceBtnState(btnId, mode) {
     btn.disabled = true;
     if (label) label.textContent = 'TRANSCRIBING';
   } else {
-    if (label) label.textContent = 'VOICE';
+    if (label) label.textContent = 'Voice';
   }
 }
 
@@ -5179,7 +5227,7 @@ async function submitUrlExtract(e) {
       errEl.classList.remove('hidden');
     }
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'EXTRACT PAGE AS CONTEXT'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Add Page to Chat'; }
   }
 }
 
@@ -5413,7 +5461,7 @@ async function submitConnectorPull(e) {
       errEl.classList.remove('hidden');
     }
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'ATTACH DATA TO CHAT'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Add to Chat'; }
   }
 }
 
@@ -5812,6 +5860,7 @@ function sendHtmlToPlayground(rawCode) {
   lastRenderedIframeHtml = null;
   switchView('playground', true);
   renderIframe(currentHtml);
+  savePlaygroundDraft();
   if (window.innerWidth < 1024) setMobilePlaygroundTab('preview');
   playgroundVersion++;
   playgroundHistory.unshift({ version: playgroundVersion, prompt: 'Imported from AI Chat', html: currentHtml, mode: 'fresh' });
@@ -5852,6 +5901,7 @@ async function autoFixPlaygroundError() {
     const res = await fetch(PLAYGROUND_API, {
       method: 'POST',
       headers,
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify({ prompt: 'Fix runtime error', existingHtml: currentHtml, fixError: lastPreviewErrorMsg }),
     });
     if (!res.ok) throw new Error('Auto-fix failed');
@@ -5861,6 +5911,7 @@ async function autoFixPlaygroundError() {
     if (!hadErr && html && /<html|<!doctype/i.test(html) && /<\/html>\s*$/i.test(html)) {
       currentHtml = html;
       renderIframe(currentHtml);
+      savePlaygroundDraft();
       playgroundVersion++;
       playgroundHistory.unshift({ version: playgroundVersion, prompt: `Auto-fix: ${lastPreviewErrorMsg.slice(0, 60)}`, html: currentHtml, mode: 'refine' });
       renderRevisionsList();
@@ -5874,7 +5925,7 @@ async function autoFixPlaygroundError() {
   } finally {
     isPlaygroundGenerating = false;
     overlay?.classList.add('hidden');
-    if (btn) { btn.disabled = false; btn.textContent = 'AUTO-FIX ERROR'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Fix It For Me'; }
   }
 }
 
@@ -5898,7 +5949,8 @@ async function runArenaComparison() {
   const runBtn = document.getElementById('arena-run-btn');
   const pickA = document.getElementById('arena-pick-a');
   const pickB = document.getElementById('arena-pick-b');
-  if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'GENERATING...'; }
+  arenaResults = { a: '', b: '' };
+  if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'Comparing...'; }
   if (pickA) pickA.disabled = true;
   if (pickB) pickB.disabled = true;
 
@@ -5915,6 +5967,7 @@ async function runArenaComparison() {
     const res = await fetch(PLAYGROUND_API, {
       method: 'POST',
       headers,
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify({ prompt, model }),
     });
     if (!res.ok) return null;
@@ -5934,12 +5987,14 @@ async function runArenaComparison() {
     const pA = runModel('gemini-3-flash-preview', 'arena-frame-a', 'a');
     await new Promise((r) => setTimeout(r, 1450));
     const pB = runModel('openai/gpt-oss-120b', 'arena-frame-b', 'b');
-    const [a, b] = await Promise.all([pA, pB]);
+    const [resA, resB] = await Promise.allSettled([pA, pB]);
+    const a = resA.status === 'fulfilled' ? resA.value : null;
+    const b = resB.status === 'fulfilled' ? resB.value : null;
     if (pickA) pickA.disabled = !a;
     if (pickB) pickB.disabled = !b;
-    showToast(a || b ? 'Arena comparison ready — pick your favorite!' : 'Models busy; please retry briefly');
+    showToast(a || b ? 'Comparison ready — pick your favorite!' : 'Models busy; please retry briefly');
   } finally {
-    if (runBtn) { runBtn.disabled = false; runBtn.textContent = 'RUN ARENA COMPARE'; }
+    if (runBtn) { runBtn.disabled = false; runBtn.textContent = 'Compare'; }
   }
 }
 
@@ -5948,6 +6003,7 @@ function pickArenaWinner(slot) {
   if (!html) return;
   currentHtml = html;
   renderIframe(currentHtml);
+  savePlaygroundDraft();
   playgroundVersion++;
   const p = (document.getElementById('arena-prompt-input')?.value || 'Arena winner').trim();
   playgroundHistory.unshift({ version: playgroundVersion, prompt: `${p} (${slot === 'a' ? 'Gemini' : 'GPT-120B'})`, html: currentHtml, mode: 'fresh' });
@@ -6522,7 +6578,6 @@ document.addEventListener('keydown', (e) => {
     }
   }
   if (e.key === 'Escape') {
-    if (document.body.classList.contains('canvas-focus-mode')) toggleFocusMode();
     const openPops = document.querySelectorAll('.brutalist-popover.open');
     if (openPops.length) {
       closeMenuPopovers();
@@ -6532,9 +6587,13 @@ document.addEventListener('keydown', (e) => {
     if (openModals.length) {
       openModals.forEach((m) => m.classList.remove('open'));
       stopDropCountdown();
-    } else if (malityIsOpen) {
-      toggleMalityPanel(false);
+      return;
     }
+    if (malityIsOpen) {
+      toggleMalityPanel(false);
+      return;
+    }
+    if (document.body.classList.contains('canvas-focus-mode')) toggleFocusMode();
   }
 });
 

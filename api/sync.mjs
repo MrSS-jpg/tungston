@@ -164,7 +164,7 @@ export default async function handler(req) {
     }
 
     const rawBody = await req.text();
-    if (!rawBody || rawBody.length > MAX_WORK_BYTES + 16_384) {
+    if (!rawBody || rawBody.length > 262_144) {
       return Response.json({ error: 'Sync payload too large.' }, { status: 413, headers: cors });
     }
 

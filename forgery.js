@@ -329,22 +329,28 @@ function saveForgeryDraft() {
 }
 
 let twCompileFrame = null;
+let twCompileCleanup = null;
 let twCompileSeq = 0;
 
 function compileTailwindForDesignIframe(bodyHtml) {
   if (!hasTailwindCdnScript()) return;
   const seq = ++twCompileSeq;
-  if (twCompileFrame) { try { twCompileFrame.remove(); } catch (_) {} }
+  if (twCompileCleanup) { twCompileCleanup(); twCompileCleanup = null; }
   const twScript = forgeryState.preservedScripts.find((s) => /cdn\.tailwindcss\.com|tailwindcss/i.test(s)) || '<script src="https://cdn.tailwindcss.com"><\/script>';
   const cfgScripts = forgeryState.preservedScripts.filter((s) => /tailwind\.config/i.test(s)).join('\n');
   const f = document.createElement('iframe');
   f.setAttribute('sandbox', 'allow-scripts');
   f.style.cssText = 'position:fixed;width:0;height:0;opacity:0;pointer-events:none;border:0;';
+  let timer = null;
+  const cleanup = () => {
+    window.removeEventListener('message', onMsg);
+    if (timer) { clearTimeout(timer); timer = null; }
+    try { f.remove(); } catch (_) {}
+    if (twCompileFrame === f) twCompileFrame = null;
+  };
   const onMsg = (ev) => {
     if (ev.source !== f.contentWindow || !ev.data || ev.data.__fgTwSeq !== seq) return;
-    window.removeEventListener('message', onMsg);
-    try { f.remove(); } catch (_) {}
-    twCompileFrame = null;
+    cleanup();
     const cssText = String(ev.data.css || '').replace(/<\/style/gi, '<\\/style');
     if (!cssText) return;
     forgeryState.compiledTailwindCss = cssText;
@@ -361,7 +367,8 @@ function compileTailwindForDesignIframe(bodyHtml) {
     }
   };
   window.addEventListener('message', onMsg);
-  setTimeout(() => { window.removeEventListener('message', onMsg); try { f.remove(); } catch (_) {} }, 7000);
+  timer = setTimeout(cleanup, 7000);
+  twCompileCleanup = cleanup;
   const collector = `<script>(function(){function send(){try{var out=[];document.querySelectorAll('head style').forEach(function(s){if(s.textContent)out.push(s.textContent);});window.parent.postMessage({__fgTwSeq:${seq},css:out.join('\\n')},'*');}catch(_){}}window.addEventListener('load',function(){setTimeout(send,180);setTimeout(send,650);});})();<\/script>`;
   f.srcdoc = `<!DOCTYPE html><html><head>${twScript}${cfgScripts}${forgeryState.headExtras}</head><body>${bodyHtml}${collector}</body></html>`;
   document.body.appendChild(f);
@@ -378,7 +385,7 @@ function sanitizeForgeryHref(raw) {
 function sanitizeForgeryImgSrc(raw) {
   const s = String(raw || '').trim();
   if (!s) return PLACEHOLDER_SVG_IMG;
-  if (/^(?:https?:|data:image\/(?:png|jpeg|webp|gif|svg\+xml);|\/|\.\/)/i.test(s)) return s;
+  if (/^(?:https?:|data:image\/(?:png|jpeg|webp|gif|svg\+xml)[;,]|\/|\.\/)/i.test(s)) return s;
   return PLACEHOLDER_SVG_IMG;
 }
 
@@ -402,7 +409,7 @@ function initForgeryStudio(forceHtml = null) {
   } else if (forgeryState.mode === 'design' && !getForgeryBodyHtml()) {
     let draftHtml = null;
     try { draftHtml = localStorage.getItem(FORGERY_DRAFT_KEY); } catch (_) {}
-    loadHtmlIntoForgery(draftHtml && draftHtml.trim().length > 30 ? draftHtml : FORGERY_STARTER_HTML, null, false);
+    loadHtmlIntoForgery(draftHtml && draftHtml.trim().length > 30 ? draftHtml : FORGERY_STARTER_HTML, null, false, draftHtml && draftHtml.trim().length > 30 ? null : 'brutalism');
   }
 }
 
@@ -507,13 +514,16 @@ function extractBodyAndHeadFromHtml(rawHtml) {
   const parser = new DOMParser();
   const parsed = parser.parseFromString(String(rawHtml || ''), 'text/html');
 
-  // Preserve original scripts cleanly without running untrusted JS in Design Mode
+  // Preserve original scripts and attributes (type="module", JSON-LD, defer, etc.) cleanly
   const preservedScripts = [];
   parsed.querySelectorAll('script').forEach((s) => {
-    const src = s.getAttribute('src') || '';
+    const attrs = [...s.attributes]
+      .map((a) => ` ${a.name}="${String(a.value).replace(/"/g, '&quot;')}"`)
+      .join('');
     const inline = s.textContent || '';
-    if (src) preservedScripts.push(`<script src="${src.replace(/"/g, '&quot;')}"><\/script>`);
-    else if (inline.trim()) preservedScripts.push(`<script>${inline}<\/script>`);
+    if (s.getAttribute('src') || inline.trim()) {
+      preservedScripts.push(`<script${attrs}>${inline}<\/script>`);
+    }
     s.remove();
   });
 
@@ -558,12 +568,11 @@ function loadHtmlIntoForgery(rawHtml, toastLabel = null, pushUndo = true, overri
   forgeryState.baseCss = FORGERY_BASE_CSS;
   forgeryState.selectedNode = null;
 
-  if (pushUndo && getForgeryBodyHtml()) pushForgeryHistory();
+  if (pushUndo && (getForgeryBodyHtml() || forgeryState.lastDesignSnapshot)) pushForgeryHistory();
   forgeryState.mode = 'design';
   updateForgeryModeButtons();
-  mountDesignIframe(info.bodyHtml, info.bodyStyle);
+  mountDesignIframe(info.bodyHtml, info.bodyStyle, () => saveForgeryDraft());
   updateForgeryThemeCards();
-  saveForgeryDraft();
   if (toastLabel && typeof showToast === 'function') showToast(`${toastLabel} ready in FORGERY`);
 }
 
@@ -693,18 +702,29 @@ function wireForgeryCanvasInteractions() {
     if (hasBlockChildren) return;
     e.preventDefault();
     selectForgeryElement(t);
-    pushForgeryHistory();
+    const beforeHtml = t.innerHTML;
     t.setAttribute('contenteditable', 'true');
     t.focus();
+    let cancelled = false;
     const finish = () => {
       t.removeAttribute('contenteditable');
       t.removeEventListener('blur', finish);
       t.removeEventListener('keydown', onKey);
+      if (cancelled) {
+        t.innerHTML = beforeHtml;
+      } else if (t.innerHTML !== beforeHtml) {
+        pushForgeryHistory();
+        saveForgeryDraft();
+      }
       syncForgeryInspector();
       renderForgeryLayers();
     };
     const onKey = (ke) => {
-      if (ke.key === 'Escape' || (ke.key === 'Enter' && !ke.shiftKey && !['P', 'BLOCKQUOTE', 'DIV', 'LI'].includes(t.tagName))) {
+      if (ke.key === 'Escape') {
+        ke.preventDefault();
+        cancelled = true;
+        t.blur();
+      } else if (ke.key === 'Enter' && !ke.shiftKey && !['P', 'BLOCKQUOTE', 'DIV', 'LI'].includes(t.tagName)) {
         ke.preventDefault();
         t.blur();
       }
@@ -942,7 +962,7 @@ function syncForgeryInspector() {
     qIdle?.classList.remove('hidden');
     qSel?.classList.add('hidden');
     qSel?.classList.remove('flex');
-    if (tagBadge) tagBadge.textContent = 'PAGE ROOT';
+    if (tagBadge) tagBadge.textContent = 'Whole Page';
     return;
   }
 
@@ -981,7 +1001,7 @@ function syncForgeryInspector() {
   }
 
   const clsInp = document.getElementById('fg-prop-class');
-  if (clsInp) clsInp.value = sel.className || '';
+  if (clsInp) clsInp.value = typeof sel.className === 'string' ? sel.className : (sel.getAttribute('class') || '');
 
   if (cs) {
     const colorInp = document.getElementById('fg-prop-color');
@@ -1018,7 +1038,7 @@ function syncForgeryInspector() {
 
     document.querySelectorAll('.fg-preset-btn').forEach((btn) => {
       const oc = btn.getAttribute('onclick') || '';
-      const pm = oc.match(/setForgeryPresetStyle\('([^']+)'\s*,\s*(\d+)\)/);
+      const pm = oc.match(/setForgeryPresetStyle\('([^']+)'\s*,\s*'?(\d+)'?\)/);
       if (!pm) return;
       const active = (pm[1] === 'pad' && Math.abs(padNum - Number(pm[2])) <= 2) ||
         (pm[1] === 'radius' && Math.abs(radNum - Number(pm[2])) <= 2);
@@ -1037,7 +1057,7 @@ function updateSelectedForgeryProp(prop, value) {
   if (prop === 'text') el.textContent = value;
   else if (prop === 'href') el.setAttribute('href', sanitizeForgeryHref(value));
   else if (prop === 'src') el.setAttribute('src', sanitizeForgeryImgSrc(value));
-  else if (prop === 'class') el.className = String(value || '').replace(/[^\w\s-]/g, '');
+  else if (prop === 'class') el.setAttribute('class', String(value || '').replace(/[^\w\s-]/g, ''));
   else if (prop === 'color') {
     el.style.color = value;
     const ci = document.getElementById('fg-prop-color');
@@ -1087,6 +1107,10 @@ function updateSelectedForgeryProp(prop, value) {
 }
 
 function updateForgeryPageMeta(field, val) {
+  if (forgeryState.mode === 'preview') {
+    showToast('Switch to Edit mode to change page settings');
+    return;
+  }
   const doc = getForgeryDoc();
   if (!doc) return;
   pushForgeryHistory(`page:${field}`);
@@ -1227,7 +1251,9 @@ function bindForgeryDropzone() {
       overlay?.classList.add('active');
     }
   });
-  stage.addEventListener('dragleave', () => overlay?.classList.remove('active'));
+  stage.addEventListener('dragleave', (e) => {
+    if (!stage.contains(e.relatedTarget)) overlay?.classList.remove('active');
+  });
   stage.addEventListener('drop', async (e) => {
     overlay?.classList.remove('active');
     const file = e.dataTransfer?.files?.[0];
@@ -1332,7 +1358,10 @@ function sendForgeryToPlayground(openDrop = false) {
   if (openDrop && typeof openDropModal === 'function') openDropModal();
 }
 
+let isPublishingForgery = false;
 async function publishForgeryPermanent() {
+  if (isPublishingForgery) return;
+  isPublishingForgery = true;
   const html = buildCompleteForgeryHtml(true);
   try {
     const headers = { 'Content-Type': 'application/json' };
@@ -1342,6 +1371,7 @@ async function publishForgeryPermanent() {
     const res = await fetch('/api/publish', {
       method: 'POST',
       headers,
+      signal: AbortSignal.timeout(25000),
       body: JSON.stringify({ html, title: forgeryState.docTitle || 'Forged Site', showcase: false, promptHint: `Built in Forgery (${forgeryState.theme})` }),
     });
     const data = await res.json().catch(() => ({}));
@@ -1353,6 +1383,8 @@ async function publishForgeryPermanent() {
     showToast(`Live at ${data.url}`);
   } catch (err) {
     showToast(err?.message || 'Could not publish');
+  } finally {
+    isPublishingForgery = false;
   }
 }
 
@@ -1383,7 +1415,9 @@ function loadForgeryTemplate(templateId) {
 }
 
 function openForgeryWithHtml(html) {
+  window.__fgSkipAutoInit = true;
   switchView('forgery', true);
+  window.__fgSkipAutoInit = false;
   initForgeryStudio(html);
 }
 

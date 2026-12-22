@@ -358,7 +358,7 @@ export default async function handler(req) {
       } else {
         userId = 'usr_' + crypto.randomUUID();
         await db
-          .prepare('INSERT INTO users (id, email, password_hash, salt, created_at, auth_provider, google_sub, display_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .prepare('INSERT INTO users (id, email, password_hash, salt, created_at, auth_provider, google_sub, display_name, email_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)')
           .bind(userId, email, '!GOOGLE_OAUTH!', '!GOOGLE!', Date.now(), 'google', googleSub, displayName)
           .run();
       }

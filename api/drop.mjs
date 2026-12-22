@@ -423,32 +423,18 @@ function validateGeneratedFrontendHtml(htmlCode) {
 
 export default async function handler(request) {
   const cors = getCorsHeaders(request);
-  if (!isOriginAllowed(request)) {
-    return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
-  }
-  if (request.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: cors });
-  }
-
-  const db = getD1();
-  if (!db) {
-    return Response.json({ error: 'Live hosting storage is temporarily unavailable.' }, { status: 503, headers: cors });
-  }
-
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
-  const isLocalSim = readEnv('LOCAL_SLOT_SIMULATOR') === '1';
+  const db = getD1();
 
-  await ensureDropTables(db);
-  await reapExpiredSlots(db);
-
-  const ip = getClientIp(request);
-  const user = await verifySupabaseUser(request.headers.get('Authorization'), request).catch(() => null);
-  const callerKey = user?.id ? `usr:${user.id}` : `ip:${ip}`;
-
-  // 0. GET /live/:slotId -> serve instant Cloudflare-native 3h ephemeral site (sandboxed full-viewport)
+  // 0. GET/HEAD /live/:slotId -> serve public ephemeral site BEFORE origin check so WhatsApp/Discord/X links work!
   const liveMatch = path.match(/^\/live\/(slot-\d{2})$/i);
   if (liveMatch && (request.method === 'GET' || request.method === 'HEAD')) {
+    if (!db) {
+      return new Response('Live hosting storage is temporarily unavailable.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+    await ensureDropTables(db);
+    await reapExpiredSlots(db);
     const slotId = liveMatch[1].toLowerCase();
     const row = await db.prepare('SELECT * FROM drop_slots WHERE slot_id = ?').bind(slotId).first();
     if (!row) {
@@ -465,10 +451,30 @@ export default async function handler(request) {
         'Referrer-Policy': 'no-referrer',
         'X-Robots-Tag': 'noindex, nofollow',
         'Content-Security-Policy':
-          "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
+          "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
       },
     });
   }
+
+  if (!isOriginAllowed(request)) {
+    return Response.json({ error: 'Origin not allowed.' }, { status: 403, headers: cors });
+  }
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: cors });
+  }
+
+  if (!db) {
+    return Response.json({ error: 'Live hosting storage is temporarily unavailable.' }, { status: 503, headers: cors });
+  }
+
+  const isLocalSim = readEnv('LOCAL_SLOT_SIMULATOR') === '1';
+
+  await ensureDropTables(db);
+  await reapExpiredSlots(db);
+
+  const ip = getClientIp(request);
+  const user = await verifySupabaseUser(request.headers.get('Authorization'), request).catch(() => null);
+  const callerKey = user?.id ? `usr:${user.id}` : `ip:${ip}`;
 
   // 1. GET /api/drop/slots
   if (path === '/api/drop/slots' && request.method === 'GET') {

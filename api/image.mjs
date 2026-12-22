@@ -227,7 +227,8 @@ export default async function handler(req) {
 
     // Strictly isolate BYOK keys: never fall back to server keys when caller supplies BYOK
     if (!isByokGemini && !isByokGroq && (requestedEngine === 'auto' || requestedEngine === 'cloudflare')) {
-      const cfImg = await generateCloudflareFluxImage(finalPrompt);
+      const cfBudget = await checkProviderDailyBudget('cloudflare').catch(() => ({ allowed: true }));
+      const cfImg = cfBudget.allowed ? await generateCloudflareFluxImage(finalPrompt) : null;
       if (cfImg) {
         return Response.json(
           { images: [cfImg], engine: 'cloudflare-flux', webGrounded, refinedPrompt: groqRefined ? finalPrompt : undefined },
@@ -307,7 +308,7 @@ export default async function handler(req) {
           let raw = String(json?.choices?.[0]?.message?.content || '').trim();
           const s = raw.indexOf('<svg');
           const e = raw.lastIndexOf('</svg>');
-          if (s !== -1 && e !== -1) {
+          if (s !== -1 && e !== -1 && e > s) {
             raw = sanitizeSvg(raw.slice(s, e + 6));
             const bytes = new TextEncoder().encode(raw);
             let bin = '';
