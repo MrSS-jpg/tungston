@@ -74,34 +74,39 @@
         <span>Chat</span>
       </button>
       <button type="button" id="tab-playground" class="switcher-btn" onclick="switchView('playground')">
-        <span>Build Apps</span>
+        <span class="sm:hidden">Build</span>
+        <span class="hidden sm:inline">Build Apps</span>
+      </button>
+      <button type="button" id="tab-forgery" class="switcher-btn" onclick="switchView('forgery')" title="Visual HTML Editor (Forgery)">
+        <span class="sm:hidden">Edit</span>
+        <span class="hidden sm:inline">Visual Editor</span>
       </button>
     </nav>
 
     <div class="topbar-right">
-      <button type="button" id="topbar-auth-btn" class="auth-btn" onclick="openAuthModal()" title="Account &amp; Sync">
+      <button type="button" id="topbar-auth-btn" class="auth-btn" onclick="openAuthModal()" title="Your account &amp; cloud chat sync">
         <span id="auth-status-dot" class="auth-dot guest"></span>
         <span id="auth-status-text">Sign in</span>
       </button>
 
       <div class="popover-wrap" id="tone-popover-wrap">
-        <button type="button" id="theme-toggle-btn" class="auth-btn" onclick="toggleToneMenu()" title="Theme, Christmas UI &amp; Brutalist Color Tones" aria-expanded="false" aria-label="Theme and color tones">
+        <button type="button" id="theme-toggle-btn" class="auth-btn" onclick="toggleToneMenu()" title="Change colors, dark mode, or holiday theme" aria-expanded="false" aria-label="Appearance and colors">
           <span class="tone-dot" aria-hidden="true"></span>
           <svg class="ui-ico sm:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
-          <span class="hidden sm:inline">TONE</span>
+          <span class="hidden sm:inline">Theme</span>
           <span id="xmas-top-pill" class="xmas-top-pill">XMAS</span>
         </button>
         <div id="tone-popover" class="brutalist-popover tone-popover" role="menu">
           <button type="button" class="pop-item" onclick="toggleTheme()">
-            <span>MODE (LIGHT / DARK)</span>
+            <span>Dark / Light Mode</span>
             <span id="theme-mode-word">LIGHT</span>
           </button>
           <button type="button" id="xmas-toggle-btn" class="pop-item" onclick="toggleChristmasTheme()">
-            <span>FESTIVE XMAS UI</span>
+            <span>Holiday Decorations</span>
             <span id="xmas-toggle-word">ON</span>
           </button>
           <div class="pop-divider"></div>
-          <div class="text-[10px] font-black opacity-75 px-1">BRUTALIST COLOR TONE</div>
+          <div class="text-[10px] font-black opacity-75 px-1">Color Accent</div>
           <div class="tone-grid">
             <button type="button" class="tone-swatch active" data-tone-opt="gold" onclick="setColorTone('gold')"><span class="tone-chip" style="background:#FFB800"></span><span>GOLD</span></button>
             <button type="button" class="tone-swatch" data-tone-opt="cobalt" onclick="setColorTone('cobalt')"><span class="tone-chip" style="background:#2563EB"></span><span>COBALT</span></button>
@@ -121,12 +126,12 @@
   <section id="view-dashboard" class="app-view active">
     <main class="foundry-main">
       <section class="hero">
-        <div class="hero__kicker">AI Chat · Live Web Search · Instant App Builder</div>
+        <div class="hero__kicker">Free AI Chat · Web Search · App Builder · Visual Editor</div>
         <h1 class="wordmark">
           TUNGSTON
           <span class="wordmark__glow" aria-hidden="true">TUNGSTON</span>
         </h1>
-        <p class="tagline">Ask anything, upload PDFs or connect your apps, or build a working website in seconds.</p>
+        <p class="tagline">Type a question, attach a file, draw an image, or build a working website — no setup or account required to start.</p>
 
         <div class="seg-group mb-3" role="group" aria-label="What would you like to do?">
           <button type="button" id="home-mode-ai" class="seg-btn active" onclick="setHomeBoxMode('ai')">Ask AI</button>
@@ -144,11 +149,19 @@
             placeholder="Ask anything, or say 'draw a...' to create an image..."
             autocomplete="off"
           />
-          <button type="button" id="home-mic-btn" class="home-composer__mic tool-mic" onclick="toggleVoicePrompt('home-chat-input', 'home-mic-btn')" title="Speak prompt" aria-label="Voice input on Home">
+          <button type="button" id="home-mic-btn" class="home-composer__mic tool-mic" onclick="toggleVoicePrompt('home-chat-input', 'home-mic-btn')" title="Speak your prompt" aria-label="Voice input on Home">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
           </button>
           <button type="submit" id="home-composer-submit" class="home-composer__btn">Ask AI ↵</button>
         </form>
+
+        <!-- Dynamic starter suggestions that change with the selected mode -->
+        <div id="home-starters" class="home-starters" aria-label="Quick example prompts">
+          <span class="home-starters__label">Try:</span>
+          <button type="button" class="starter-pill" onclick="runHomeStarter(0)">Today's tech news</button>
+          <button type="button" class="starter-pill" onclick="runHomeStarter(1)">Explain quantum computing</button>
+          <button type="button" class="starter-pill" onclick="runHomeStarter(2)">Write a polite email</button>
+        </div>
 
         <div class="home-quick-actions">
           <button type="button" class="quick-pill" onclick="launchHomePreset('/search What are the top tech news stories today?')">
@@ -157,30 +170,40 @@
           </button>
           <button type="button" class="quick-pill" onclick="triggerHomeFileUpload()">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-            <span>Upload PDF / file</span>
+            <span>Upload PDF or photo</span>
           </button>
           <button type="button" class="quick-pill" onclick="openSettingsModal('connectors')" title="Connect Gmail, Calendar, Drive, GitHub, or Notion">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-            <span>Connect apps</span>
+            <span>Connect your apps</span>
           </button>
+        </div>
+
+        <!-- Dismissible First-Time Orientation Strip -->
+        <div id="onboarding-strip" class="onboarding-strip" role="region" aria-label="How Tungston works">
+          <div class="onboarding-strip__steps">
+            <button type="button" class="onboard-step" onclick="switchView('ai')"><strong>1. Ask</strong> · Chat, web search &amp; PDFs</button>
+            <button type="button" class="onboard-step" onclick="switchView('playground')"><strong>2. Build</strong> · Describe any app &amp; get a link</button>
+            <button type="button" class="onboard-step" onclick="switchView('forgery')"><strong>3. Edit</strong> · Click any element to redesign</button>
+          </div>
+          <button type="button" class="onboard-dismiss" onclick="dismissOnboardingStrip()" aria-label="Dismiss quick guide">Got it</button>
         </div>
       </section>
 
-      <!-- Clean 2-Card Launchpad -->
+      <!-- Clean Launchpad -->
       <section class="foundry-grid" aria-label="Core Tungston Tools">
         <article class="station station--ai" onclick="switchView('ai')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('ai');}">
           <div class="station__top">
-            <span class="station__code">AI Assistant</span>
+            <span class="station__code">01 · AI Chat</span>
             <span class="station__live"><span class="station__dot"></span>Ready</span>
           </div>
           <div>
-            <h2 class="station__title">Tungston<br>AI Chat</h2>
-            <p class="station__desc">Chat naturally, search the web with sources, read PDFs or images, and pull info from Gmail, Notion, or GitHub.</p>
+            <h2 class="station__title">Ask Tungston<br>Anything</h2>
+            <p class="station__desc">Get answers with real web sources, draw images, read PDFs or photos, and check Gmail, Notion, or GitHub.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
               <span>Web Search</span>
-              <span>PDF &amp; Files</span>
+              <span>Files &amp; Images</span>
               <span>Connected Apps</span>
             </div>
             <span class="station__cta">Open Chat ↗</span>
@@ -189,18 +212,18 @@
 
         <article class="station station--play" onclick="switchView('playground')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('playground');}">
           <div class="station__top">
-            <span class="station__code">App Builder</span>
+            <span class="station__code">02 · App Builder</span>
             <span class="station__arrow">→</span>
           </div>
           <div>
-            <h2 class="station__title">Build &amp; Edit<br>Live Apps</h2>
-            <p class="station__desc">Describe any calculator, dashboard, timer, or tool and watch AI build it live — then tweak it visually or share a link in 1 click.</p>
+            <h2 class="station__title">Build &amp; Share<br>Working Apps</h2>
+            <p class="station__desc">Describe a timer, calculator, portfolio, or tool in plain English. Preview it live and share a link in 1 click.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
+              <span>No Coding Needed</span>
               <span>Live Preview</span>
-              <span>Visual Editor</span>
-              <span id="home-pool-pill-text">20 Live Sites Free</span>
+              <span id="home-pool-pill-text">Free Live Links</span>
             </div>
             <span class="station__cta station__cta--dark">Build an App →</span>
           </div>
@@ -208,32 +231,32 @@
 
         <article class="station station--forgery" onclick="switchView('forgery')" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();switchView('forgery');}">
           <div class="station__top">
-            <span class="station__code">Visual HTML Editor // Forgery</span>
+            <span class="station__code">03 · Visual Editor (Forgery)</span>
             <span class="station__arrow">→</span>
           </div>
           <div>
-            <h2 class="station__title">Forgery Visual Studio</h2>
-            <p class="station__desc">Drop in any HTML file or snap together 16 prebuilt blocks. Click text to edit inline, swap 10 full design themes, and export clean HTML or host live in 1 click.</p>
+            <h2 class="station__title">Click-to-Edit Website Studio</h2>
+            <p class="station__desc">Drop in any webpage or start from a ready template. Double-click text to rewrite it, swap full themes in 1 click, and download or publish online.</p>
           </div>
           <div class="station__bottom">
             <div class="station__tags">
-              <span>Drag &amp; Drop .HTML</span>
-              <span>10 Instant Themes</span>
-              <span>Live Inspect</span>
+              <span>Upload .HTML</span>
+              <span>10 One-Click Themes</span>
+              <span>Save or Publish</span>
             </div>
-            <span class="station__cta">Open Forgery →</span>
+            <span class="station__cta">Open Visual Editor →</span>
           </div>
         </article>
       </section>
 
       <!-- Community Showcase / Remix Feed -->
-      <section id="home-showcase-section" class="showcase-section" aria-label="Built on Tungston Showcase">
+      <section id="home-showcase-section" class="showcase-section" aria-label="Community Showcase">
         <div class="showcase-head">
           <div>
-            <div class="station__code">COMMUNITY GALLERY // OPT-IN BUILDS</div>
-            <h2 class="showcase-title">BUILT ON TUNGSTON</h2>
+            <div class="station__code">Examples from other users</div>
+            <h2 class="showcase-title">COMMUNITY SHOWCASE</h2>
           </div>
-          <button type="button" class="subbar-btn" onclick="loadShowcaseApps(true)">REFRESH GALLERY</button>
+          <button type="button" class="subbar-btn" onclick="loadShowcaseApps(true)">Refresh</button>
         </div>
         <div id="home-showcase-grid" class="showcase-grid">
           <div class="empty-box text-xs">Loading showcase apps...</div>
@@ -241,12 +264,12 @@
       </section>
 
       <!-- Community Feedback & Review Wall -->
-      <section id="home-feedback-section" class="feedback-section" aria-label="Tungston feedback and reviews">
+      <section id="home-feedback-section" class="feedback-section" aria-label="Feedback and reviews">
         <div class="feedback-head">
           <div>
-            <div class="station__code">COMMUNITY SIGNAL // FEEDBACK &amp; REVIEWS</div>
-            <h2 class="showcase-title">RATE TUNGSTON</h2>
-            <p class="feedback-sub">Found a bug, hit a limit, or want a feature? Tell us below — every note lands in our own database, and your review shows up on this public wall.</p>
+            <div class="station__code">Help us improve Tungston</div>
+            <h2 class="showcase-title">SEND FEEDBACK</h2>
+            <p class="feedback-sub">Found something confusing or broken? Let us know below — your review helps make Tungston easier for everyone.</p>
           </div>
           <div class="feedback-score">
             <span id="feedback-avg" class="feedback-score__avg">—</span>
@@ -262,12 +285,12 @@
             <button type="button" class="feedback-star" data-rating="4" role="radio" aria-checked="false" aria-label="4 stars" onclick="setFeedbackRating(4)">★</button>
             <button type="button" class="feedback-star" data-rating="5" role="radio" aria-checked="false" aria-label="5 stars" onclick="setFeedbackRating(5)">★</button>
           </div>
-          <textarea id="feedback-message" class="feedback-textarea" aria-label="Feedback message" rows="4" maxlength="1200" required placeholder="What should we fix, add, or keep?"></textarea>
+          <textarea id="feedback-message" class="feedback-textarea" aria-label="Feedback message" rows="4" maxlength="1200" required placeholder="What should we fix, simplify, or add?"></textarea>
           <div class="feedback-row">
-            <input id="feedback-name" class="field-input feedback-input" aria-label="Your name" type="text" maxlength="48" placeholder="NAME (OPTIONAL)" autocomplete="nickname" />
-            <input id="feedback-email" class="field-input feedback-input" aria-label="Your email" type="email" maxlength="160" placeholder="EMAIL (OPTIONAL · NEVER SHOWN)" autocomplete="email" />
+            <input id="feedback-name" class="field-input feedback-input" aria-label="Your name" type="text" maxlength="48" placeholder="Your name (optional)" autocomplete="nickname" />
+            <input id="feedback-email" class="field-input feedback-input" aria-label="Your email" type="email" maxlength="160" placeholder="Email (optional, kept private)" autocomplete="email" />
             <div id="feedback-turnstile-wrap" class="feedback-turnstile hidden"></div>
-            <button type="submit" id="feedback-submit" class="btn-primary-inline feedback-submit">SEND FEEDBACK</button>
+            <button type="submit" id="feedback-submit" class="btn-primary-inline feedback-submit">Send Feedback</button>
           </div>
           <div id="feedback-status" class="feedback-status" role="status" aria-live="polite"></div>
         </form>
@@ -279,9 +302,9 @@
     </main>
 
     <footer class="footer">
-      <span>W-74 // TUNGSTON — built raw, shipped straight.</span>
+      <span>Tungston · Free AI Chat, App Builder &amp; Visual Editor</span>
       <span class="footer__actions">
-        <button type="button" class="footer-feedback-btn" onclick="scrollToFeedback()">★ RATE TUNGSTON</button>
+        <button type="button" class="footer-feedback-btn" onclick="scrollToFeedback()">★ Send Feedback</button>
         <span class="footer__year" id="year">2026</span>
       </span>
     </footer>
@@ -295,16 +318,16 @@
       <!-- Slim Chat Header (4 Clear Controls Only) -->
       <div class="chat-subbar">
         <div class="chat-subbar-left">
-          <button type="button" class="subbar-btn" id="btn-toggle-sidebar" onclick="toggleChatSidebar()" title="Chat History">
+          <button type="button" class="subbar-btn" id="btn-toggle-sidebar" onclick="toggleChatSidebar()" title="Open saved chats">
             <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-            <span class="hidden sm:inline">CHATS</span>
+            <span class="hidden sm:inline">History</span>
             <span id="sidebar-thread-badge" class="badge-counter">1</span>
           </button>
 
-          <select id="chat-model-select" class="model-select" onchange="handleChatModelSelectChange(this)" aria-label="AI Model">
-            <option value="jev-auto" selected>Auto (Recommended)</option>
-            <option value="openai/gpt-oss-20b">Fast</option>
-            <option value="openai/gpt-oss-120b">Deep Thinking</option>
+          <select id="chat-model-select" class="model-select" onchange="handleChatModelSelectChange(this)" aria-label="Choose AI speed and depth">
+            <option value="jev-auto" selected>Auto — Best AI</option>
+            <option value="openai/gpt-oss-20b">Fast — Quick replies</option>
+            <option value="openai/gpt-oss-120b">Deep — Harder questions</option>
             <option value="__more__">More models ▸</option>
           </select>
 
@@ -317,28 +340,28 @@
         </div>
 
         <div class="chat-subbar-right">
-          <button type="button" id="chat-mality-btn" class="subbar-btn" onclick="toggleMalityPanel()" title="Ask Mality navigation helper" aria-label="Ask Mality helper">
-            <span>? GUIDE</span>
+          <button type="button" id="chat-mality-btn" class="subbar-btn" onclick="toggleMalityPanel()" title="Ask Mality for help using Tungston" aria-label="Ask Mality helper">
+            <span>? Help</span>
           </button>
-          <button type="button" class="subbar-btn subbar-btn--accent" onclick="newChat()" title="Start New Chat">
-            <span>+ NEW</span>
+          <button type="button" class="subbar-btn subbar-btn--accent" onclick="newChat()" title="Start a new chat">
+            <span>+ New</span>
           </button>
 
           <div class="popover-wrap" id="ai-more-wrap">
-            <button type="button" id="btn-ai-more" class="subbar-btn" onclick="toggleMenuPopover('ai-more-menu')" title="Chat Actions, Sync &amp; Settings" aria-label="More chat actions" aria-expanded="false">
+            <button type="button" id="btn-ai-more" class="subbar-btn" onclick="toggleMenuPopover('ai-more-menu')" title="Share, Export, Voice &amp; Settings" aria-label="More chat options" aria-expanded="false">
               <span>•••</span>
             </button>
             <div id="ai-more-menu" class="brutalist-popover" role="menu">
               <div class="flex items-center justify-between px-1 py-0.5 text-[10px] font-black">
-                <span>CLOUD SYNC STATUS</span>
+                <span>Chat Sync</span>
                 <span id="ai-sync-badge" class="sync-pill">LOCAL</span>
               </div>
               <div class="pop-divider"></div>
-              <button type="button" id="ai-share-btn" class="pop-item" onclick="closeMenuPopovers(); shareActiveConversation()"><span>Share Chat Snapshot</span><span>/SHARE</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('session')"><span>Import / Export Chats</span><span>IMPORT</span></button>
-              <button type="button" id="btn-auto-speak" class="pop-item" onclick="toggleContinuousVoiceReplies()"><span>Auto-Speak Replies</span><span id="auto-speak-word">OFF</span></button>
-              <button type="button" id="btn-open-settings" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('connectors')"><span>Settings &amp; Connected Apps</span><span id="byok-status-badge">SETTINGS</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openCmdPalette()"><span>Quick Shortcuts</span><span>CTRL+K</span></button>
+              <button type="button" id="ai-share-btn" class="pop-item" onclick="closeMenuPopovers(); shareActiveConversation()"><span>Share Chat Link</span><span>Share</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('session')"><span>Import / Export Chats</span><span>Backup</span></button>
+              <button type="button" id="btn-auto-speak" class="pop-item" onclick="toggleContinuousVoiceReplies()"><span>Read Replies Aloud</span><span id="auto-speak-word">OFF</span></button>
+              <button type="button" id="btn-open-settings" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('connectors')"><span>Settings &amp; Connected Apps</span><span id="byok-status-badge">OPEN</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openCmdPalette()"><span>Quick Search</span><span>Ctrl+K</span></button>
             </div>
           </div>
         </div>
@@ -346,26 +369,26 @@
 
       <!-- Optional Unverified Email Banner -->
       <div id="unverified-banner" class="notice-banner notice-banner--warn" style="display:none;">
-        <span>[!] Email unverified (<strong id="unverified-email-text"></strong>) — verify to secure your Member account.</span>
-        <button type="button" id="btn-resend-verify" onclick="handleResendVerification()" class="notice-banner__btn">RESEND LINK</button>
+        <span>[!] Please verify your email (<strong id="unverified-email-text"></strong>) to secure your account.</span>
+        <button type="button" id="btn-resend-verify" onclick="handleResendVerification()" class="notice-banner__btn">Resend Email</button>
       </div>
 
       <!-- Optional Rate Limit Banner -->
       <div id="rate-limit-banner" class="notice-banner notice-banner--danger" style="display:none;">
         <span id="rate-limit-text">Rate limit reached.</span>
-        <button type="button" onclick="dismissRateLimitBanner()" class="notice-banner__btn">DISMISS [X]</button>
+        <button type="button" onclick="dismissRateLimitBanner()" class="notice-banner__btn">Dismiss</button>
       </div>
 
       <!-- Split Workspace: Sidebar + Chat Stream -->
       <div class="chat-container-split">
-        <aside id="chat-sidebar" class="chat-sidebar closed" aria-label="Chat history">
+        <aside id="chat-sidebar" class="chat-sidebar closed" aria-label="Saved chats">
           <div class="chat-sidebar-head">
             <div class="flex items-center justify-between">
-              <span class="sidebar-label">SESSIONS</span>
-              <button type="button" onclick="toggleChatSidebar()" class="sidebar-close-mobile md:hidden" aria-label="Close sidebar">[X]</button>
+              <span class="sidebar-label">Saved Chats</span>
+              <button type="button" onclick="toggleChatSidebar()" class="sidebar-close-mobile md:hidden" aria-label="Close chat list">✕</button>
             </div>
-            <button type="button" onclick="newChat()" class="btn-primary-full">+ NEW SESSION</button>
-            <input id="chat-search" type="text" aria-label="Filter saved chat sessions" placeholder="Filter sessions..." oninput="filterChatThreads(this.value)" class="chat-search-input" />
+            <button type="button" onclick="newChat()" class="btn-primary-full">+ New Chat</button>
+            <input id="chat-search" type="text" aria-label="Search saved chats" placeholder="Search your chats..." oninput="filterChatThreads(this.value)" class="chat-search-input" />
           </div>
 
           <div id="chat-threads-container" class="chat-threads-list"></div>
@@ -373,11 +396,11 @@
           <div class="chat-sidebar-foot">
             <button type="button" onclick="exportAllChats()" class="foot-link">
               <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span>EXPORT ALL</span>
+              <span>Download All</span>
             </button>
             <button type="button" id="btn-clear-all-chats" onclick="handleClearAllClick()" class="foot-link foot-link--danger">
               <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-              <span>CLEAR ALL</span>
+              <span>Delete All</span>
             </button>
           </div>
         </aside>
@@ -389,40 +412,40 @@
           <div class="chat-scroll" id="chat-scroll">
             <!-- Welcome Card -->
             <div class="chat-welcome" id="chat-welcome">
-              <div class="chat-welcome__badge">TUNGSTON AI // ELEMENT 74</div>
-              <h2 class="chat-welcome__title">WHAT CAN I HELP WITH?</h2>
+              <div class="chat-welcome__badge">Tungston AI</div>
+              <h2 class="chat-welcome__title">How can I help today?</h2>
               <p class="chat-welcome__desc" id="chat-welcome-status">
-                Type a message below — live web search, file uploads, and automatic image generation work right out of the box.
+                Ask anything in plain English. I can search the live web, read PDFs or photos, and create images automatically when you ask.
               </p>
 
               <div class="prompt-suggestions">
                 <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('/search What are the biggest tech and AI news stories today?')">
                   <span class="prompt-chip__cat">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    WEB SEARCH
+                    Web Search
                   </span>
-                  <span>Today's top tech &amp; AI news</span>
+                  <span>What's happening in tech news today?</span>
+                </button>
+                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Draw a cozy retro coffee shop at sunset in bold editorial poster style.')">
+                  <span class="prompt-chip__cat">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="18" height="18"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                    Create Image
+                  </span>
+                  <span>Draw a cozy retro coffee shop poster</span>
                 </button>
                 <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Explain how quantum computing works in clear, simple everyday terms.')">
                   <span class="prompt-chip__cat">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                    EXPLAIN
+                    Explain Simply
                   </span>
-                  <span>Explain quantum computing simply</span>
-                </button>
-                <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Write a clean, responsive personal portfolio single-file HTML page.')">
-                  <span class="prompt-chip__cat">
-                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-                    CODE
-                  </span>
-                  <span>Build a responsive portfolio page</span>
+                  <span>Explain quantum computing like I'm new</span>
                 </button>
                 <button type="button" class="prompt-chip" onclick="sendPromptSuggestion('Help me compare pros and cons and build a clear decision checklist.')">
                   <span class="prompt-chip__cat">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                    PLAN
+                    Plan &amp; Decide
                   </span>
-                  <span>Compare options &amp; make a plan</span>
+                  <span>Make a pros &amp; cons decision checklist</span>
                 </button>
               </div>
             </div>
@@ -440,47 +463,51 @@
               <textarea
                 id="chat-input"
                 class="composer-textarea"
-                aria-label="Chat prompt input"
+                aria-label="Message Tungston AI"
                 rows="1"
-                placeholder="Message Tungston AI..."
+                placeholder="Ask anything, or say 'draw a...' to make an image..."
               ></textarea>
 
               <div class="composer-bottom-row">
                 <div class="composer-tools">
+                  <button type="button" id="btn-attach-direct" class="tool-toggle" onclick="document.getElementById('chat-file-input').click()" title="Upload a PDF, document, or photo">
+                    <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                    <span class="tool-toggle__label">Attach</span>
+                  </button>
                   <div class="popover-wrap" id="plus-tools-wrap">
-                    <button type="button" id="btn-plus-tools" class="tool-toggle" onclick="toggleMenuPopover('composer-plus-menu')" title="Attach Files, Read URL, Project Folder, or Image Diagram" aria-expanded="false">
+                    <button type="button" id="btn-plus-tools" class="tool-toggle" onclick="toggleMenuPopover('composer-plus-menu')" title="More tools: webpages, apps, folders &amp; image mode" aria-expanded="false">
                       <span class="font-black text-sm leading-none">+</span>
-                      <span class="tool-toggle__label">TOOLS</span>
+                      <span class="tool-toggle__label">More</span>
                     </button>
                     <div id="composer-plus-menu" class="brutalist-popover brutalist-popover--up" role="menu">
-                      <button type="button" id="btn-attach-file" class="pop-item" onclick="closeMenuPopovers(); document.getElementById('chat-file-input').click()"><span>Attach File / PDF / Image</span><span>+FILE</span></button>
-                      <button type="button" id="btn-url-reader" class="pop-item" onclick="closeMenuPopovers(); openUrlExtractModal()"><span>Read Public Webpage URL</span><span>URL</span></button>
-                      <button type="button" id="btn-connector-pull" class="pop-item" onclick="closeMenuPopovers(); openConnectorPullModal()"><span>Pull from Connected App</span><span>+APP</span></button>
-                      <button type="button" id="btn-connector-manage" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('connectors')"><span>Manage App Connectors</span><span>APPS</span></button>
-                      <button type="button" id="btn-project-context" class="pop-item" onclick="closeMenuPopovers(); openProjectsModal()"><span>Project Context Folder</span><span id="active-project-label">PROJECT</span></button>
-                      <button type="button" id="btn-image-mode" class="pop-item" onclick="closeMenuPopovers(); toggleImageComposerMode()"><span>Force Image Mode</span><span>IMG</span></button>
+                      <button type="button" id="btn-attach-file" class="pop-item" onclick="closeMenuPopovers(); document.getElementById('chat-file-input').click()"><span>Upload File / PDF / Photo</span><span>File</span></button>
+                      <button type="button" id="btn-url-reader" class="pop-item" onclick="closeMenuPopovers(); openUrlExtractModal()"><span>Read a Webpage Link</span><span>Link</span></button>
+                      <button type="button" id="btn-connector-pull" class="pop-item" onclick="closeMenuPopovers(); openConnectorPullModal()"><span>Read From Connected App</span><span>Pull</span></button>
+                      <button type="button" id="btn-connector-manage" class="pop-item" onclick="closeMenuPopovers(); openSettingsModal('connectors')"><span>Connect Gmail / Notion / Apps</span><span>Apps</span></button>
+                      <button type="button" id="btn-project-context" class="pop-item" onclick="closeMenuPopovers(); openProjectsModal()"><span>Save Notes for This Chat</span><span id="active-project-label">Notes</span></button>
+                      <button type="button" id="btn-image-mode" class="pop-item" onclick="closeMenuPopovers(); toggleImageComposerMode()"><span>Always Create Image</span><span>Image</span></button>
                     </div>
                   </div>
-                  <button type="button" id="btn-web-search" class="tool-toggle active" onclick="cycleWebSearchMode()" title="Cycle Live Web Search (Auto / On / Off)">
+                  <button type="button" id="btn-web-search" class="tool-toggle active" onclick="cycleWebSearchMode()" title="Search the live web automatically (click to switch Auto / On / Off)">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                    <span id="web-search-label" class="tool-toggle__label">WEB: <span id="web-search-mode-word">AUTO</span></span>
+                    <span id="web-search-label" class="tool-toggle__label">Web: <span id="web-search-mode-word">AUTO</span></span>
                   </button>
-                  <button type="button" id="ai-mic-btn" class="tool-toggle tool-mic" onclick="toggleVoicePrompt('chat-input', 'ai-mic-btn')" title="Speak your prompt" aria-label="Voice input for Tungston AI">
+                  <button type="button" id="ai-mic-btn" class="tool-toggle tool-mic" onclick="toggleVoicePrompt('chat-input', 'ai-mic-btn')" title="Speak instead of typing" aria-label="Voice input for Tungston AI">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-                    <span class="tool-toggle__label">VOICE</span>
+                    <span class="tool-toggle__label">Voice</span>
                   </button>
                 </div>
 
                 <div class="composer-actions">
-                  <button type="button" id="chat-btn-stop" class="btn-stop" style="display:none;" onclick="stopChatGeneration()">■ STOP</button>
-                  <button type="submit" id="chat-btn-send" class="btn-send">SEND ↵</button>
+                  <button type="button" id="chat-btn-stop" class="btn-stop" style="display:none;" onclick="stopChatGeneration()">■ Stop</button>
+                  <button type="submit" id="chat-btn-send" class="btn-send">Send ↵</button>
                 </div>
               </div>
             </form>
 
             <div class="composer-footer">
-              <span id="composer-status-meta">USE + TOOLS FOR FILES, URLS &amp; CONNECTED APPS</span>
-              <span class="hidden sm:inline">ENTER TO SEND · CTRL+K COMMANDS</span>
+              <span id="composer-status-meta">Tip: Say "draw a..." for images, or click Attach for PDFs &amp; photos</span>
+              <span class="hidden sm:inline">Enter to send · Shift+Enter new line</span>
             </div>
           </div>
         </div>
@@ -513,23 +540,23 @@
         </div>
 
         <div class="pg-bar-group">
-          <button id="drop-site-btn" type="button" onclick="openDropModal()" class="subbar-btn subbar-btn--accent" title="Host this app live for 3 hours on Cloudflare">
-            <span>Go Live</span>
+          <button id="drop-site-btn" type="button" onclick="openDropModal()" class="subbar-btn subbar-btn--accent" title="Get a temporary live test link (resets after 3 hours)">
+            <span>Temp Link (3h)</span>
           </button>
-          <button id="share-app-btn" type="button" onclick="sharePlaygroundHtml()" class="subbar-btn" title="Save &amp; share a permanent link">
-            <span>Share Link</span>
+          <button id="share-app-btn" type="button" onclick="sharePlaygroundHtml()" class="subbar-btn" title="Save &amp; get a permanent shareable link">
+            <span>Save &amp; Share</span>
           </button>
           <div class="popover-wrap" id="pg-more-wrap">
-            <button type="button" id="pg-tools-btn" class="subbar-btn" onclick="toggleMenuPopover('pg-tools-menu')" title="Export, .ZIP, Arena Compare &amp; Fullscreen" aria-expanded="false">
+            <button type="button" id="pg-tools-btn" class="subbar-btn" onclick="toggleMenuPopover('pg-tools-menu')" title="Download, compare models, or fullscreen" aria-expanded="false">
               <span>More ▾</span>
             </button>
             <div id="pg-tools-menu" class="brutalist-popover" role="menu">
-              <button type="button" id="copy-html-btn" class="pop-item" onclick="closeMenuPopovers(); copyPlaygroundHtml()"><span>Copy HTML Code</span><span>COPY</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportPlaygroundHtml()"><span>Download .HTML</span><span>HTML</span></button>
-              <button type="button" id="zip-pg-btn" class="pop-item" onclick="closeMenuPopovers(); downloadPlaygroundZip()"><span>Download .ZIP</span><span>.ZIP</span></button>
+              <button type="button" id="copy-html-btn" class="pop-item" onclick="closeMenuPopovers(); copyPlaygroundHtml()"><span>Copy HTML Code</span><span>Copy</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportPlaygroundHtml()"><span>Download .HTML</span><span>Save</span></button>
+              <button type="button" id="zip-pg-btn" class="pop-item" onclick="closeMenuPopovers(); downloadPlaygroundZip()"><span>Download .ZIP</span><span>ZIP</span></button>
               <div class="pop-divider"></div>
-              <button type="button" id="compare-pg-btn" class="pop-item" onclick="closeMenuPopovers(); openArenaCompare()"><span>Compare 2 Models</span><span>VS</span></button>
-              <button type="button" id="focus-mode-btn" class="pop-item" onclick="closeMenuPopovers(); toggleFocusMode()"><span>Fullscreen Preview</span><span>FOCUS</span></button>
+              <button type="button" id="compare-pg-btn" class="pop-item" onclick="closeMenuPopovers(); openArenaCompare()"><span>Compare 2 AI Designs</span><span>VS</span></button>
+              <button type="button" id="focus-mode-btn" class="pop-item" onclick="closeMenuPopovers(); toggleFocusMode()"><span>Fullscreen Preview</span><span>Full</span></button>
             </div>
           </div>
         </div>
@@ -537,9 +564,9 @@
 
       <!-- Mobile Tabs (<1024px) -->
       <div class="pg-mobile-tabs flex lg:hidden">
-        <button id="mob-tab-builder" type="button" onclick="setMobilePlaygroundTab('builder')" class="mob-pg-tab active">BUILDER</button>
-        <button id="mob-tab-preview" type="button" onclick="setMobilePlaygroundTab('preview')" class="mob-pg-tab">PREVIEW</button>
-        <button id="mob-tab-code" type="button" onclick="setMobilePlaygroundTab('code')" class="mob-pg-tab">CODE</button>
+        <button id="mob-tab-builder" type="button" onclick="setMobilePlaygroundTab('builder')" class="mob-pg-tab active">1. Describe</button>
+        <button id="mob-tab-preview" type="button" onclick="setMobilePlaygroundTab('preview')" class="mob-pg-tab">2. Preview</button>
+        <button id="mob-tab-code" type="button" onclick="setMobilePlaygroundTab('code')" class="mob-pg-tab">Code</button>
       </div>
 
       <!-- Resizable Workspace -->
@@ -547,16 +574,24 @@
         <!-- Left Builder Pane -->
         <div id="left-pane" class="pg-left-pane">
           <div class="pg-left-inner">
+            <div class="pg-steps" aria-label="App building steps">
+              <span class="pg-step active">1. Describe</span>
+              <span aria-hidden="true">→</span>
+              <span class="pg-step">2. Preview</span>
+              <span aria-hidden="true">→</span>
+              <span class="pg-step">3. Share</span>
+            </div>
+
             <div class="pg-card">
               <div class="pg-card__head">
                 <label for="prompt-input" class="pg-card__title">
                   <span class="dot-amber"></span>
-                  Describe your app
+                  What should I build?
                 </label>
                 <div class="flex items-center gap-2">
-                  <button type="button" id="pg-mic-btn" class="tool-toggle tool-mic tool-mic--compact" onclick="toggleVoicePrompt('prompt-input', 'pg-mic-btn')" title="Speak your app idea (Groq Whisper)" aria-label="Voice input for Playground">
+                  <button type="button" id="pg-mic-btn" class="tool-toggle tool-mic tool-mic--compact" onclick="toggleVoicePrompt('prompt-input', 'pg-mic-btn')" title="Speak your app idea" aria-label="Voice input for Playground">
                     <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-                    <span class="tool-toggle__label">VOICE</span>
+                    <span class="tool-toggle__label">Voice</span>
                   </button>
                   <span id="char-count" class="pg-char-count">0 / 4000</span>
                 </div>
@@ -567,13 +602,19 @@
                 rows="4"
                 maxlength="4000"
                 oninput="updatePromptUIState()"
-                placeholder="Describe what you want to build (e.g. 'A clean tip calculator' or 'A study timer')..."
+                placeholder="Describe what you want (e.g. 'A simple tip calculator' or 'A dark portfolio site for a photographer')..."
                 class="pg-textarea"
               ></textarea>
 
+              <div class="pg-starter-pills" aria-label="Quick app ideas">
+                <button type="button" class="starter-pill" onclick="fillPlaygroundStarter('Build a clean tip & bill splitter calculator with dark mode.')">Tip calculator</button>
+                <button type="button" class="starter-pill" onclick="fillPlaygroundStarter('Build a simple study timer with 25 min focus and 5 min break alerts.')">Study timer</button>
+                <button type="button" class="starter-pill" onclick="fillPlaygroundStarter('Build a personal link-in-bio page with profile card, links, and contact button.')">Link-in-bio</button>
+              </div>
+
               <div id="pg-canvas-state" class="pg-canvas-chip hidden">
-                <span>EDITING CURRENT APP</span>
-                <button type="button" onclick="clearPlaygroundCanvasOnly()" class="pg-canvas-chip__btn">START FRESH CANVAS</button>
+                <span>Updating your current app</span>
+                <button type="button" onclick="clearPlaygroundCanvasOnly()" class="pg-canvas-chip__btn">Start over</button>
               </div>
 
               <button id="generate-btn" type="button" onclick="handlePlaygroundGenerate()" class="btn-primary-full">
@@ -585,15 +626,15 @@
             <!-- Templates vs Revision History -->
             <div class="pg-drawer">
               <div class="pg-drawer__tabs">
-                <button id="left-tab-blueprints" type="button" onclick="switchLeftTab('blueprints')" class="pg-drawer__tab active">BLUEPRINTS (6)</button>
-                <button id="left-tab-revisions" type="button" onclick="switchLeftTab('revisions')" class="pg-drawer__tab">HISTORY <span id="revision-count-badge">(0)</span></button>
+                <button id="left-tab-blueprints" type="button" onclick="switchLeftTab('blueprints')" class="pg-drawer__tab active">Templates (6)</button>
+                <button id="left-tab-revisions" type="button" onclick="switchLeftTab('revisions')" class="pg-drawer__tab">Versions <span id="revision-count-badge">(0)</span></button>
               </div>
               <div id="blueprints-pane" class="pg-drawer__body">
                 <div id="blueprints-container" class="pg-blueprints-list"></div>
               </div>
               <div id="revisions-pane" class="pg-drawer__body hidden">
                 <div id="revisions-container" class="pg-revisions-list">
-                  <div class="empty-box">No builds generated yet.</div>
+                  <div class="empty-box">No saved versions yet — describe an app above and click Build App.</div>
                 </div>
               </div>
             </div>
@@ -609,9 +650,9 @@
         <div id="right-pane" class="pg-right-pane">
           <div id="preview-wrapper" class="pg-preview-wrap">
             <div id="pg-error-banner" class="pg-error-banner hidden" role="status">
-              <span id="pg-error-text" class="truncate flex-1">[!] Runtime error detected</span>
-              <button type="button" id="pg-autofix-btn" onclick="autoFixPlaygroundError()" class="pg-error-fix-btn">AUTO-FIX ERROR</button>
-              <button type="button" onclick="dismissPlaygroundError()" class="pg-error-close">[X]</button>
+              <span id="pg-error-text" class="truncate flex-1">[!] Something broke in your preview</span>
+              <button type="button" id="pg-autofix-btn" onclick="autoFixPlaygroundError()" class="pg-error-fix-btn">Fix It For Me</button>
+              <button type="button" onclick="dismissPlaygroundError()" class="pg-error-close">✕</button>
             </div>
             <iframe
               id="preview-iframe"
@@ -620,18 +661,18 @@
               title="Live App Output"
             ></iframe>
             <!-- Subtle exit focus button shown ONLY when in focus mode -->
-            <button type="button" class="focus-exit-fab" onclick="toggleFocusMode()">[X] EXIT FOCUS</button>
+            <button type="button" class="focus-exit-fab" onclick="toggleFocusMode()">✕ Exit Fullscreen</button>
             <div id="pg-build-overlay" class="pg-build-overlay hidden" aria-live="polite">
               <div class="pg-build-overlay__card">
-                <div class="stream-status-pill"><span class="stream-status-dot"></span><span id="pg-build-status-text">BUILDING STANDALONE HTML5...</span></div>
-                <div id="pg-stream-bytes" class="pg-build-overlay__meta">0 bytes generated</div>
+                <div class="stream-status-pill"><span class="stream-status-dot"></span><span id="pg-build-status-text">Building your app...</span></div>
+                <div id="pg-stream-bytes" class="pg-build-overlay__meta">0 bytes written</div>
               </div>
             </div>
           </div>
 
           <div id="code-wrapper" class="pg-code-wrap hidden">
             <div class="pg-code-head">
-              <span>STANDALONE HTML5 EXECUTABLE</span>
+              <span>App Code (HTML)</span>
               <span id="code-length-display">0 bytes</span>
             </div>
             <pre id="code-display" class="pg-code-pre"></pre>
@@ -650,46 +691,46 @@
         <div class="pg-bar-group">
           <input id="fg-html-file-input" type="file" accept=".html,.htm,.txt,text/html" class="hidden" onchange="handleForgeryHtmlImport(this)" />
           <div class="popover-wrap" id="fg-import-wrap">
-            <button type="button" id="fg-import-btn" class="subbar-btn subbar-btn--accent" onclick="toggleMenuPopover('fg-import-menu')" aria-expanded="false" title="Upload .html, load from Playground, or pick a template">
-              <span>FILE / TEMPLATES ▾</span>
+            <button type="button" id="fg-import-btn" class="subbar-btn subbar-btn--accent" onclick="toggleMenuPopover('fg-import-menu')" aria-expanded="false" title="Open an HTML file or pick a starter template">
+              <span>Open / Templates ▾</span>
             </button>
             <div id="fg-import-menu" class="brutalist-popover" role="menu">
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); document.getElementById('fg-html-file-input').click()"><span>Upload .HTML File</span><span>+HTML</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); importPlaygroundToForgery()"><span>Import from Playground</span><span>STUDIO</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); document.getElementById('fg-html-file-input').click()"><span>Upload .HTML File</span><span>File</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); importPlaygroundToForgery()"><span>Use App From Builder</span><span>Import</span></button>
               <div class="pop-divider"></div>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); loadForgeryTemplate('saas')"><span>Template: SaaS Landing</span><span>SAAS</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); loadForgeryTemplate('portfolio')"><span>Template: Creator Portfolio</span><span>BIO</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); loadForgeryTemplate('holiday')"><span>Template: Holiday Promo</span><span>XMAS</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); loadForgeryTemplate('blank')"><span>Template: Blank Canvas</span><span>NEW</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); loadForgeryTemplate('saas')"><span>Template: Product Page</span><span>SaaS</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); loadForgeryTemplate('portfolio')"><span>Template: Personal Portfolio</span><span>Bio</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); loadForgeryTemplate('holiday')"><span>Template: Holiday Promo</span><span>Xmas</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); loadForgeryTemplate('blank')"><span>Start Blank Page</span><span>New</span></button>
             </div>
           </div>
 
-          <div class="seg-group" role="group" aria-label="Forgery mode">
-            <button id="fg-mode-design" type="button" onclick="setForgeryMode('design')" class="seg-btn active">EDIT</button>
-            <button id="fg-mode-preview" type="button" onclick="setForgeryMode('preview')" class="seg-btn">LIVE</button>
+          <div class="seg-group" role="group" aria-label="Editor mode">
+            <button id="fg-mode-design" type="button" onclick="setForgeryMode('design')" class="seg-btn active">Edit</button>
+            <button id="fg-mode-preview" type="button" onclick="setForgeryMode('preview')" class="seg-btn">Preview</button>
           </div>
         </div>
 
         <div class="pg-bar-group">
-          <button type="button" class="subbar-btn hidden lg:inline-flex" onclick="setForgeryLeftTab('themes')" title="Open Visual Themes Drawer">THEMES</button>
-          <div class="seg-group hidden lg:flex" role="group" aria-label="Canvas width">
-            <button id="fg-vp-desktop" type="button" onclick="setForgeryViewport('desktop')" class="seg-btn active">DESKTOP</button>
-            <button id="fg-vp-mobile" type="button" onclick="setForgeryViewport('mobile')" class="seg-btn">MOBILE</button>
+          <button type="button" class="subbar-btn hidden lg:inline-flex" onclick="setForgeryLeftTab('themes')" title="Browse 10 ready-made visual themes">Themes</button>
+          <div class="seg-group hidden lg:flex" role="group" aria-label="Preview screen width">
+            <button id="fg-vp-desktop" type="button" onclick="setForgeryViewport('desktop')" class="seg-btn active">Desktop</button>
+            <button id="fg-vp-mobile" type="button" onclick="setForgeryViewport('mobile')" class="seg-btn">Mobile</button>
           </div>
-          <button type="button" class="subbar-btn px-2" onclick="undoForgery()" title="Undo (Ctrl+Z)" aria-label="Undo edit">↶</button>
-          <button type="button" class="subbar-btn px-2 hidden sm:inline-flex" onclick="redoForgery()" title="Redo (Ctrl+Y)" aria-label="Redo edit">↷</button>
+          <button type="button" class="subbar-btn px-2" onclick="undoForgery()" title="Undo last change (Ctrl+Z)" aria-label="Undo edit">↶</button>
+          <button type="button" class="subbar-btn px-2 hidden sm:inline-flex" onclick="redoForgery()" title="Redo change (Ctrl+Y)" aria-label="Redo edit">↷</button>
           <div class="popover-wrap" id="fg-export-wrap">
             <button type="button" id="fg-export-btn" class="subbar-btn subbar-btn--accent" onclick="toggleMenuPopover('fg-export-menu')" aria-expanded="false">
-              <span>EXPORT / LIVE ▾</span>
+              <span>Save / Share ▾</span>
             </button>
             <div id="fg-export-menu" class="brutalist-popover" role="menu">
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportForgeryHtml()"><span>Download .HTML File</span><span>HTML</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportForgeryZip()"><span>Download Project .ZIP</span><span>.ZIP</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openForgeryCodeModal()"><span>Edit / Copy Raw HTML</span><span>&lt;/&gt;</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportForgeryHtml()"><span>Download .HTML File</span><span>Save</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); exportForgeryZip()"><span>Download Project .ZIP</span><span>ZIP</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); openForgeryCodeModal()"><span>View / Edit Raw HTML</span><span>&lt;/&gt;</span></button>
               <div class="pop-divider"></div>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); publishForgeryPermanent()"><span>Publish Link (/app/:id)</span><span>SHARE</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); sendForgeryToPlayground(true)"><span>Deploy to 3h Live Drop</span><span>DROP</span></button>
-              <button type="button" class="pop-item" onclick="closeMenuPopovers(); sendForgeryToPlayground(false)"><span>Send to AI Playground</span><span>STUDIO</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); publishForgeryPermanent()"><span>Publish Permanent Link</span><span>Share</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); sendForgeryToPlayground(true)"><span>Temp Live Link (3h)</span><span>3h</span></button>
+              <button type="button" class="pop-item" onclick="closeMenuPopovers(); sendForgeryToPlayground(false)"><span>Open in AI App Builder</span><span>AI</span></button>
             </div>
           </div>
         </div>
@@ -697,9 +738,9 @@
 
       <!-- Mobile Forgery Tabs (<1024px) -->
       <div class="pg-mobile-tabs flex lg:hidden">
-        <button id="fg-mob-blocks" type="button" onclick="setMobileForgeryTab('blocks')" class="mob-pg-tab">BLOCKS &amp; THEMES</button>
-        <button id="fg-mob-canvas" type="button" onclick="setMobileForgeryTab('canvas')" class="mob-pg-tab active">CANVAS</button>
-        <button id="fg-mob-style" type="button" onclick="setMobileForgeryTab('style')" class="mob-pg-tab">INSPECT</button>
+        <button id="fg-mob-blocks" type="button" onclick="setMobileForgeryTab('blocks')" class="mob-pg-tab">Add / Themes</button>
+        <button id="fg-mob-canvas" type="button" onclick="setMobileForgeryTab('canvas')" class="mob-pg-tab active">Page</button>
+        <button id="fg-mob-style" type="button" onclick="setMobileForgeryTab('style')" class="mob-pg-tab">Edit Style</button>
       </div>
 
       <!-- 3-Pane Visual HTML Workspace -->
@@ -707,23 +748,23 @@
         <!-- Left Palette: Blocks / Themes / Layers -->
         <aside id="fg-pane-blocks" class="fg-sidebar fg-sidebar--left">
           <div class="pg-drawer__tabs">
-            <button id="fg-ltab-blocks" type="button" onclick="setForgeryLeftTab('blocks')" class="pg-drawer__tab active">BLOCKS</button>
-            <button id="fg-ltab-themes" type="button" onclick="setForgeryLeftTab('themes')" class="pg-drawer__tab">THEMES</button>
-            <button id="fg-ltab-layers" type="button" onclick="setForgeryLeftTab('layers')" class="pg-drawer__tab">LAYERS</button>
+            <button id="fg-ltab-blocks" type="button" onclick="setForgeryLeftTab('blocks')" class="pg-drawer__tab active">Add</button>
+            <button id="fg-ltab-themes" type="button" onclick="setForgeryLeftTab('themes')" class="pg-drawer__tab">Themes</button>
+            <button id="fg-ltab-layers" type="button" onclick="setForgeryLeftTab('layers')" class="pg-drawer__tab">Outline</button>
           </div>
 
           <div id="fg-lpane-blocks" class="fg-scroll-pane">
-            <div class="text-[10px] font-bold opacity-70 mb-2">DRAG ONTO CANVAS OR CLICK TO ADD</div>
+            <div class="text-[10px] font-bold opacity-70 mb-2">Click or drag any section onto your page</div>
             <div id="fg-blocks-list" class="space-y-1.5"></div>
           </div>
 
           <div id="fg-lpane-themes" class="fg-scroll-pane hidden">
-            <div class="text-[10px] font-bold opacity-70 mb-2">1-CLICK FULL DESIGN SYSTEM</div>
+            <div class="text-[10px] font-bold opacity-70 mb-2">Restyle the whole page in 1 click</div>
             <div id="fg-themes-grid" class="fg-themes-grid"></div>
           </div>
 
           <div id="fg-lpane-layers" class="fg-scroll-pane hidden">
-            <div class="text-[10px] font-bold opacity-70 mb-2">PAGE ELEMENT TREE</div>
+            <div class="text-[10px] font-bold opacity-70 mb-2">Every section on your page</div>
             <div id="fg-layers-list" class="space-y-1"></div>
           </div>
         </aside>
@@ -732,29 +773,29 @@
         <div id="fg-pane-canvas" class="fg-stage-wrap mob-active">
           <div id="fg-quick-strip" class="fg-quick-strip">
             <div id="fg-q-idle" class="flex items-center justify-between gap-2 w-full flex-wrap">
-              <span class="opacity-85">Click element to edit · Double-click text <span class="hidden sm:inline">· Drag .html file here</span></span>
+              <span class="opacity-85">Click anything to style · Double-click text to type <span class="hidden sm:inline">· Drag an .html file here</span></span>
               <div class="hidden lg:flex items-center gap-1.5">
-                <button type="button" class="subbar-btn" onclick="setForgeryLeftTab('blocks');">+ ADD BLOCK</button>
-                <button type="button" class="subbar-btn" onclick="setForgeryLeftTab('themes');">THEMES</button>
+                <button type="button" class="subbar-btn" onclick="setForgeryLeftTab('blocks');">+ Add Section</button>
+                <button type="button" class="subbar-btn" onclick="setForgeryLeftTab('themes');">Pick Theme</button>
               </div>
             </div>
             <div id="fg-q-sel" class="hidden items-center justify-between gap-1.5 w-full flex-wrap">
               <div class="flex items-center gap-1 flex-wrap">
                 <span id="fg-q-tag" class="fg-tag-pill">&lt;EL&gt;</span>
-                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('up')" title="Move Up" aria-label="Move element up">↑</button>
-                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('down')" title="Move Down" aria-label="Move element down">↓</button>
-                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('duplicate')" title="Duplicate">DUP</button>
-                <button type="button" class="subbar-btn px-1.5 text-[#FF3B30]" onclick="forgeryNodeAction('delete')" title="Delete">DEL</button>
+                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('up')" title="Move section up" aria-label="Move element up">↑</button>
+                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('down')" title="Move section down" aria-label="Move element down">↓</button>
+                <button type="button" class="subbar-btn px-1.5" onclick="forgeryNodeAction('duplicate')" title="Make a copy">Copy</button>
+                <button type="button" class="subbar-btn px-1.5 text-[#FF3B30]" onclick="forgeryNodeAction('delete')" title="Remove item">Delete</button>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">
-                <label class="inline-flex items-center gap-1 text-[10px]">TXT <input id="fg-q-color" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('color', this.value)" /></label>
-                <label class="inline-flex items-center gap-1 text-[10px]">BG <input id="fg-q-bg" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('bg', this.value)" /></label>
-                <button type="button" class="subbar-btn subbar-btn--accent" onclick="if(window.innerWidth<1024) setMobileForgeryTab('style'); document.getElementById('fg-prop-text')?.focus();">EDIT STYLE</button>
+                <label class="inline-flex items-center gap-1 text-[10px]">Text <input id="fg-q-color" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('color', this.value)" /></label>
+                <label class="inline-flex items-center gap-1 text-[10px]">Fill <input id="fg-q-bg" type="color" class="w-6 h-6 p-0 border border-[var(--line)] cursor-pointer" oninput="updateSelectedForgeryProp('bg', this.value)" /></label>
+                <button type="button" class="subbar-btn subbar-btn--accent" onclick="if(window.innerWidth<1024) setMobileForgeryTab('style'); document.getElementById('fg-prop-text')?.focus();">More Styles</button>
               </div>
             </div>
           </div>
           <div id="forgery-stage" class="fg-stage">
-            <div id="forgery-drop-overlay" class="fg-drop-overlay">DROP .HTML FILE ANYWHERE TO EDIT IN FORGERY</div>
+            <div id="forgery-drop-overlay" class="fg-drop-overlay">Drop your .HTML file here to edit it</div>
             <iframe id="forgery-canvas" class="fg-canvas-frame" sandbox="allow-same-origin" title="Forgery Visual Canvas"></iframe>
           </div>
         </div>
@@ -762,47 +803,51 @@
         <!-- Right Property Inspector -->
         <aside id="fg-pane-style" class="fg-sidebar fg-sidebar--right">
           <div class="fg-insp-head">
-            <span class="font-black text-[11px]">INSPECTOR</span>
-            <span id="fg-sel-tag" class="fg-tag-pill">PAGE ROOT</span>
+            <span class="font-black text-[11px]">Style &amp; Edit</span>
+            <span id="fg-sel-tag" class="fg-tag-pill">Whole Page</span>
           </div>
 
           <div class="fg-scroll-pane space-y-3">
             <div id="fg-inspector-empty" class="bp-card text-[11px] space-y-1.5">
-              <div class="font-black">CLICK ANY ELEMENT ON CANVAS</div>
-              <div class="opacity-80 leading-relaxed">Click an item to edit colors, spacing, links, fonts, and layout — or <strong>double-click</strong> text to edit inline. Drag in any <code class="inline-code">.html</code> file anytime.</div>
+              <div class="font-black">Start editing in 3 steps</div>
+              <div class="opacity-85 leading-relaxed">
+                1. Click anything on the page to change its colors, spacing, or link.<br>
+                2. Double-click any text to rewrite it directly.<br>
+                3. Click <strong>Save / Share ▾</strong> when you're done.
+              </div>
             </div>
 
             <div id="fg-inspector-controls" class="space-y-2.5 hidden">
               <div class="grid grid-cols-5 gap-1">
-                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('up')" title="Move Up">↑</button>
-                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('down')" title="Move Down">↓</button>
-                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('parent')" title="Select Parent Box">↖</button>
-                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('duplicate')" title="Duplicate Element">DUP</button>
-                <button type="button" class="subbar-btn justify-center text-[#FF3B30]" onclick="forgeryNodeAction('delete')" title="Remove Element">DEL</button>
+                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('up')" title="Move up">↑</button>
+                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('down')" title="Move down">↓</button>
+                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('parent')" title="Select outer box">↖</button>
+                <button type="button" class="subbar-btn justify-center" onclick="forgeryNodeAction('duplicate')" title="Make a copy">Copy</button>
+                <button type="button" class="subbar-btn justify-center text-[#FF3B30]" onclick="forgeryNodeAction('delete')" title="Remove item">Del</button>
               </div>
 
               <div id="fg-text-group" class="field-group">
-                <label for="fg-prop-text" class="field-label">TEXT CONTENT</label>
+                <label for="fg-prop-text" class="field-label">Text</label>
                 <textarea id="fg-prop-text" rows="2" class="pg-textarea text-xs" oninput="updateSelectedForgeryProp('text', this.value)"></textarea>
               </div>
 
               <div id="fg-href-group" class="field-group hidden">
-                <label for="fg-prop-href" class="field-label">LINK URL (HREF)</label>
-                <input id="fg-prop-href" type="text" class="field-input text-xs" placeholder="#contact or https://..." onchange="updateSelectedForgeryProp('href', this.value)" />
+                <label for="fg-prop-href" class="field-label">Link address</label>
+                <input id="fg-prop-href" type="text" class="field-input text-xs" placeholder="https://... or #contact" onchange="updateSelectedForgeryProp('href', this.value)" />
               </div>
 
               <div id="fg-src-group" class="field-group hidden">
-                <label for="fg-prop-src" class="field-label">IMAGE URL OR UPLOAD</label>
+                <label for="fg-prop-src" class="field-label">Image link or upload</label>
                 <div class="flex gap-1.5">
                   <input id="fg-prop-src" type="text" class="field-input flex-1 text-xs" onchange="updateSelectedForgeryProp('src', this.value)" />
                   <input id="fg-img-upload" type="file" accept="image/*" class="hidden" onchange="handleForgeryImgUpload(this)" />
-                  <button type="button" class="subbar-btn" onclick="document.getElementById('fg-img-upload').click()">UP</button>
+                  <button type="button" class="subbar-btn" onclick="document.getElementById('fg-img-upload').click()">Upload</button>
                 </div>
               </div>
 
               <div class="space-y-2">
                 <div class="field-group">
-                  <label class="field-label">QUICK TEXT COLOR</label>
+                  <label class="field-label">Text color</label>
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <button type="button" class="fg-swatch-dot" style="background:#0B0C0D" onclick="updateSelectedForgeryProp('color','#0B0C0D')" title="Ink Black"></button>
                     <button type="button" class="fg-swatch-dot" style="background:#FFFFFF" onclick="updateSelectedForgeryProp('color','#FFFFFF')" title="White"></button>
@@ -814,7 +859,7 @@
                   </div>
                 </div>
                 <div class="field-group">
-                  <label class="field-label">QUICK BACKGROUND FILL</label>
+                  <label class="field-label">Background fill</label>
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <button type="button" class="fg-swatch-dot" style="background:#FFFFFF" onclick="updateSelectedForgeryProp('bg','#FFFFFF')" title="White"></button>
                     <button type="button" class="fg-swatch-dot" style="background:#F3F4F6" onclick="updateSelectedForgeryProp('bg','#F3F4F6')" title="Soft Gray"></button>
@@ -822,32 +867,32 @@
                     <button type="button" class="fg-swatch-dot" style="background:#FFB800" onclick="updateSelectedForgeryProp('bg','#FFB800')" title="Gold"></button>
                     <button type="button" class="fg-swatch-dot" style="background:#DBEAFE" onclick="updateSelectedForgeryProp('bg','#DBEAFE')" title="Sky Tint"></button>
                     <input id="fg-prop-bg" type="color" class="fg-color-inp flex-1 min-w-[44px]" oninput="updateSelectedForgeryProp('bg', this.value)" />
-                    <button type="button" class="subbar-btn px-1.5 text-[10px]" onclick="updateSelectedForgeryProp('bg', 'transparent')" title="Transparent BG">CLR</button>
+                    <button type="button" class="subbar-btn px-1.5 text-[10px]" onclick="updateSelectedForgeryProp('bg', 'transparent')" title="Remove background fill">Clear</button>
                   </div>
                 </div>
               </div>
 
               <div class="space-y-1.5">
-                <div class="field-label">1-TAP SPACING &amp; SHAPE</div>
+                <div class="field-label">Quick spacing &amp; corners</div>
                 <div class="fg-preset-row">
-                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','8')">TIGHT</button>
-                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','20')">COMFY</button>
-                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','40')">ROOMY</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','8')">Tight</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','20')">Normal</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('pad','40')">Roomy</button>
                 </div>
                 <div class="fg-preset-row">
-                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','0')">SHARP</button>
-                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','14')">ROUNDED</button>
-                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','999')">PILL</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','0')">Sharp</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','14')">Rounded</button>
+                  <button type="button" class="fg-preset-btn" onclick="setForgeryPresetStyle('radius','999')">Pill</button>
                 </div>
                 <div class="fg-preset-row">
-                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','none')">FLAT</button>
-                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','brutal')">BRUTAL</button>
-                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','soft')">ELEVATED</button>
+                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','none')">Flat</button>
+                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','brutal')">Bold</button>
+                  <button type="button" class="fg-preset-btn" onclick="updateSelectedForgeryProp('shadow','soft')">Soft</button>
                 </div>
               </div>
 
               <details class="fg-pro-drawer">
-                <summary>PRO FINE-TUNING (PX, BORDER, GRID, CSS)</summary>
+                <summary>More styling options (size, border, layout)</summary>
                 <div class="space-y-2.5 pt-2">
                   <div class="grid grid-cols-2 gap-2">
                     <div class="field-group">
@@ -922,7 +967,7 @@
                   </div>
 
                   <div class="field-group">
-                    <label for="fg-prop-class" class="field-label">CSS CLASSES</label>
+                    <label for="fg-prop-class" class="field-label">Custom CSS classes (optional)</label>
                     <input id="fg-prop-class" type="text" class="field-input text-xs" onchange="updateSelectedForgeryProp('class', this.value)" />
                   </div>
                 </div>
@@ -932,7 +977,7 @@
             <div class="pop-divider"></div>
 
             <div class="space-y-2">
-              <div class="field-label">PAGE SETTINGS</div>
+              <div class="field-label">Page Settings</div>
               <div class="field-group">
                 <label for="fg-page-title" class="field-label text-[9px]">PAGE TITLE</label>
                 <input id="fg-page-title" type="text" class="field-input text-xs" onchange="updateForgeryPageMeta('title', this.value)" />
@@ -969,20 +1014,20 @@
       <div class="modal-header">
         <span id="auth-modal-title" class="modal-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-          <span>IDENTITY // MEMBER</span>
+          <span>Your Account</span>
         </span>
-        <button type="button" class="modal-close" onclick="closeAuthModal()" aria-label="Close">[X]</button>
+        <button type="button" class="modal-close" onclick="closeAuthModal()" aria-label="Close">✕</button>
       </div>
 
       <!-- Member Profile View -->
       <div id="auth-modal-logged-in" class="modal-content space-y-4" style="display:none;">
         <div class="member-card">
           <div class="flex items-center justify-between mb-1">
-            <span class="text-xs font-black uppercase flex items-center gap-2"><span class="auth-dot member"></span> MEMBER ACTIVE</span>
+            <span class="text-xs font-black uppercase flex items-center gap-2"><span class="auth-dot member"></span> Signed in</span>
             <span id="auth-verified-chip" class="text-[10px] font-bold px-1.5 py-0.5 border border-current">VERIFIED</span>
           </div>
           <div class="text-xs font-bold break-all" id="auth-user-email-display"></div>
-          <div class="text-[10px] opacity-75 mt-1">CLOUD SESSION: HTTPONLY COOKIE · D1 SYNC ACTIVE</div>
+          <div class="text-[10px] opacity-75 mt-1">Your chats sync automatically across devices</div>
         </div>
 
         <div id="auth-sessions-box" class="bp-card space-y-2 hidden">
@@ -1019,8 +1064,8 @@
         <div id="auth-config-notice" class="form-info" style="display:none;"></div>
 
         <div class="flex items-center justify-between text-[11px] font-black px-1">
-          <span>CLOUDFLARE MEMBER ACCOUNT</span>
-          <span class="sync-pill" style="background:var(--filament);color:var(--filament-ink)">RECOMMENDED</span>
+          <span>Free Tungston Account</span>
+          <span class="sync-pill" style="background:var(--filament);color:var(--filament-ink)">Recommended</span>
         </div>
 
         <div class="tab-strip">
@@ -1126,62 +1171,62 @@
       <div class="modal-header">
         <span id="settings-modal-title" class="modal-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>SETTINGS &amp; APPS</span>
+          <span>Settings &amp; Connected Apps</span>
         </span>
-        <button type="button" class="modal-close" onclick="closeSettingsModal()" aria-label="Close">[X]</button>
+        <button type="button" class="modal-close" onclick="closeSettingsModal()" aria-label="Close">✕</button>
       </div>
 
       <div class="modal-content space-y-4">
         <div class="tab-strip">
-          <button type="button" id="set-tab-keys" onclick="setSettingsTab('keys')" class="tab-btn active">KEYS</button>
-          <button type="button" id="set-tab-connectors" onclick="setSettingsTab('connectors')" class="tab-btn">APPS</button>
-          <button type="button" id="set-tab-session" onclick="setSettingsTab('session')" class="tab-btn">CHATS</button>
-          <button type="button" id="set-tab-guide" onclick="setSettingsTab('guide')" class="tab-btn">TIPS</button>
+          <button type="button" id="set-tab-keys" onclick="setSettingsTab('keys')" class="tab-btn active">API Keys</button>
+          <button type="button" id="set-tab-connectors" onclick="setSettingsTab('connectors')" class="tab-btn">Apps</button>
+          <button type="button" id="set-tab-session" onclick="setSettingsTab('session')" class="tab-btn">Chats</button>
+          <button type="button" id="set-tab-guide" onclick="setSettingsTab('guide')" class="tab-btn">Guide</button>
         </div>
 
         <!-- Tab 1: BYOK API Keys -->
         <div id="settings-pane-keys" class="space-y-3">
           <p class="text-xs opacity-80 leading-relaxed">
-            Tungston already includes free built-in AI &amp; live web search. Only add your own API key below if you want higher personal limits (stored only in your browser).
+            <strong>You don't need to fill this in!</strong> Free AI and web search are already built in. Only paste your own key here if you want higher personal limits (saved only on this device).
           </p>
 
           <div class="field-group">
-            <label for="byok-provider-select" class="field-label">INFERENCE PROVIDER</label>
+            <label for="byok-provider-select" class="field-label">AI Service</label>
             <select id="byok-provider-select" class="field-input">
-              <option value="groq">Groq (Ultra-Low Latency LPUs)</option>
-              <option value="gemini">Google Gemini (Free Tier &amp; Vision)</option>
-              <option value="kilo">Kilo Code Gateway (kilo_pat_...)</option>
-              <option value="openrouter">OpenRouter (Multi-Model Hub)</option>
-              <option value="cerebras">Cerebras (Fast Inference)</option>
+              <option value="groq">Groq (Fastest chat)</option>
+              <option value="gemini">Google Gemini (Apps &amp; images)</option>
+              <option value="kilo">Kilo Code (kilo_pat_...)</option>
+              <option value="openrouter">OpenRouter (Many models)</option>
+              <option value="cerebras">Cerebras (Fast chat)</option>
             </select>
           </div>
 
           <div class="field-group">
-            <label for="byok-key-input" class="field-label">PERSONAL LLM API KEY</label>
-            <input id="byok-key-input" type="password" placeholder="gsk_... or sk-or-..." class="field-input" />
+            <label for="byok-key-input" class="field-label">Your API Key</label>
+            <input id="byok-key-input" type="password" placeholder="gsk_... or AIza..." class="field-input" />
           </div>
 
           <div class="field-group">
-            <label for="byok-tavily-input" class="field-label">PERSONAL TAVILY SEARCH KEY (OPTIONAL)</label>
+            <label for="byok-tavily-input" class="field-label">Web Search Key (optional)</label>
             <input id="byok-tavily-input" type="password" placeholder="tvly-dev-..." class="field-input" />
           </div>
 
           <div class="flex gap-2 pt-1">
-            <button type="button" onclick="clearByokKeys()" class="btn-danger-outline px-3">RESET TO DEFAULT</button>
-            <button type="button" onclick="saveByokKeys()" class="btn-primary-full flex-1">SAVE KEYS LOCALLY</button>
+            <button type="button" onclick="clearByokKeys()" class="btn-danger-outline px-3">Use Free Default</button>
+            <button type="button" onclick="saveByokKeys()" class="btn-primary-full flex-1">Save Keys</button>
           </div>
         </div>
 
         <!-- Tab 1b: App Connectors (Encrypted D1 Vault, Read-Only) -->
         <div id="settings-pane-connectors" class="space-y-3 hidden">
           <p class="text-xs opacity-80 leading-relaxed">
-            Connect your own apps (<strong>read-only</strong>) to pull emails, events, docs, or repos straight into Tungston AI. Tokens are encrypted at rest inside Cloudflare D1.
+            Link Gmail, Calendar, Drive, GitHub, or Notion so Tungston can <strong>read</strong> info when you ask. It can never send, edit, or delete anything.
           </p>
           <div id="connectors-list" class="space-y-2">
             <div class="empty-box text-xs">Loading connectors...</div>
           </div>
           <p class="text-[10px] opacity-70 leading-relaxed">
-            Google OAuth Redirect URI (for Gmail / Calendar / Drive): <code id="connector-google-cb" class="inline-code">/api/connectors/oauth/google/callback</code>
+            Google OAuth Redirect URI (for setup only): <code id="connector-google-cb" class="inline-code">/api/connectors/oauth/google/callback</code>
           </p>
         </div>
 
@@ -1189,7 +1234,7 @@
         <div id="settings-pane-session" class="space-y-3 hidden">
           <div class="context-banner block space-y-2">
             <div class="flex items-center justify-between">
-              <span class="field-label">ACTIVE CONVERSATION BUDGET</span>
+              <span class="field-label">Current Chat Length</span>
               <span id="settings-gauge-label" class="text-xs font-bold">0 / 128K TOKENS</span>
             </div>
             <div class="gauge-track w-full h-2.5">
@@ -1198,40 +1243,41 @@
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <button type="button" onclick="exportChat()" class="btn-secondary-full">ACTIVE (.MD)</button>
-            <button type="button" onclick="exportAllChats()" class="btn-secondary-full">ALL (.MD)</button>
-            <button type="button" onclick="exportAllChatsJson()" class="btn-secondary-full">ALL (.JSON)</button>
+            <button type="button" onclick="exportChat()" class="btn-secondary-full">Save This Chat</button>
+            <button type="button" onclick="exportAllChats()" class="btn-secondary-full">Save All (.MD)</button>
+            <button type="button" onclick="exportAllChatsJson()" class="btn-secondary-full">Save All (.JSON)</button>
           </div>
 
           <div class="member-card space-y-2">
             <div class="flex items-center justify-between gap-2">
-              <span class="field-label">IMPORT CHATS FROM OTHER AIs</span>
-              <span class="text-[10px] opacity-70 font-bold">MAX 2MB · 8 CHATS</span>
+              <span class="field-label">Bring Chats From ChatGPT or Claude</span>
+              <span class="text-[10px] opacity-70 font-bold">Max 2MB · 8 chats</span>
             </div>
             <p class="text-[11px] opacity-80 leading-relaxed">
-              Bring conversations from <strong>ChatGPT</strong> (<code class="inline-code">conversations.json</code>), <strong>Claude</strong>, <strong>Tungston JSON</strong>, or pasted transcripts (<code class="inline-code">User: ... Assistant: ...</code>). Parsed locally in your browser so servers stay fast.
+              Upload your ChatGPT/Claude export file, or paste a chat transcript below. Everything is read privately in your browser.
             </p>
             <div class="flex flex-wrap gap-2 items-center">
               <input id="import-chats-file" type="file" accept=".json,.md,.txt,application/json,text/markdown,text/plain" class="hidden" onchange="handleImportChatsFile(this)" />
-              <button type="button" onclick="document.getElementById('import-chats-file').click()" class="subbar-btn subbar-btn--accent">CHOOSE .JSON / .MD FILE</button>
-              <button type="button" onclick="handleImportChatsPaste()" class="subbar-btn">IMPORT PASTED TEXT</button>
+              <button type="button" onclick="document.getElementById('import-chats-file').click()" class="subbar-btn subbar-btn--accent">Choose File</button>
+              <button type="button" onclick="handleImportChatsPaste()" class="subbar-btn">Import Pasted Text</button>
             </div>
-            <textarea id="import-chats-paste" rows="3" maxlength="200000" placeholder="Or paste JSON / ChatGPT / Claude / Markdown transcript here..." class="pg-textarea text-xs"></textarea>
+            <textarea id="import-chats-paste" rows="3" maxlength="200000" placeholder="Or paste your chat text here..." class="pg-textarea text-xs"></textarea>
             <div id="import-chats-status" class="text-[11px] font-bold opacity-80 hidden"></div>
           </div>
 
           <button type="button" id="btn-settings-clear" onclick="handleClearAllFromSettings()" class="btn-danger-outline w-full py-2">
-            PURGE ALL CONVERSATION SESSIONS
+            Delete All Saved Chats
           </button>
         </div>
 
         <!-- Tab 3: Command Reference -->
         <div id="settings-pane-guide" class="space-y-2 text-xs">
-          <div class="cmd-row"><code class="inline-code">/search &lt;query&gt;</code><span>Force live Tavily web search + Groq citation synthesis</span></div>
-          <div class="cmd-row"><code class="inline-code">/image &lt;prompt&gt;</code><span>Synthesize Element 74 SVG concept plate / diagram</span></div>
-          <div class="cmd-row"><code class="inline-code">SEARCH: AUTO / ON / OFF</code><span>Toggle live Tavily web grounding right in composer</span></div>
-          <div class="cmd-row"><code class="inline-code">FILE ATTACH</code><span>Stage up to 5 Markdown, code, CSV, JSON, or image files</span></div>
-          <div class="cmd-row"><code class="inline-code">Enter / Shift+Enter</code><span>Send prompt or insert newline cleanly</span></div>
+          <div class="cmd-row"><code class="inline-code">Draw a...</code><span>Create an image automatically — no special command needed.</span></div>
+          <div class="cmd-row"><code class="inline-code">Web: AUTO</code><span>Searches the live web automatically when a question needs recent facts.</span></div>
+          <div class="cmd-row"><code class="inline-code">Attach button</code><span>Upload PDFs, text files, code, or photos directly into your chat.</span></div>
+          <div class="cmd-row"><code class="inline-code">Build Apps tab</code><span>Describe any app or website in plain English and share a link.</span></div>
+          <div class="cmd-row"><code class="inline-code">Visual Editor tab</code><span>Click text, colors, or themes on any webpage to edit it visually.</span></div>
+          <div class="cmd-row"><code class="inline-code">Voice button</code><span>Speak instead of typing anywhere in Tungston.</span></div>
         </div>
       </div>
     </div>
@@ -1263,41 +1309,44 @@
       <div class="modal-header">
         <span id="publish-modal-title" class="modal-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          <span>APP PUBLISHED // LIVE LINKS</span>
+          <span>Your App is Live!</span>
         </span>
-        <button type="button" class="modal-close" onclick="closePublishModal()" aria-label="Close">[X]</button>
+        <button type="button" class="modal-close" onclick="closePublishModal()" aria-label="Close">✕</button>
       </div>
       <div class="modal-content space-y-4">
         <div class="field-group">
-          <label for="publish-public-url" class="field-label">PUBLIC MINI-APP LINK (COPIED)</label>
+          <label for="publish-public-url" class="field-label">Share this link with anyone (copied)</label>
           <div class="flex flex-wrap gap-2">
             <input id="publish-public-url" type="text" readonly class="field-input flex-1 min-w-[180px] text-xs" />
-            <button type="button" onclick="copyPublishField('publish-public-url', 'Public link copied')" class="btn-primary-inline">COPY</button>
-            <a id="publish-public-open" href="#" target="_blank" rel="noopener noreferrer" class="subbar-btn subbar-btn--accent">OPEN ↗</a>
+            <button type="button" onclick="copyPublishField('publish-public-url', 'Public link copied')" class="btn-primary-inline">Copy</button>
+            <a id="publish-public-open" href="#" target="_blank" rel="noopener noreferrer" class="subbar-btn subbar-btn--accent">Open ↗</a>
           </div>
         </div>
 
         <div class="field-group">
-          <label for="publish-admin-url" class="field-label">CREATOR ADMIN DASHBOARD (VIEW, FILTER &amp; EXPORT RECORDS)</label>
+          <label for="publish-admin-url" class="field-label">Private owner link (keep this secret — view saved entries)</label>
           <div class="flex flex-wrap gap-2">
             <input id="publish-admin-url" type="text" readonly class="field-input flex-1 min-w-[180px] text-xs" />
-            <button type="button" onclick="copyPublishField('publish-admin-url', 'Admin link copied')" class="btn-primary-inline">COPY</button>
-            <a id="publish-admin-open" href="#" target="_blank" rel="noopener noreferrer" class="subbar-btn">ADMIN ↗</a>
+            <button type="button" onclick="copyPublishField('publish-admin-url', 'Owner link copied')" class="btn-primary-inline">Copy</button>
+            <a id="publish-admin-open" href="#" target="_blank" rel="noopener noreferrer" class="subbar-btn">Manage ↗</a>
           </div>
         </div>
 
         <div id="publish-qr-wrap" class="qr-card hidden">
           <div id="publish-qr-svg" class="qr-svg-box"></div>
           <div class="text-[11px] leading-relaxed flex-1">
-            <div class="font-black">SCAN TO OPEN ON MOBILE</div>
-            <div class="opacity-75 mb-2">Instant offline QR generated locally.</div>
-            <button type="button" id="publish-showcase-btn" onclick="togglePublishedShowcase()" class="subbar-btn text-[10px]">FEATURE ON HOME GALLERY</button>
+            <div class="font-black">Scan to open on your phone</div>
+            <div class="opacity-75 mb-2">Works instantly on any camera app.</div>
+            <button type="button" id="publish-showcase-btn" onclick="togglePublishedShowcase()" class="subbar-btn text-[10px]">Show in Home Gallery</button>
           </div>
         </div>
 
-        <div class="form-info text-[11px] leading-relaxed">
-          Built-in D1 database active: <code class="inline-code">await Tungston.save(collection, data)</code> and <code class="inline-code">await Tungston.load(collection)</code> work inside your published app, and your admin key is saved in this browser.
-        </div>
+        <details class="fg-pro-drawer">
+          <summary>For developers: built-in storage</summary>
+          <div class="pt-2 text-[11px] leading-relaxed opacity-85">
+            Your published app can store entries using <code class="inline-code">await Tungston.save(collection, data)</code> and <code class="inline-code">await Tungston.load(collection)</code>.
+          </div>
+        </details>
       </div>
     </div>
   </div>
@@ -1308,35 +1357,35 @@
       <div class="modal-header">
         <span id="drop-modal-title" class="modal-title">
           <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          <span>TUNGSTON DROP // 3H EPHEMERAL SITES</span>
+          <span>Temporary Live Link (3 Hours)</span>
         </span>
-        <button type="button" class="modal-close" onclick="closeDropModal()" aria-label="Close">[X]</button>
+        <button type="button" class="modal-close" onclick="closeDropModal()" aria-label="Close">✕</button>
       </div>
       <div class="modal-content space-y-4">
         <div class="form-info text-[11px] leading-relaxed">
-          Deploy any AI-generated frontend onto a blank Cloudflare Edge slot with a strict <strong>3-hour TTL</strong>. Once 3 hours pass, the site wipes itself back to blank automatically (or promote it anytime to a permanent <code class="inline-code">/app/:id</code> link).
+          Quickly share a test website online for <strong>3 hours</strong>. After 3 hours it clears itself automatically. Want to keep a link forever? Use <strong>Save &amp; Share</strong> instead.
         </div>
 
         <div id="drop-auth-notice" class="notice-banner notice-banner--warn hidden">
-          <span>[!] Quick free Member sign-in needed to launch a live 3h Cloudflare site.</span>
-          <button type="button" onclick="openAuthModal()" class="notice-banner__btn">SIGN IN / FREE ACCOUNT</button>
+          <span>[!] Quick free sign-in needed to put a site online.</span>
+          <button type="button" onclick="openAuthModal()" class="notice-banner__btn">Sign In / Free Account</button>
         </div>
 
         <div class="field-group space-y-2">
-          <label for="drop-prompt-input" class="field-label">AI FRONTEND PROMPT (OR DEPLOY ACTIVE PLAYGROUND CANVAS)</label>
+          <label for="drop-prompt-input" class="field-label">Build a quick site from scratch (optional)</label>
           <div class="flex flex-col sm:flex-row gap-2">
-            <input id="drop-prompt-input" type="text" class="field-input flex-1 text-xs" placeholder="e.g. Build a brutalist SaaS pricing calculator with dark/light switch" maxlength="1000" />
-            <button type="button" id="drop-mic-btn" class="subbar-btn tool-mic" onclick="toggleVoicePrompt('drop-prompt-input', 'drop-mic-btn')" title="Speak your prompt (Groq Whisper)" aria-label="Voice input for Drop prompt">
+            <input id="drop-prompt-input" type="text" class="field-input flex-1 text-xs" placeholder="e.g. A simple event invite page with countdown timer" maxlength="1000" />
+            <button type="button" id="drop-mic-btn" class="subbar-btn tool-mic" onclick="toggleVoicePrompt('drop-prompt-input', 'drop-mic-btn')" title="Speak your idea" aria-label="Voice input for Drop prompt">
               <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-              <span>VOICE</span>
+              <span>Voice</span>
             </button>
-            <button id="drop-build-btn" type="button" onclick="buildWithGeminiAndDrop()" class="btn-primary-inline">BUILD &amp; DROP</button>
+            <button id="drop-build-btn" type="button" onclick="buildWithGeminiAndDrop()" class="btn-primary-inline">Build &amp; Launch</button>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <button id="drop-current-btn" type="button" onclick="dropCurrentPlaygroundApp()" class="subbar-btn subbar-btn--accent text-[11px]">DROP ACTIVE CANVAS (3H)</button>
+            <button id="drop-current-btn" type="button" onclick="dropCurrentPlaygroundApp()" class="subbar-btn subbar-btn--accent text-[11px]">Launch My Current App (3h)</button>
             <div class="flex items-center gap-2">
-              <button type="button" onclick="fetchDropSlots()" class="subbar-btn text-[11px]">REFRESH SLOTS</button>
-              <button id="drop-sim-expire-all" type="button" onclick="simulateDropExpiry('')" class="subbar-btn hidden text-[11px]" title="Fast-forward 3h timer to verify auto-blanking">SIMULATE 3H EXPIRY</button>
+              <button type="button" onclick="fetchDropSlots()" class="subbar-btn text-[11px]">Refresh</button>
+              <button id="drop-sim-expire-all" type="button" onclick="simulateDropExpiry('')" class="subbar-btn hidden text-[11px]" title="Test automatic reset">Test Auto-Reset</button>
             </div>
           </div>
           <div id="drop-turnstile-wrap" class="turnstile-wrap hidden"></div>
@@ -1344,8 +1393,8 @@
 
         <div class="field-group">
           <div class="flex items-center justify-between mb-1.5">
-            <span class="field-label">BLANK WEBSITE POOL (AUTO-RESET @ 3H)</span>
-            <span id="drop-pool-summary" class="text-[10px] font-bold opacity-75">Checking pool...</span>
+            <span class="field-label">Available temporary slots</span>
+            <span id="drop-pool-summary" class="text-[10px] font-bold opacity-75">Checking...</span>
           </div>
           <div id="drop-slots-container" class="space-y-2 max-h-72 overflow-y-auto pr-1">
             <div class="empty-box text-xs">Loading slots...</div>
@@ -1406,8 +1455,7 @@
     >
       <span class="mality-fab__dot" aria-hidden="true"></span>
       <svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      <span class="mality-fab__label">ASK MALITY</span>
-      <span class="mality-fab__badge">GUIDE</span>
+      <span class="mality-fab__label">Help · Mality</span>
     </button>
   </div>
 
@@ -1415,16 +1463,17 @@
   <div id="url-extract-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="url-modal-title">
     <div class="brutalist-modal max-w-md">
       <div class="modal-header">
-        <span id="url-modal-title" class="modal-title">READ PUBLIC WEBPAGE INTO CHAT</span>
-        <button type="button" class="modal-close" onclick="closeUrlExtractModal()" aria-label="Close">[X]</button>
+        <span id="url-modal-title" class="modal-title">Read a Webpage</span>
+        <button type="button" class="modal-close" onclick="closeUrlExtractModal()" aria-label="Close">✕</button>
       </div>
       <form class="modal-content space-y-3" onsubmit="submitUrlExtract(event)">
+        <p class="text-xs opacity-80">Paste any public article or webpage link and Tungston will summarize or answer questions about it.</p>
         <div class="field-group">
-          <label for="url-extract-input" class="field-label">PUBLIC HTTPS URL</label>
-          <input id="url-extract-input" type="url" placeholder="https://docs.example.com/guide" required class="field-input" />
+          <label for="url-extract-input" class="field-label">Webpage link</label>
+          <input id="url-extract-input" type="url" placeholder="https://example.com/article" required class="field-input" />
         </div>
         <div id="url-extract-error" class="form-error hidden"></div>
-        <button type="submit" id="url-extract-submit" class="btn-primary-full">EXTRACT PAGE AS CONTEXT</button>
+        <button type="submit" id="url-extract-submit" class="btn-primary-full">Add Page to Chat</button>
       </form>
     </div>
   </div>
@@ -1433,22 +1482,22 @@
   <div id="connector-pull-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="connector-pull-title">
     <div class="brutalist-modal max-w-md">
       <div class="modal-header">
-        <span id="connector-pull-title" class="modal-title">PULL FROM CONNECTED APP (READ-ONLY)</span>
-        <button type="button" class="modal-close" onclick="closeConnectorPullModal()" aria-label="Close">[X]</button>
+        <span id="connector-pull-title" class="modal-title">Read From Your Apps</span>
+        <button type="button" class="modal-close" onclick="closeConnectorPullModal()" aria-label="Close">✕</button>
       </div>
       <form class="modal-content space-y-3" onsubmit="submitConnectorPull(event)">
         <div class="field-group">
-          <label for="connector-pull-select" class="field-label">CONNECTED APP</label>
+          <label for="connector-pull-select" class="field-label">Choose app</label>
           <select id="connector-pull-select" class="field-input"></select>
         </div>
         <div class="field-group">
-          <label for="connector-pull-query" class="field-label">OPTIONAL SEARCH / FILTER</label>
-          <input id="connector-pull-query" type="text" placeholder="e.g. invoices, roadmap, standup (leave blank for latest)" maxlength="160" class="field-input" />
+          <label for="connector-pull-query" class="field-label">What to look for (optional)</label>
+          <input id="connector-pull-query" type="text" placeholder="e.g. flights, meeting notes (leave blank for latest)" maxlength="160" class="field-input" />
         </div>
         <div id="connector-pull-error" class="form-error hidden"></div>
         <div class="flex gap-2">
-          <button type="button" onclick="closeConnectorPullModal(); openSettingsModal('connectors')" class="btn-secondary-full">MANAGE APPS</button>
-          <button type="submit" id="connector-pull-submit" class="btn-primary-full flex-1">ATTACH DATA TO CHAT</button>
+          <button type="button" onclick="closeConnectorPullModal(); openSettingsModal('connectors')" class="btn-secondary-full">Manage Apps</button>
+          <button type="submit" id="connector-pull-submit" class="btn-primary-full flex-1">Add to Chat</button>
         </div>
       </form>
     </div>
@@ -1458,28 +1507,28 @@
   <div id="arena-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="arena-modal-title">
     <div class="brutalist-modal max-w-5xl">
       <div class="modal-header">
-        <span id="arena-modal-title" class="modal-title">PLAYGROUND ARENA // SIDE-BY-SIDE COMPARE</span>
-        <button type="button" class="modal-close" onclick="closeArenaModal()" aria-label="Close">[X]</button>
+        <span id="arena-modal-title" class="modal-title">Compare Two AI Designs</span>
+        <button type="button" class="modal-close" onclick="closeArenaModal()" aria-label="Close">✕</button>
       </div>
       <div class="modal-content space-y-3">
         <div class="flex flex-col sm:flex-row gap-2">
-          <input id="arena-prompt-input" type="text" aria-label="Arena UI comparison prompt" class="field-input flex-1 text-xs" placeholder="Enter UI prompt to compare Gemini 3 Flash vs Groq GPT-OSS 120B..." maxlength="1500" />
-          <button type="button" id="arena-run-btn" onclick="runArenaComparison()" class="btn-primary-inline">RUN ARENA COMPARE</button>
+          <input id="arena-prompt-input" type="text" aria-label="Arena UI comparison prompt" class="field-input flex-1 text-xs" placeholder="Describe an app to generate two designs side-by-side..." maxlength="1500" />
+          <button type="button" id="arena-run-btn" onclick="runArenaComparison()" class="btn-primary-inline">Compare</button>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div class="arena-col">
             <div class="arena-col-head">
-              <span>MODEL A · GEMINI 3 FLASH</span>
-              <button type="button" id="arena-pick-a" onclick="pickArenaWinner('a')" class="subbar-btn subbar-btn--accent text-[10px]" disabled>USE THIS BUILD</button>
+              <span>Design A · Gemini 3 Flash</span>
+              <button type="button" id="arena-pick-a" onclick="pickArenaWinner('a')" class="subbar-btn subbar-btn--accent text-[10px]" disabled>Use Design A</button>
             </div>
-            <iframe id="arena-frame-a" class="arena-frame" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" title="Model A preview"></iframe>
+            <iframe id="arena-frame-a" class="arena-frame" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" title="Design A preview"></iframe>
           </div>
           <div class="arena-col">
             <div class="arena-col-head">
-              <span>MODEL B · GROQ GPT-OSS 120B</span>
-              <button type="button" id="arena-pick-b" onclick="pickArenaWinner('b')" class="subbar-btn subbar-btn--accent text-[10px]" disabled>USE THIS BUILD</button>
+              <span>Design B · Groq GPT-OSS 120B</span>
+              <button type="button" id="arena-pick-b" onclick="pickArenaWinner('b')" class="subbar-btn subbar-btn--accent text-[10px]" disabled>Use Design B</button>
             </div>
-            <iframe id="arena-frame-b" class="arena-frame" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" title="Model B preview"></iframe>
+            <iframe id="arena-frame-b" class="arena-frame" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" title="Design B preview"></iframe>
           </div>
         </div>
       </div>
@@ -1490,8 +1539,8 @@
   <div id="cmd-palette-modal" class="brutalist-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="cmd-palette-title">
     <div class="brutalist-modal max-w-lg">
       <div class="modal-header">
-        <span id="cmd-palette-title" class="modal-title">COMMAND PALETTE // CTRL+K</span>
-        <button type="button" class="modal-close" onclick="closeCmdPalette()" aria-label="Close">[X]</button>
+        <span id="cmd-palette-title" class="modal-title">Quick Search (Ctrl+K)</span>
+        <button type="button" class="modal-close" onclick="closeCmdPalette()" aria-label="Close">✕</button>
       </div>
       <div class="modal-content space-y-3">
         <input id="cmd-palette-input" type="text" aria-label="Search commands or saved sessions" class="field-input" placeholder="Search commands or saved AI sessions..." oninput="renderCmdPaletteResults(this.value)" />

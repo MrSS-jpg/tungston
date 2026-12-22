@@ -1299,7 +1299,7 @@ function renderThreadsList(filterQuery = '') {
 
   container.innerHTML = '';
   if (!list.length) {
-    container.innerHTML = '<div class="empty-box">No matching sessions.</div>';
+    container.innerHTML = '<div class="empty-box">No chats match that search.</div>';
     return;
   }
 
@@ -2058,6 +2058,57 @@ function sendPromptSuggestion(text) {
 
 let homeBoxMode = 'ai';
 
+const HOME_STARTERS = {
+  ai: [
+    { label: "Today's tech news", prompt: '/search What are the biggest tech and AI news stories today?' },
+    { label: 'Explain quantum computing', prompt: 'Explain quantum computing in simple everyday terms.' },
+    { label: 'Write a polite email', prompt: 'Write a short, polite follow-up email asking for a project update.' },
+  ],
+  app: [
+    { label: 'Tip calculator', prompt: 'Build a clean tip & bill splitter calculator with dark mode.' },
+    { label: 'Study timer', prompt: 'Build a simple Pomodoro study timer with 25 min focus and 5 min break alerts.' },
+    { label: 'Portfolio page', prompt: 'Build a personal portfolio landing page with projects, bio, and contact button.' },
+  ],
+  img: [
+    { label: 'Retro coffee poster', prompt: 'Cozy retro coffee shop at sunset in bold editorial poster style' },
+    { label: 'Minimalist mountain logo', prompt: 'Minimalist geometric mountain peak logo badge on off-white paper' },
+    { label: 'Rainy neon alley', prompt: 'Quiet rainy alley at night with warm lantern reflections, clean illustration' },
+  ],
+};
+
+function renderHomeStarters() {
+  const wrap = document.getElementById('home-starters');
+  if (!wrap) return;
+  const list = HOME_STARTERS[homeBoxMode] || HOME_STARTERS.ai;
+  wrap.innerHTML = `<span class="home-starters__label">Try:</span>` + list
+    .map((s, idx) => `<button type="button" class="starter-pill" onclick="runHomeStarter(${idx})">${escapeHtml(s.label)}</button>`)
+    .join('');
+}
+
+function runHomeStarter(idx) {
+  const list = HOME_STARTERS[homeBoxMode] || HOME_STARTERS.ai;
+  const item = list[Number(idx)];
+  if (!item) return;
+  const inp = document.getElementById('home-chat-input');
+  if (inp) inp.value = item.prompt;
+  handleHomeChatSubmit();
+}
+
+function dismissOnboardingStrip() {
+  const el = document.getElementById('onboarding-strip');
+  if (el) el.style.display = 'none';
+  try { localStorage.setItem('tungston:onboarding_dismissed', '1'); } catch (_) {}
+}
+
+function fillPlaygroundStarter(prompt) {
+  const inp = document.getElementById('prompt-input');
+  if (!inp) return;
+  inp.value = prompt;
+  if (typeof updatePromptUIState === 'function') updatePromptUIState();
+  inp.focus();
+  showToast('Example loaded — click Build App!');
+}
+
 function setHomeBoxMode(mode) {
   homeBoxMode = mode === 'app' ? 'app' : mode === 'img' ? 'img' : 'ai';
   document.getElementById('home-mode-ai')?.classList.toggle('active', homeBoxMode === 'ai');
@@ -2069,11 +2120,26 @@ function setHomeBoxMode(mode) {
     inp.placeholder = homeBoxMode === 'app'
       ? "Describe an app to build (e.g. 'A clean Pomodoro timer')..."
       : homeBoxMode === 'img'
-        ? "Describe an image to create (e.g. '2026 cyber city at sunset')..."
-        : 'Ask Tungston AI anything...';
+        ? "Describe an image to create (e.g. 'Cozy coffee shop poster')..."
+        : "Ask anything, or say 'draw a...' to create an image...";
   }
   if (btn) btn.textContent = homeBoxMode === 'app' ? 'Build App ↵' : homeBoxMode === 'img' ? 'Create Image ↵' : 'Ask AI ↵';
+  renderHomeStarters();
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  try {
+    if (localStorage.getItem('tungston:onboarding_dismissed') === '1') {
+      const strip = document.getElementById('onboarding-strip');
+      if (strip) strip.style.display = 'none';
+    }
+  } catch (_) {}
+  renderHomeStarters();
+});
+
+window.runHomeStarter = runHomeStarter;
+window.dismissOnboardingStrip = dismissOnboardingStrip;
+window.fillPlaygroundStarter = fillPlaygroundStarter;
 
 function handleHomeChatSubmit(e) {
   if (e) e.preventDefault();
@@ -3282,12 +3348,12 @@ const BLANK_CANVAS_HTML = `<!DOCTYPE html>
 </html>`;
 
 const BLUEPRINTS = [
-  { icon: '01', title: 'Pomodoro & Task Board', desc: 'Timer intervals & localStorage task queue', prompt: 'Create a brutalist Pomodoro Timer with sound alert and localStorage task tracker.' },
-  { icon: '02', title: 'Invoice & Tax Builder', desc: 'Line items, subtotal/tax & print layout', prompt: 'Build an interactive client invoice generator with tax calculations and Print-to-PDF layout.' },
-  { icon: '03', title: 'Kanban Drag & Drop', desc: '3-column interactive task workflow', prompt: 'Create a 3-column Kanban board (To Do, Doing, Done) with drag and drop and localStorage saving.' },
-  { icon: '04', title: 'WCAG Contrast Tester', desc: 'Palette contrast checker against AAA', prompt: 'Build a WCAG AA/AAA foreground-background color contrast calculator with live UI preview.' },
-  { icon: '05', title: 'Markdown Scratchpad', desc: 'Live preview, word count & export', prompt: 'Create a clean split-screen Markdown editor with live HTML preview and export.' },
-  { icon: '06', title: 'Retro Canvas Game', desc: 'Keyboard arcade game + score saving', prompt: 'Build an interactive HTML5 canvas arcade game with Web Audio sound effects and high score tracker.' }
+  { icon: '01', title: 'Focus Timer & Tasks', desc: 'Pomodoro countdown with saved to-do list', prompt: 'Create a brutalist Pomodoro Timer with sound alert and localStorage task tracker.' },
+  { icon: '02', title: 'Invoice Generator', desc: 'Line items, tax total & print-ready view', prompt: 'Build an interactive client invoice generator with tax calculations and Print-to-PDF layout.' },
+  { icon: '03', title: 'Project Task Board', desc: 'Drag-and-drop To Do / Doing / Done board', prompt: 'Create a 3-column Kanban board (To Do, Doing, Done) with drag and drop and localStorage saving.' },
+  { icon: '04', title: 'Color Contrast Checker', desc: 'Check if text is easy to read on any color', prompt: 'Build a WCAG AA/AAA foreground-background color contrast calculator with live UI preview.' },
+  { icon: '05', title: 'Note & Markdown Pad', desc: 'Write notes with live formatted preview', prompt: 'Create a clean split-screen Markdown editor with live HTML preview and export.' },
+  { icon: '06', title: 'Mini Arcade Game', desc: 'Playable keyboard game with high score', prompt: 'Build an interactive HTML5 canvas arcade game with Web Audio sound effects and high score tracker.' }
 ];
 
 let currentHtml = '';
@@ -3797,7 +3863,7 @@ function renderRevisionsList() {
   if (b) b.textContent = `(${playgroundHistory.length})`;
   if (!c) return;
   if (!playgroundHistory.length) {
-    c.innerHTML = '<div class="empty-box">No builds generated yet.</div>';
+    c.innerHTML = '<div class="empty-box">No saved versions yet — describe an app above and click Build App.</div>';
     return;
   }
   c.innerHTML = playgroundHistory
@@ -4690,11 +4756,11 @@ function renderMalityMessages() {
     const viewName = currentView === 'ai'
       ? 'Tungston AI'
       : currentView === 'playground'
-        ? 'Playground'
+        ? 'App Builder'
         : currentView === 'forgery'
           ? 'Forgery Visual Editor'
           : 'Home';
-    p.textContent = `Hi! I'm Mality (on ${viewName}). Ask me where anything is or how to build and deploy.`;
+    p.textContent = `Hi! I'm Mality (on ${viewName}). Ask me anything about how to use Tungston — no tech terms needed.`;
     welcome.appendChild(p);
 
     const chips = document.createElement('div');
