@@ -14,7 +14,133 @@ import {
 } from './_lib/pool.mjs';
 
 const CF_FLUX_MODEL = '@cf/black-forest-labs/flux-1-schnell';
+const CF_FLUX2_EDIT_MODEL = '@cf/black-forest-labs/flux-2-klein-4b';
 const GROQ_PROMPT_MODELS = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-120b'];
+const EDIT_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]{16,1600000})$/i;
+const MAX_EDIT_IMAGES = 3;
+const MAX_EDIT_BODY_BYTES = 5 * 1024 * 1024;
+
+function dataUrlToImagePart(dataUrl) {
+  const m = String(dataUrl || '').match(EDIT_DATA_URL_RE);
+  if (!m) return null;
+  const sub = m[1].toLowerCase();
+  const mimeType = `image/${sub}`;
+  const base64Data = m[2];
+  const ext = sub === 'jpeg' ? 'jpg' : sub;
+  const raw = atob(base64Data);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return {
+    mimeType,
+    base64Data,
+    ext,
+    blob: new Blob([bytes], { type: mimeType }),
+  };
+}
+
+function parseInputImages(rawList) {
+  if (!Array.isArray(rawList) || !rawList.length) return { parts: [], error: null };
+  const parts = [];
+  for (const item of rawList.slice(0, MAX_EDIT_IMAGES)) {
+    const part = dataUrlToImagePart(item);
+    if (!part) {
+      return { parts: [], error: 'Invalid input image format (use PNG, JPEG, or WebP up to 1.2MB).' };
+    }
+    parts.push(part);
+  }
+  return { parts, error: null };
+}
+
+async function editImageWithCloudflareFlux2(prompt, imageParts) {
+  const buildForm = () => {
+    const form = new FormData();
+    form.append('prompt', prompt);
+    form.append('width', '768');
+    form.append('height', '768');
+    imageParts.forEach((p, idx) => {
+      form.append(`input_image_${idx}`, p.blob, `input_${idx}.${p.ext}`);
+    });
+    return form;
+  };
+
+  const ai = getCloudflareAi();
+  if (ai) {
+    try {
+      const formRes = new Response(buildForm());
+      const contentType = formRes.headers.get('content-type') || 'multipart/form-data';
+      const out = await ai.run(CF_FLUX2_EDIT_MODEL, {
+        multipart: {
+          body: formRes.body,
+          contentType,
+        },
+      });
+      if (typeof out?.image === 'string' && out.image) {
+        return `data:image/jpeg;base64,${out.image}`;
+      }
+      if (out instanceof ReadableStream || out instanceof Uint8Array || out instanceof ArrayBuffer) {
+        const buf = out instanceof ReadableStream ? await new Response(out).arrayBuffer() : out;
+        const b64 = bytesToBase64(new Uint8Array(buf));
+        if (b64) return `data:image/png;base64,${b64}`;
+      }
+    } catch {}
+  }
+
+  const cfToken = readEnv('CLOUDFLARE_AI_TOKEN').trim();
+  const cfAccId = readEnv('CLOUDFLARE_ACCOUNT_ID').trim();
+  if (!cfToken || !cfAccId) return null;
+
+  try {
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${cfAccId}/ai/run/${CF_FLUX2_EDIT_MODEL}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfToken}` },
+      body: buildForm(),
+      signal: AbortSignal.timeout(25000),
+    });
+    if (!res.ok) return null;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (ct.startsWith('image/')) {
+      const b64 = bytesToBase64(new Uint8Array(await res.arrayBuffer()));
+      return b64 ? `data:${ct.split(';')[0]};base64,${b64}` : null;
+    }
+    const json = await res.json().catch(() => ({}));
+    const imgB64 = json?.result?.image || json?.image;
+    return typeof imgB64 === 'string' && imgB64 ? `data:image/jpeg;base64,${imgB64}` : null;
+  } catch {
+    return null;
+  }
+}
+
+async function editImageWithGemini(prompt, imageParts, geminiKeys) {
+  for (const geminiKey of geminiKeys.slice(0, 3)) {
+    try {
+      const parts = [
+        ...imageParts.map((p) => ({ inlineData: { mimeType: p.mimeType, data: p.base64Data } })),
+        { text: `Edit this image as instructed. Preserve everything else accurately unless asked to change it: ${prompt}` },
+      ];
+      const res = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
+          body: JSON.stringify({
+            contents: [{ parts }],
+            generationConfig: { responseModalities: ['IMAGE'] },
+          }),
+          signal: AbortSignal.timeout(20000),
+        }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const outParts = json?.candidates?.[0]?.content?.parts || [];
+        const imgs = outParts
+          .filter((p) => p?.inlineData?.data && /^image\/(png|jpeg|webp|gif)$/i.test(p.inlineData.mimeType || 'image/png'))
+          .map((p) => `data:${p.inlineData.mimeType || 'image/png'};base64,${p.inlineData.data}`);
+        if (imgs.length) return imgs;
+      }
+    } catch {}
+  }
+  return null;
+}
 
 function shouldSearchForImage(prompt, webSearchFlag) {
   if (webSearchFlag === 'off' || webSearchFlag === false) return false;
@@ -177,20 +303,66 @@ export default async function handler(req) {
     }
 
     const rawBody = await req.text();
-    if (rawBody.length > 16 * 1024) {
-      return Response.json({ error: 'Payload too large (max 16KB).' }, { status: 413, headers: cors });
+    if (rawBody.length > MAX_EDIT_BODY_BYTES) {
+      return Response.json({ error: 'Payload too large (max 5MB for image edits).' }, { status: 413, headers: cors });
     }
     let body = {};
-    try { body = JSON.parse(rawBody); } catch {}
+    try { body = JSON.parse(rawBody); } catch {
+      return Response.json({ error: 'Invalid JSON payload.' }, { status: 400, headers: cors });
+    }
     const { prompt } = body || {};
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
       return Response.json({ error: 'A text prompt is required.' }, { status: 400, headers: cors });
     }
-    const cleanPrompt = prompt.trim().replace(/^\/search\s+/i, '').slice(0, 800);
+
+    const { parts: inputImages, error: imgInputErr } = parseInputImages(body?.inputImages);
+    if (imgInputErr) {
+      return Response.json({ error: imgInputErr }, { status: 400, headers: cors });
+    }
+    const isEditMode = inputImages.length > 0;
+    if (!isEditMode && rawBody.length > 16 * 1024) {
+      return Response.json({ error: 'Payload too large (max 16KB).' }, { status: 413, headers: cors });
+    }
+
+    const cleanPrompt = prompt.trim().replace(/^\/(?:search|edit)\s+/i, '').slice(0, 800);
     const requestedEngine = ['auto', 'cloudflare', 'gemini', 'svg'].includes(String(body?.engine || '').toLowerCase())
       ? String(body.engine).toLowerCase()
       : 'auto';
     const preferredGroqModel = typeof body?.groqModel === 'string' ? body.groqModel.trim() : '';
+
+    // ---- IMAGE EDITING PATH (FLUX.2 Klein 4B -> Gemini 2.5 Flash Image) ----
+    if (isEditMode) {
+      if (requestedEngine === 'svg') {
+        return Response.json({ error: 'SVG mode does not support editing pasted images. Switch Image Engine to Auto, Cloudflare, or Gemini.' }, { status: 400, headers: cors });
+      }
+      if (!isByokGemini && !isByokGroq && (requestedEngine === 'auto' || requestedEngine === 'cloudflare')) {
+        const cfBudget = await checkProviderDailyBudget('cloudflare').catch(() => ({ allowed: true }));
+        const cfEdited = cfBudget.allowed ? await editImageWithCloudflareFlux2(cleanPrompt, inputImages) : null;
+        if (cfEdited) {
+          return Response.json(
+            { images: [cfEdited], engine: 'cloudflare-flux-2-edit', edited: true },
+            { headers: cors }
+          );
+        }
+      }
+      if (requestedEngine === 'auto' || requestedEngine === 'gemini' || isByokGemini) {
+        const geminiAllowed = isByokGemini || (!isByokGroq && (await checkProviderDailyBudget('gemini')).allowed);
+        const geminiKeys = isByokGemini ? [byokKey] : geminiAllowed ? getGeminiKeys() : [];
+        if (geminiKeys.length) {
+          const gemImgs = await editImageWithGemini(cleanPrompt, inputImages, geminiKeys);
+          if (gemImgs?.length) {
+            return Response.json(
+              { images: gemImgs, engine: 'gemini-image-edit', edited: true },
+              { headers: cors }
+            );
+          }
+        }
+      }
+      return Response.json(
+        { error: 'Image editing models are temporarily unavailable. Please try again in a moment.' },
+        { status: 503, headers: cors }
+      );
+    }
 
     const groqPromptKeys = isByokGroq ? [byokKey] : getGroqKeys();
     let finalPrompt = cleanPrompt;

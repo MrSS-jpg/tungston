@@ -1185,11 +1185,26 @@ html.dark .msg-body a { color: var(--filament-on-dark); }
   border: 1.5px solid var(--line);
   background: var(--card-bg);
   color: var(--ink);
-  padding: 2px 8px;
+  padding: 3px 8px;
   font-size: 0.68rem;
   font-weight: 700;
 }
+.staged-chip__thumb {
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
 .staged-chip button { color: var(--warn); font-weight: 900; border: none; background: none; cursor: pointer; }
+.msg-att-thumb {
+  max-width: 140px;
+  max-height: 110px;
+  object-fit: cover;
+  border: var(--border-w) solid var(--line);
+  box-shadow: 2px 2px 0 var(--shadow-col);
+  cursor: zoom-in;
+}
 
 .composer-box {
   max-width: 880px;

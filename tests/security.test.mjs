@@ -410,3 +410,91 @@ test('image handler: SVG fallback sets explicit engine svg-diagram label', async
     setRuntimeEnv({ DB: null, GROQ_API_KEY: '' }, null);
   }
 });
+
+test('image handler: edits pasted image using Cloudflare FLUX.2 Klein multipart input_image_0', async () => {
+  const { default: imageHandler } = await import('../api/image.mjs');
+  const mockDb = createMockD1();
+  let seenModel = '';
+  let seenMultipart = false;
+  const mockAi = {
+    async run(model, input) {
+      seenModel = model;
+      seenMultipart = Boolean(input?.multipart?.body && input?.multipart?.contentType?.includes('multipart/form-data'));
+      return { image: 'ZWRpdGVkX2ZsdXgy' };
+    },
+  };
+  const fakeImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  setRuntimeEnv({ DB: mockDb, AI: mockAi });
+  try {
+    const res = await imageHandler(
+      new Request('https://tungston.pages.dev/api/image', {
+        method: 'POST',
+        headers: { origin: 'https://tungston.pages.dev', 'cf-connecting-ip': '10.9.0.10', 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'turn the sky purple with neon rain', inputImages: [fakeImg] }),
+      })
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(seenModel, '@cf/black-forest-labs/flux-2-klein-4b');
+    assert.equal(seenMultipart, true);
+    assert.equal(data.engine, 'cloudflare-flux-2-edit');
+    assert.equal(data.edited, true);
+    assert.equal(data.images[0], 'data:image/jpeg;base64,ZWRpdGVkX2ZsdXgy');
+  } finally {
+    setRuntimeEnv({ DB: null, AI: null }, null);
+  }
+});
+
+test('image handler: rejects unsafe SVG/invalid inputImages with 400', async () => {
+  const { default: imageHandler } = await import('../api/image.mjs');
+  const mockDb = createMockD1();
+  setRuntimeEnv({ DB: mockDb });
+  try {
+    const res = await imageHandler(
+      new Request('https://tungston.pages.dev/api/image', {
+        method: 'POST',
+        headers: { origin: 'https://tungston.pages.dev', 'cf-connecting-ip': '10.9.0.11', 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'make it blue', inputImages: ['data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='] }),
+      })
+    );
+    assert.equal(res.status, 400);
+  } finally {
+    setRuntimeEnv({ DB: null }, null);
+  }
+});
+
+test('image handler: falls back to Gemini inlineData edit when Cloudflare AI returns null', async () => {
+  const { default: imageHandler } = await import('../api/image.mjs');
+  const mockDb = createMockD1();
+  const origFetch = globalThis.fetch;
+  let sawInlineData = false;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('gemini-2.5-flash-image')) {
+      const parsed = JSON.parse(String(init?.body || '{}'));
+      sawInlineData = Boolean(parsed?.contents?.[0]?.parts?.[0]?.inlineData?.data);
+      return new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'Z2VtaW5pX2VkaXQ=' } }] } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const fakeImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  setRuntimeEnv({ DB: mockDb, AI: null, GEMINI_API_KEY: 'AIzaSyFakeTestKey1234567890abcdef' });
+  try {
+    const res = await imageHandler(
+      new Request('https://tungston.pages.dev/api/image', {
+        method: 'POST',
+        headers: { origin: 'https://tungston.pages.dev', 'cf-connecting-ip': '10.9.0.12', 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'add retro sunglasses', inputImages: [fakeImg] }),
+      })
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(sawInlineData, true);
+    assert.equal(data.engine, 'gemini-image-edit');
+    assert.equal(data.images[0], 'data:image/png;base64,Z2VtaW5pX2VkaXQ=');
+  } finally {
+    globalThis.fetch = origFetch;
+    setRuntimeEnv({ DB: null, GEMINI_API_KEY: '' }, null);
+  }
+});

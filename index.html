@@ -315,8 +315,8 @@
           </select>
 
           <select id="image-engine-select" class="model-select hidden" aria-label="Image Generator Engine" title="Image Generator Engine">
-            <option value="auto" selected>Image: Auto (FLUX.1)</option>
-            <option value="cloudflare">Cloudflare FLUX.1</option>
+            <option value="auto" selected>Image: Auto (FLUX / Edit)</option>
+            <option value="cloudflare">Cloudflare FLUX.1 / FLUX.2</option>
             <option value="gemini">Gemini Image</option>
             <option value="svg">SVG Diagram</option>
           </select>
@@ -448,7 +448,7 @@
                 class="composer-textarea"
                 aria-label="Message Tungston AI"
                 rows="1"
-                placeholder="Ask anything, or say 'draw a...' to make an image..."
+                placeholder="Ask anything, or paste an image to edit it..."
               ></textarea>
 
               <div class="composer-bottom-row">
@@ -489,7 +489,7 @@
             </form>
 
             <div class="composer-footer">
-              <span id="composer-status-meta">Tip: Say "draw a..." for images, or click Attach for PDFs &amp; photos</span>
+              <span id="composer-status-meta">Tip: Paste an image to edit it, or say "draw a..." for a new one</span>
               <span class="hidden sm:inline">Enter to send · Shift+Enter new line</span>
             </div>
           </div>

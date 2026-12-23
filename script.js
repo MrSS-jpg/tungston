@@ -1442,18 +1442,23 @@ const MAX_COMPOSER_FILES = 5;
 const MAX_COMPOSER_TOTAL_TEXT_BYTES = 64 * 1024;
 
 async function handleComposerFileAttach(inputEl) {
-  const files = inputEl.files;
+  const files = inputEl?.files;
   if (!files || !files.length) return;
+  await stageComposerFiles(files);
+  inputEl.value = '';
+}
+
+async function stageComposerFiles(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (!files.length) return;
 
   const remaining = MAX_COMPOSER_FILES - stagedAttachments.length;
   if (remaining <= 0) {
     showToast(`Maximum of ${MAX_COMPOSER_FILES} attachments per prompt.`);
-    inputEl.value = '';
     return;
   }
 
-  const batch = Array.from(files);
-  if (batch.length > remaining) {
+  if (files.length > remaining) {
     showToast(`Only ${remaining} more file(s) allowed (max ${MAX_COMPOSER_FILES} per prompt).`);
   }
 
@@ -1462,7 +1467,7 @@ async function handleComposerFileAttach(inputEl) {
     0
   );
 
-  for (const file of batch.slice(0, remaining)) {
+  for (const file of files.slice(0, remaining)) {
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     const isText = file.type.startsWith('text/') || /\.(md|txt|json|csv|js|ts|tsx|py|html|css)$/i.test(file.name);
     if (isPdf) {
@@ -1536,8 +1541,8 @@ async function handleComposerFileAttach(inputEl) {
           const isVisionModel = currentChatModel === 'jev-auto' || /gemini|super-vl|openrouter\/free/i.test(currentChatModel || '');
           showToast(
             isVisionModel
-              ? `Attached image: ${file.name} (Vision ready)`
-              : `Attached ${file.name} — switch model to Auto or Gemini to inspect pixels`
+              ? `Image ready — tell AI how to edit it or ask a question!`
+              : `Attached ${file.name} — switch model to Auto or Gemini to edit/inspect`
           );
         }
       } catch (err) {
@@ -1547,7 +1552,50 @@ async function handleComposerFileAttach(inputEl) {
       showToast(`Unsupported file type: ${file.name}`);
     }
   }
-  inputEl.value = '';
+}
+
+async function editChatImageByIndex(idx) {
+  const msg = getActiveConversation().messages?.[idx];
+  if (!msg?.imageUrl || !isSafeImageDataUrl(msg.imageUrl)) return;
+  if (stagedAttachments.length >= MAX_COMPOSER_FILES) {
+    return showToast(`Maximum of ${MAX_COMPOSER_FILES} attachments per prompt.`);
+  }
+  const safeUrl = msg.imageUrl;
+  if (safeUrl.startsWith('data:image/svg+xml')) {
+    return showToast('SVG diagrams cannot be edited directly — paste a PNG/JPG photo.');
+  }
+  stagedAttachments.push({
+    id: `att_edit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: 'image-to-edit.jpg',
+    mimeType: (safeUrl.match(/^data:(image\/[a-z0-9+.-]+);/i)?.[1] || 'image/jpeg').toLowerCase(),
+    dataUrl: safeUrl,
+  });
+  renderStagedAttachments();
+  const inp = document.getElementById('chat-input');
+  if (inp) {
+    inp.focus();
+    inp.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  showToast('Image loaded — describe the edit you want!');
+}
+
+function extractPastedImages(clipboardData) {
+  if (!clipboardData) return [];
+  const imgs = [];
+  if (clipboardData.items) {
+    for (const item of clipboardData.items) {
+      if (item.kind === 'file' && String(item.type || '').startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) imgs.push(f);
+      }
+    }
+  }
+  if (!imgs.length && clipboardData.files) {
+    for (const f of clipboardData.files) {
+      if (String(f.type || '').startsWith('image/')) imgs.push(f);
+    }
+  }
+  return imgs;
 }
 
 async function downscaleImageForVision(file) {
@@ -1588,6 +1636,13 @@ function removeStagedAttachment(id) {
 
 function renderStagedAttachments() {
   const bar = document.getElementById('staged-attachments-bar');
+  const inp = document.getElementById('chat-input');
+  const hasImg = stagedAttachments.some((a) => a && a.dataUrl && String(a.mimeType || '').startsWith('image/'));
+  if (inp && !imageComposerMode) {
+    inp.placeholder = hasImg
+      ? 'Tell AI how to edit this image, or ask about it...'
+      : 'Ask anything, or paste an image to edit it...';
+  }
   if (!bar) return;
   if (!stagedAttachments.length) {
     bar.style.display = 'none';
@@ -1599,10 +1654,18 @@ function renderStagedAttachments() {
   stagedAttachments.forEach((a) => {
     const chip = document.createElement('div');
     chip.className = 'staged-chip';
+    if (a.dataUrl && isSafeImageDataUrl(a.dataUrl)) {
+      const thumb = document.createElement('img');
+      thumb.src = a.dataUrl;
+      thumb.alt = a.name || 'Pasted image';
+      thumb.className = 'staged-chip__thumb';
+      chip.appendChild(thumb);
+    }
     const label = document.createElement('span');
     label.textContent = a.name || 'file';
     const rmBtn = document.createElement('button');
     rmBtn.type = 'button';
+    rmBtn.setAttribute('aria-label', 'Remove attachment');
     rmBtn.textContent = '×';
     rmBtn.addEventListener('click', () => removeStagedAttachment(a.id));
     chip.appendChild(label);
@@ -1939,7 +2002,12 @@ function renderChatUI() {
     if (msg.role === 'user') {
       row.className = 'msg-item msg-item--user';
       const attHtml = msg.attachments?.length
-        ? `<div class="msg-attachments-row">${msg.attachments.map((a) => `<span class="msg-att-chip inline-flex items-center gap-1">${UI_SVG.clip}<span>${escapeHtml(a.name)}</span></span>`).join('')}</div>`
+        ? `<div class="msg-attachments-row">${msg.attachments.map((a, attIdx) => {
+            if (a.dataUrl && isSafeImageDataUrl(a.dataUrl)) {
+              return `<img src="${escapeHtml(a.dataUrl)}" alt="${escapeHtml(a.name || 'Image')}" class="msg-att-thumb" onclick="openUserAttachmentLightbox(${idx}, ${attIdx})" />`;
+            }
+            return `<span class="msg-att-chip inline-flex items-center gap-1">${UI_SVG.clip}<span>${escapeHtml(a.name)}</span></span>`;
+          }).join('')}</div>`
         : '';
       row.innerHTML = `
         ${attHtml}
@@ -1954,6 +2022,7 @@ function renderChatUI() {
         : safeImg.startsWith('data:image/jpeg') ? 'jpg'
           : safeImg.startsWith('data:image/webp') ? 'webp'
             : safeImg.startsWith('data:image/gif') ? 'gif' : 'svg';
+      const canEditImg = safeImg && !safeImg.startsWith('data:image/svg+xml');
       row.className = 'msg-item msg-item--assistant';
       const rightMeta = msg.modelBadge ? `${msg.modelBadge} · ${msg.time || ''}` : (msg.time || '');
       row.innerHTML = `
@@ -1967,7 +2036,10 @@ function renderChatUI() {
               ? `<img src="${escapeHtml(safeImg)}" alt="${escapeHtml(msg.prompt || 'Render')}" class="image-result-img" onclick="openImageLightboxByIndex(${idx})" />
                  <div class="image-result-meta">
                    <span class="truncate mr-2">${escapeHtml(msg.prompt || '')}</span>
-                   <a href="${escapeHtml(safeImg)}" download="tungston-${Date.now()}.${dlExt}" class="inline-flex items-center gap-1 border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">${UI_SVG.download}<span>SAVE</span></a>
+                   <div class="inline-flex items-center gap-1.5 shrink-0">
+                     ${canEditImg ? `<button type="button" onclick="editChatImageByIndex(${idx})" class="inline-flex items-center gap-1 border border-[#FFB800] px-2 py-0.5 bg-transparent text-[#FFB800] hover:bg-[#FFB800] hover:text-[#0B0C0D] font-black text-[10px] cursor-pointer">EDIT</button>` : ''}
+                     <a href="${escapeHtml(safeImg)}" download="tungston-${Date.now()}.${dlExt}" class="inline-flex items-center gap-1 border border-[#FFB800] px-2 py-0.5 bg-[#FFB800] text-[#0B0C0D] font-black text-[10px]">${UI_SVG.download}<span>SAVE</span></a>
+                   </div>
                  </div>`
               : '<div class="text-xs text-[#FF3B30] font-bold">Blocked invalid or corrupted image data.</div>'}
           </div>
@@ -2048,7 +2120,16 @@ function regenerateLastMessage() {
   const [lastUser] = convo.messages.splice(userIdx, 1);
   const attach = lastUser.attachments || [];
   const lower = String(lastUser.content || '').toLowerCase();
-  if (lower.startsWith('/image')) {
+  const imgAttUrls = attach
+    .filter((a) => a && a.dataUrl && /^data:image\/(png|jpeg|webp);base64,/i.test(a.dataUrl))
+    .map((a) => a.dataUrl);
+  if (lower.startsWith('/edit') && imgAttUrls.length) {
+    const ep = lastUser.content.replace(/^\/edit\s*/i, '').trim();
+    if (ep) { generateChatImage(ep, { userDisplay: lastUser.content, inputImages: imgAttUrls, userAttachments: attach, isEdit: true, autoDetected: false }); return; }
+  } else if (imgAttUrls.length && shouldAutoEditImage(lastUser.content, attach, currentChatModel)) {
+    generateChatImage(lastUser.content, { userDisplay: lastUser.content, inputImages: imgAttUrls, userAttachments: attach, isEdit: true, autoDetected: true });
+    return;
+  } else if (lower.startsWith('/image')) {
     const ip = lastUser.content.replace(/^\/image\s*/i, '').trim();
     if (ip) { generateChatImage(ip, { userDisplay: lastUser.content, autoDetected: false }); return; }
   } else if (shouldAutoGenerateImage(lastUser.content, attach, currentChatModel)) {
@@ -2224,6 +2305,28 @@ function launchHomePreset(text) {
   }
 }
 
+function shouldAutoEditImage(prompt, attachments = [], modelId = 'jev-auto') {
+  if ((modelId || 'jev-auto').trim().toLowerCase() !== 'jev-auto') return false;
+  const raw = String(prompt || '').trim();
+  if (!raw || raw.length < 3 || raw.length > 600) return false;
+  if (raw.startsWith('/')) return false;
+  const hasRaster = Array.isArray(attachments) && attachments.some(
+    (a) => a && typeof a.dataUrl === 'string' && /^data:image\/(png|jpeg|webp);base64,/i.test(a.dataUrl)
+  );
+  if (!hasRaster) return false;
+
+  const lower = raw.toLowerCase();
+  // Defer analysis / Q&A / OCR / coding prompts to vision chat
+  if (/^\s*(?:what\b|who\b|where\b|when\b|why\b|how\s+(?:many|much|old|tall|big|do|does|can|to)|is\s+this|are\s+these|can\s+you\s+(?:explain|read|tell|describe|identify|summarize|translate|solve|debug|check|count|find|write\s+code|convert\s+to\s+html)|describe\b|explain\b|analyze\b|analyse\b|read\b|ocr\b|transcribe\b|translate\b|summarize\b|identify\b|detect\b|count\b|solve\b|debug\b|review\b|rate\b|critique\b|check\b|tell\s+me\b|help\s+me\s+(?:understand|solve|debug|read))\b/i.test(lower)) {
+    return false;
+  }
+  if (/\b(?:write\s+(?:code|html|css|js|python)|convert\s+(?:this\s+)?to\s+(?:html|code|css|react|tailwind)|build\s+a\s+(?:website|app|page))\b/i.test(lower)) {
+    return false;
+  }
+  // Natural image-editing cues
+  return /\b(?:edit|modify|change|replace|remove|erase|delete|add|put|place|turn\s+(?:this|it|him|her|the|them)|make\s+(?:this|it|him|her|the|them|me|my)|transform|restyle|style\s+(?:this|it)|colorize|recolor|brighten|darken|lighten|blur|unblur|sharpen|restore|retouch|fix|enhance|upscale|cartoonize|pixelate|swap|wear|wearing|give\s+(?:him|her|it|me|them)|crop|flip|mirror|background|sky|sunset|nighttime|daytime|black\s+and\s+white|b&w|grayscale|greyscale|sepia|vintage|retro|cyberpunk|neon|anime|oil\s+painting|watercolor|sketch|pencil|comic|3d|cinematic|snow|rain|sunglasses|hat|jacket|hair|color|colour|lighting|shadows?|filter|aesthetic|minimalist|glowing|gold|red|blue|green|purple|pink|yellow|white|black|dark|bright|warm|cool)\b/i.test(lower);
+}
+
 function shouldAutoGenerateImage(prompt, attachments = [], modelId = 'jev-auto') {
   if ((modelId || 'jev-auto').trim().toLowerCase() !== 'jev-auto') return false;
   const raw = String(prompt || '').trim();
@@ -2327,8 +2430,33 @@ async function handleChatSubmit(e) {
   stagedAttachments = [];
   renderStagedAttachments();
 
-  // Check Image Mode, /image command, or natural AUTO image intent
+  // Check Image Editing (/edit or pasted image + edit instruction), Image Mode, /image, or natural AUTO image intent
   const lowerPrompt = prompt.toLowerCase();
+  const pastedRasterUrls = attachmentsToSend
+    .filter((a) => a && typeof a.dataUrl === 'string' && /^data:image\/(png|jpeg|webp);base64,/i.test(a.dataUrl))
+    .map((a) => a.dataUrl);
+  const isExplicitEditCmd = lowerPrompt.startsWith('/edit');
+  const isAutoEditIntent = !isExplicitEditCmd && !lowerPrompt.startsWith('/image') && shouldAutoEditImage(prompt, attachmentsToSend, currentChatModel);
+
+  if ((isExplicitEditCmd || isAutoEditIntent) && pastedRasterUrls.length) {
+    const editPrompt = isExplicitEditCmd
+      ? prompt.replace(/^\/edit\s*/i, '').trim()
+      : prompt;
+    if (!editPrompt) {
+      showToast('Describe what to change after /edit');
+      return;
+    }
+    if (imageComposerMode) toggleImageComposerMode();
+    await generateChatImage(editPrompt, {
+      userDisplay: prompt,
+      userAttachments: attachmentsToSend,
+      inputImages: pastedRasterUrls,
+      isEdit: true,
+      autoDetected: isAutoEditIntent,
+    });
+    return;
+  }
+
   const isExplicitImageCmd = imageComposerMode || lowerPrompt.startsWith('/image');
   const isAutoImageIntent = !isExplicitImageCmd && shouldAutoGenerateImage(prompt, attachmentsToSend, currentChatModel);
 
@@ -2356,17 +2484,29 @@ async function generateChatImage(prompt, options = {}) {
   const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const displayPrompt = options.userDisplay || prompt;
   const isAutoDetected = Boolean(options.autoDetected);
-  if (!convo.messages.length) convo.title = `IMG: ${prompt.slice(0, 26)}`;
+  const inputImages = Array.isArray(options.inputImages) ? options.inputImages : [];
+  const isEdit = Boolean(options.isEdit && inputImages.length);
+  const userAttachments = Array.isArray(options.userAttachments) ? options.userAttachments : [];
+  if (!convo.messages.length) convo.title = `${isEdit ? 'EDIT' : 'IMG'}: ${prompt.slice(0, 26)}`;
 
-  convo.messages.push({ role: 'user', content: displayPrompt, time: nowStr });
+  convo.messages.push({
+    role: 'user',
+    content: displayPrompt,
+    attachments: userAttachments.length
+      ? userAttachments.map((a) => ({ id: a.id, name: a.name, mimeType: a.mimeType, dataUrl: a.dataUrl }))
+      : undefined,
+    time: nowStr,
+  });
   const pendingIdx = convo.messages.length;
   convo.messages.push({
     role: 'assistant',
     content: '',
-    model: isAutoDetected ? 'JEV -> AUTO IMAGE' : 'VISUAL SYNTHESIS',
+    model: isEdit ? 'IMAGE EDIT' : isAutoDetected ? 'JEV -> AUTO IMAGE' : 'VISUAL SYNTHESIS',
     time: nowStr,
     streaming: true,
-    statusLabel: isAutoDetected ? 'Auto-detected image · Creating visual...' : 'Synthesizing visual matrix...',
+    statusLabel: isEdit
+      ? 'Editing your image with AI...'
+      : isAutoDetected ? 'Auto-detected image · Creating visual...' : 'Synthesizing visual matrix...',
   });
   renderChatUI();
   isChatStreaming = true;
@@ -2386,42 +2526,49 @@ async function generateChatImage(prompt, options = {}) {
     if (byokTav) headers['x-tavily-key'] = byokTav;
 
     const imgEngine = document.getElementById('image-engine-select')?.value || 'auto';
+    const payload = {
+      prompt,
+      engine: imgEngine,
+      webSearch: isEdit ? 'off' : webSearchMode,
+      groqModel: currentChatModel,
+    };
+    if (isEdit) payload.inputImages = inputImages;
+
     const res = await fetch(IMAGE_API_ENDPOINT, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        prompt,
-        engine: imgEngine,
-        webSearch: webSearchMode,
-        groqModel: currentChatModel,
-      }),
+      body: JSON.stringify(payload),
       signal: chatAbortController.signal,
     });
     const json = await res.json();
-    if (!res.ok || !json.images?.length) throw new Error(json.error || 'Image synthesis failed');
+    if (!res.ok || !json.images?.length) throw new Error(json.error || (isEdit ? 'Image editing failed' : 'Image synthesis failed'));
 
-    const engineLabel = json.engine === 'gemini-image'
-      ? 'GEMINI IMAGE'
-      : json.engine === 'svg-diagram'
-        ? 'SVG'
-        : 'FLUX.1';
+    const engineLabel = json.engine === 'cloudflare-flux-2-edit'
+      ? 'FLUX.2 EDIT'
+      : json.engine === 'gemini-image-edit'
+        ? 'GEMINI EDIT'
+        : json.engine === 'gemini-image'
+          ? 'GEMINI IMAGE'
+          : json.engine === 'svg-diagram'
+            ? 'SVG'
+            : 'FLUX.1';
     convo.messages[pendingIdx] = {
       role: 'assistant',
       isImage: true,
       imageUrl: json.images[0],
-      headerTag: isAutoDetected ? 'W-74 // AUTO IMAGE' : 'W-74 // VISUAL SYNTHESIS',
-      modelBadge: isAutoDetected ? `JEV -> ${engineLabel} [IMAGE]` : engineLabel,
+      headerTag: isEdit ? 'EDITED IMAGE' : isAutoDetected ? 'AUTO IMAGE' : 'GENERATED IMAGE',
+      modelBadge: isAutoDetected ? `AUTO -> ${engineLabel}` : engineLabel,
       prompt: json.webGrounded ? `${prompt} (Web Grounded · ${engineLabel})` : prompt,
       time: nowStr
     };
     saveConversations();
     scheduleThreadSync(convo);
     renderChatUI();
-    showToast('Visual synthesized');
+    showToast(isEdit ? 'Image edited!' : 'Image created!');
   } catch (err) {
     convo.messages[pendingIdx] = err?.name === 'AbortError'
       ? { role: 'assistant', content: '[Generation stopped by user]', time: nowStr }
-      : { role: 'assistant', content: `**[IMAGE ERROR]**: ${err?.message || 'Unable to generate image'}`, time: nowStr };
+      : { role: 'assistant', content: `**[IMAGE ERROR]**: ${err?.message || 'Unable to process image'}`, time: nowStr };
     saveConversations();
     renderChatUI();
   } finally {
@@ -3022,7 +3169,7 @@ function updateByokStatusBadge() {
   if (meta) {
     meta.textContent = hasLlm
       ? `Using your personal API key${hasTav ? ' + web search key' : ''}`
-      : 'Tip: Say "draw a..." for images, or click Attach for PDFs & photos';
+      : 'Tip: Paste an image to edit it, or say "draw a..." for a new one';
   }
 }
 
@@ -3291,6 +3438,11 @@ function downloadFile(filename, content, mime) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function openUserAttachmentLightbox(msgIdx, attIdx) {
+  const att = getActiveConversation().messages?.[msgIdx]?.attachments?.[attIdx];
+  if (att?.dataUrl && isSafeImageDataUrl(att.dataUrl)) openImageLightbox(att.dataUrl);
 }
 
 function openImageLightboxByIndex(idx) {
@@ -3987,6 +4139,24 @@ if (chatInputEl) {
       e.preventDefault();
       handleChatSubmit();
     }
+  });
+  chatInputEl.addEventListener('paste', async (e) => {
+    const imgs = extractPastedImages(e.clipboardData);
+    if (!imgs.length) return;
+    e.preventDefault();
+    await stageComposerFiles(imgs);
+  });
+}
+
+const homeInputEl = document.getElementById('home-chat-input');
+if (homeInputEl) {
+  homeInputEl.addEventListener('paste', async (e) => {
+    const imgs = extractPastedImages(e.clipboardData);
+    if (!imgs.length) return;
+    e.preventDefault();
+    switchView('ai', true);
+    await stageComposerFiles(imgs);
+    document.getElementById('chat-input')?.focus();
   });
 }
 
